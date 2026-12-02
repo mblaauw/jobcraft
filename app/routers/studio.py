@@ -34,7 +34,7 @@ from .. import (
 )
 from ..ai_budget import budget_reached
 from ..auth import require_user
-from ..document_content import CvContent, LetterContent
+from ..document_content import SAVE_PROBLEM, CvContent, LetterContent, edited_cv
 from ..web import templates
 from ..workflows import _doc_status, _document_lock
 
@@ -76,6 +76,12 @@ def _versions(job_id: int, kind: str) -> list[dict]:
         if meta.get("format") == 2:
             found.append({"row": row, "meta": meta})
     return sorted(found, key=lambda item: item["row"]["version"], reverse=True)
+
+
+def _forget_failure(job_id: int) -> None:
+    """Someone who saved their own version has moved on from an earlier failed run."""
+    if _doc_status(job_id).get("state") == "error":
+        store.meta_set(f"doc_status:{job_id}", "")
 
 
 def _enqueue(job_id: int, kind: str) -> str:
@@ -163,12 +169,13 @@ def studio(request: Request, job_id: int):
 
 
 @router.post("/jobs/{job_id}/sollicitatie/plan")
-def make_plan(job_id: int):
+async def make_plan(request: Request, job_id: int):
     job = _job(job_id)
+    application_plan.keep_draft(job_id, await request.form())
     if not profile.profile_exists():
         return RedirectResponse(url="/start", status_code=303)
     applications.on_the_list(job)
-    problem = _enqueue(job_id, "plan")
+    problem = await run_in_threadpool(_enqueue, job_id, "plan")
     return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
 
 
@@ -182,7 +189,8 @@ async def write(request: Request, job_id: int):
         for key, value in form.items()
         if key.startswith("antwoord_")
     }
-    application_plan.choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""))
+    if "toelichting" in form or "invalshoek" in form:  # a retry sends no choices; keep the earlier ones
+        application_plan.choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""))
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
@@ -209,6 +217,7 @@ def _renew(job: dict) -> int:
 async def save_contact(request: Request, job_id: int):
     job = _job(job_id)
     form = await request.form()
+    application_plan.keep_draft(job_id, form)
     before = document_contact.load()
     document_contact.save({key: str(form.get(key) or "") for key in document_contact.FIELDS})
     renewed = await run_in_threadpool(_renew, job) if document_contact.load() != before else 0
@@ -228,8 +237,9 @@ async def renew_contact(job_id: int, tab: str = Form("")):
 
 
 @router.post("/jobs/{job_id}/sollicitatie/verhaal/{index}/verwijderen")
-def remove_story(job_id: int, index: int):
+async def remove_story(request: Request, job_id: int, index: int):
     _job(job_id)
+    application_plan.keep_draft(job_id, await request.form())
     application_plan.remove_story(index)
     return RedirectResponse(url=_here(job_id, "plan"), status_code=303)
 
@@ -265,39 +275,8 @@ def restyle(job_id: int, document_id: int, design: str = Form(""), colour: str =
     document_pipeline.save_version(
         job, row["kind"], meta["content"], design=design, colour=colour, review=meta.get("review")
     )
+    _forget_failure(job_id)
     return _after(job_id, row["kind"])
-
-
-def _lines(raw: object) -> list[str]:
-    return [line.strip() for line in str(raw or "").splitlines() if line.strip()]
-
-
-def _edited_cv(form) -> dict:
-    roles = []
-    for index in range(int(form.get("rollen") or 0)):
-        role = str(form.get(f"rol_{index}") or "").strip()
-        if role:
-            roles.append(
-                {
-                    "role": role,
-                    "organisation": str(form.get(f"organisatie_{index}") or "").strip(),
-                    "period": str(form.get(f"periode_{index}") or "").strip(),
-                    "bullets": _lines(form.get(f"punten_{index}")),
-                }
-            )
-    education = []
-    for line in _lines(form.get("opleiding")):
-        parts = [part.strip() for part in line.split("|")]
-        education.append({"title": parts[0], "organisation": parts[1] if len(parts) > 1 else "", "period": parts[2] if len(parts) > 2 else ""})
-    return {
-        "headline": str(form.get("kop") or "").strip(),
-        "profile": str(form.get("profiel") or "").strip(),
-        "highlights": _lines(form.get("hoogtepunten")),
-        "experience": roles,
-        "education": education,
-        "skills": _lines(form.get("vaardigheden")),
-        "languages": _lines(form.get("talen")),
-    }
 
 
 @router.post("/jobs/{job_id}/sollicitatie/documenten/{document_id}/tekst")
@@ -307,7 +286,7 @@ async def save_text(request: Request, job_id: int, document_id: int):
     form = await request.form()
     try:
         if row["kind"] == "resume":
-            content = CvContent.model_validate(_edited_cv(form)).model_dump()
+            content = CvContent.model_validate(edited_cv(form)).model_dump()
         else:
             content = LetterContent.model_validate(
                 {
@@ -320,11 +299,7 @@ async def save_text(request: Request, job_id: int, document_id: int):
                 }
             ).model_dump()
     except (ValidationError, ValueError):
-        return _after(
-            job_id,
-            row["kind"],
-            probleem="Dit kon niet worden opgeslagen. Vul kop en tekst in en houd het profiel tussen de 60 en 800 tekens.",
-        )
+        return _after(job_id, row["kind"], probleem=SAVE_PROBLEM[row["kind"]])
     await run_in_threadpool(
         document_pipeline.save_version,
         job,
@@ -334,6 +309,7 @@ async def save_text(request: Request, job_id: int, document_id: int):
         colour=meta.get("colour"),
         extra={"edited": True},
     )
+    _forget_failure(job_id)
     return _after(job_id, row["kind"], opgeslagen="tekst")
 
 

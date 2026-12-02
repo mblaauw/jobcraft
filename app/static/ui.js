@@ -12,6 +12,39 @@
     if (form && form.matches("form[data-autosubmit]") && target.matches("select, input[type=checkbox], input[type=radio]")) form.requestSubmit();
   });
 
+  // How many lines (data-lines) or blank-line separated blocks (data-blocks) a text may hold,
+  // as "min-max". The browser then holds the form back, so nothing typed is lost to a refusal.
+  const checkCount = (field) => {
+    const blocks = field.dataset.blocks;
+    const range = blocks || field.dataset.lines;
+    if (!range) return;
+    const [min, max] = range.split("-").map(Number);
+    const count = field.value.split(blocks ? /\n\n/ : /\n/).filter((part) => part.trim()).length;
+    const what = blocks ? "alinea's, met een lege regel ertussen" : "regels";
+    const rule = min ? `Gebruik ${min} tot ${max} ${what}.` : `Gebruik hoogstens ${max} ${what}.`;
+    field.setCustomValidity(count < min || count > max ? `${rule} Nu: ${count}.` : "");
+  };
+  document.querySelectorAll("[data-lines], [data-blocks]").forEach(checkCount);
+  document.addEventListener("input", (event) => checkCount(event.target));
+
+  // Sending one form must not throw away what was typed in another: <form data-carry="id">
+  // takes the fields of that form along.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    const source = form.dataset.carry && document.getElementById(form.dataset.carry);
+    if (!source) return;
+    form.querySelectorAll("input[data-carried]").forEach((input) => input.remove());
+    new FormData(source).forEach((value, name) => {
+      if (form.elements.namedItem(name)) return;
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      input.dataset.carried = "";
+      form.append(input);
+    });
+  });
+
   // Prevent double posts and show that a change is being saved.
   const announcement = document.getElementById("jobs-action-status");
   document.querySelectorAll("[data-pending-form]").forEach((form) => {

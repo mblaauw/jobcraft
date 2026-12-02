@@ -16,7 +16,21 @@
 {% if saved == 'gegevens-nieuw' %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Je gegevens zijn opgeslagen en staan nu bovenaan een nieuwe versie van je cv en brief. De vorige versies blijven bewaard.</span></p>{% endif %}
 {% if request.query_params.get('verwijderd') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Die versie is verwijderd.</span></p>{% endif %}
 {% if saved == 'tekst' %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Opgeslagen als nieuwe versie. De vorige blijft bewaard.</span></p>{% endif %}
-{% if status.state == 'error' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ status.error }}</span></p>{% endif %}
+{% if status.state == 'error' %}
+<div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ status.error }}</span>
+  {# The same run again, with the choices already made. #}
+  {% set failed = (status.kind or '').split(':') %}
+  {% set again = 'plan' if failed[0] == 'plan' else ('schrijven' if failed[0] in ('both', 'resume', 'motivatie') else ('documenten/' ~ failed[2] ~ '/toon' if failed[0] == 'tone' else '')) %}
+  {# Without a plan the page's own button below already does this. #}
+  {% if again and has_profile and plan %}
+  <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/{{ again }}" data-pending-form data-carry="plan-form" class="banner-action">
+    {% include '_csrf.html' %}
+    {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ failed[0] }}">{% endif %}
+    <button class="button small" id="studio-retry" type="submit">Probeer opnieuw</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if running %}
   {% include "_studio_progress.html" %}
@@ -50,7 +64,7 @@
   {% else %}
     <section class="studio-start">
       <h2>{{ 'Je cv' if tab == 'cv' else 'Je motivatiebrief' }} is er nog niet</h2>
-      <p>Kies in het plan je invalshoek. Daarna schrijven we hem.</p>
+      <p>Je laat hem schrijven vanuit het plan, met de invalshoek die je daar kiest.</p>
       <a class="button primary" href="?tab=plan">Naar het plan</a>
     </section>
   {% endif %}

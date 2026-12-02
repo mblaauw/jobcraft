@@ -98,7 +98,8 @@ a ring means no score yet. `job-drawer.js` updates `--p` when a score changes.
 
 `ui.js`: `data-autosubmit` (also for a control tied to the form with `form=`),
 `data-pending-form`, `data-swap`, `data-auto-refresh`, `data-elapsed`, `data-copy`,
-`data-menu`, `data-source-filter`, `data-wait-sync` (parts of a waiting block that each
+`data-menu`, `data-carry` (take another form's fields along on submit), `data-lines` and
+`data-blocks` ("min-max" lines or paragraphs a textarea may hold), `data-source-filter`, `data-wait-sync` (parts of a waiting block that each
 poll swaps in, so the current step moves). `jobs.js`: `.filters-more`, `#reach-minutes` and
 its `data-reach-*` partners, `#jobs-progress`, and the keys j, k, Enter, s, x and /.
 `job-drawer.js`: `[data-job-detail]`, `[data-job-link]`, `.vacancy-row`,

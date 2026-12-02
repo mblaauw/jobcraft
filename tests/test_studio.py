@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from test_jobs_page import add_job, client  # noqa: F401
@@ -29,8 +30,10 @@ from app import (
     store,
     vacancy_reader,
     vacancy_text,
+    workflows,
 )
 from app.llm_client import FakeLLMClient
+from app.store.recovery import recover_interrupted_work
 
 PROFILE = (
     "# Profiel\n\n## Werkervaring\nSenior adviseur, Gemeente Utrecht, 2019 - heden\n"
@@ -532,3 +535,90 @@ def test_words_from_skills_and_job_titles_count_on_their_own_unless_everyone_ask
     assert "planning" not in terms and "voorbeeldbedrijf" not in terms and "heden" not in terms
     pieces = vacancy_text.marked("Je hebt klantcontacten in de buitendienst en plant de planning.", terms)
     assert [piece["text"] for piece in pieces if piece["mark"] == "you"] == ["klantcontacten", "buitendienst"]
+
+
+def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):  # noqa: F811
+    job_id = add_job(1)
+    _plan(job_id)
+    reply = client.post(
+        f"/jobs/{job_id}/sollicitatie/gegevens",
+        data={"name": "Sam Voorbeeld", "email": "sam@example.test", "tab": "plan",
+              "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"},
+        follow_redirects=False,
+    )
+    assert reply.status_code == 303
+    plan = application_plan.load(job_id)
+    assert (plan["angle"], plan["answers"], plan["note"]) == ("a", {"q1": "Halve doorlooptijd"}, "Dit wil ik erbij")
+    assert application_plan.stories() == [], "a draft answer is not a story yet"
+
+
+def test_saving_your_details_elsewhere_leaves_the_plan_alone(client):  # noqa: F811
+    job_id = add_job(1)
+    plan = _plan(job_id)
+    plan["note"] = "Blijft staan"
+    application_plan.save(job_id, plan)
+    client.post(f"/jobs/{job_id}/sollicitatie/gegevens", data={"name": "Sam Voorbeeld", "tab": "cv"})
+    assert application_plan.load(job_id)["note"] == "Blijft staan"
+
+
+def test_a_refused_letter_edit_is_explained_as_a_letter(client):  # noqa: F811
+    job_id = add_job(1)
+    job = dict(store.get_job(job_id))
+    letter = {"salutation": "Beste team,", "paragraphs": ["Eerste alinea.", "Tweede alinea."]}
+    document_pipeline.save_version(job, "motivatie", letter)
+    row = store.list_documents(job_id)[0]
+    reply = client.post(
+        f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/tekst",
+        data={"aanhef": "Beste team,", "tekst": "Een enkele alinea."},
+        follow_redirects=False,
+    )
+    assert parse_qs(urlsplit(reply.headers["location"]).query)["probleem"] == [document_content.SAVE_PROBLEM["motivatie"]]
+    assert len(store.list_documents(job_id)) == 1
+
+
+def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):  # noqa: F811
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.add_story("Vraag?", "Oud verhaal")
+    typed = {"invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"}
+    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data=typed)
+    assert application_plan.stories() == []
+    assert application_plan.load(job_id)["note"] == "Dit wil ik erbij"
+
+
+def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch):  # noqa: F811
+    job_id = add_job(1)
+    profile.write_profile(PROFILE, "test")
+    plan = _plan(job_id)
+    plan["note"] = "Blijft staan"
+    application_plan.save(job_id, plan)
+    store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "resume", "error": "Mislukt."}))
+    page = client.get(f"/jobs/{job_id}/sollicitatie?tab=cv").text
+    assert 'id="studio-retry"' in page and 'name="wat" value="resume"' in page
+    monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
+    client.post(f"/jobs/{job_id}/sollicitatie/schrijven", data={"wat": "resume"})
+    assert application_plan.load(job_id)["note"] == "Blijft staan"
+
+
+def test_an_own_save_clears_an_earlier_failure(client, monkeypatch):  # noqa: F811
+    _no_pdf(monkeypatch)
+    job_id = add_job(1)
+    document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
+    row = store.list_documents(job_id)[0]
+    store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "both", "error": "Mislukt."}))
+    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/tekst", data={"aanhef": "Hallo,", "tekst": "Een.\n\nTwee."})
+    recover_interrupted_work()
+    assert workflows._doc_status(job_id) == {}
+    assert "Mislukt." not in client.get(f"/jobs/{job_id}/sollicitatie?tab=brief").text
+
+
+def test_a_failed_plan_says_it_was_the_plan(client, monkeypatch):  # noqa: F811
+    job_id = add_job(1)
+
+    def broken(*_args):
+        raise RuntimeError("stuk")
+
+    monkeypatch.setattr(application_plan, "make", broken)
+    monkeypatch.setattr(workflows, "get_manager", lambda: None)
+    workflows._run_document(job_id, "plan")
+    assert workflows._doc_status(job_id)["error"].startswith("Er ging iets mis bij het maken van je plan.")

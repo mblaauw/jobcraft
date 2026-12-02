@@ -84,6 +84,46 @@ class CriticReview(BaseModel):
     fixes: list[str] = Field(max_length=8)
 
 
+# What to tell someone whose own edit does not fit the shape above.
+SAVE_PROBLEM = {
+    "resume": "Dit kon niet worden opgeslagen. Een cv heeft een kop, een profiel van 60 tot 800 tekens en 2 tot 5 regels onder Voor deze rol.",
+    "motivatie": "Dit kon niet worden opgeslagen. Een brief heeft een aanhef en 2 tot 6 alinea's.",
+}
+
+
+def _lines(raw: object) -> list[str]:
+    return [line.strip() for line in str(raw or "").splitlines() if line.strip()]
+
+
+def edited_cv(form) -> dict:
+    """The CV as someone changed it by hand, from the fields of the edit form."""
+    roles = []
+    for index in range(int(form.get("rollen") or 0)):
+        role = str(form.get(f"rol_{index}") or "").strip()
+        if role:
+            roles.append(
+                {
+                    "role": role,
+                    "organisation": str(form.get(f"organisatie_{index}") or "").strip(),
+                    "period": str(form.get(f"periode_{index}") or "").strip(),
+                    "bullets": _lines(form.get(f"punten_{index}")),
+                }
+            )
+    education = []
+    for line in _lines(form.get("opleiding")):
+        parts = [part.strip() for part in line.split("|")]
+        education.append({"title": parts[0], "organisation": parts[1] if len(parts) > 1 else "", "period": parts[2] if len(parts) > 2 else ""})
+    return {
+        "headline": str(form.get("kop") or "").strip(),
+        "profile": str(form.get("profiel") or "").strip(),
+        "highlights": _lines(form.get("hoogtepunten")),
+        "experience": roles,
+        "education": education,
+        "skills": _lines(form.get("vaardigheden")),
+        "languages": _lines(form.get("talen")),
+    }
+
+
 def is_structured_cv(content: dict) -> bool:
     return "experience" in content
 

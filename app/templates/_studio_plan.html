@@ -1,6 +1,6 @@
 {# The plan: what they want next to your proof, the story to tell, and what would make it stronger. #}
 {% set research = plan.research %}{% set strategy = plan.strategy %}
-<form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/plan" class="plan-redo" data-pending-form>{% include '_csrf.html' %}<span class="small muted">Klopt het plan niet meer, bijvoorbeeld na een nieuw cv?</span> <button class="button quiet small" type="submit">Maak het plan opnieuw</button></form>
+<form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/plan" class="plan-redo" data-pending-form data-carry="plan-form">{% include '_csrf.html' %}<span class="small muted">Klopt het plan niet meer, bijvoorbeeld na een nieuw cv?</span> <button class="button quiet small" type="submit">Maak het plan opnieuw</button></form>
 <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/schrijven" data-pending-form class="plan" id="plan-form">
   {% include '_csrf.html' %}
   <section class="plan-lead">
@@ -90,7 +90,7 @@
     <h2 id="stories-title">Wat je ons eerder vertelde</h2>
     {% if stories %}
     <ul class="plain-list">{% for story in stories %}<li><span class="small muted">{{ story.question }}</span><br>{{ story.answer }}
-      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen">{% include '_csrf.html' %}<button class="button quiet small" type="submit">Verwijder</button></form></li>{% endfor %}</ul>
+      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form">{% include '_csrf.html' %}<button class="button quiet small" type="submit">Verwijder</button></form></li>{% endfor %}</ul>
     {% else %}<p class="muted">Nog niets. Je antwoorden op de vragen hierboven komen hier te staan.</p>{% endif %}
   </section>
 </div>

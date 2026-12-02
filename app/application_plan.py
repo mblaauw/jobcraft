@@ -157,7 +157,7 @@ def save(job_id: int, plan: dict) -> None:
     store.meta_set(_key(job_id), json.dumps(plan, ensure_ascii=False))
 
 
-def choose(job_id: int, angle: str, answers: dict[str, str], note: str) -> dict:
+def choose(job_id: int, angle: str, answers: dict[str, str], note: str, remember: bool = True) -> dict:
     """Keep what someone chose and told us; their stories also serve later applications."""
     plan = load(job_id) or {}
     known = {item["id"]: item for item in plan.get("strategy", {}).get("angles", [])}
@@ -168,9 +168,18 @@ def choose(job_id: int, angle: str, answers: dict[str, str], note: str) -> dict:
     plan["answers"] = kept
     plan["note"] = note.strip()[:2000]
     save(job_id, plan)
-    for key, value in kept.items():
+    for key, value in kept.items() if remember else ():
         add_story(questions[key], value)
     return plan
+
+
+def keep_draft(job_id: int, form) -> None:
+    """Keep what was typed in the plan when another form on that page is sent. Nothing becomes
+    a story yet: that happens when the person asks for the writing."""
+    if "toelichting" not in form or not load(job_id):
+        return
+    answers = {key.removeprefix("antwoord_"): str(value) for key, value in form.items() if key.startswith("antwoord_")}
+    choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""), remember=False)
 
 
 # ---------------------------------------------------------------- stories
