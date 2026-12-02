@@ -13,6 +13,7 @@ from .llm_client import LLMError
 from .util import now_iso, now_local, parse_json_object
 
 STORIES = "doc_stories"
+REMOVED_AT = "story_removed_at"
 MAX_STORIES = 20
 # Constraints that strict structured output rejects on some models; they are checked here.
 _LOOSE = {"title", "default", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"}
@@ -164,7 +165,7 @@ def choose(job_id: int, angle: str, answers: dict[str, str], note: str, remember
     if angle in known:
         plan["angle"] = angle
     questions = {item["id"]: item["question"] for item in plan.get("strategy", {}).get("questions", [])}
-    kept = {key: value.strip()[:1500] for key, value in answers.items() if key in questions and value.strip()}
+    kept = {key: value.strip()[:1500].rstrip() for key, value in answers.items() if key in questions and value.strip()}
     plan["answers"] = kept
     plan["note"] = note.strip()[:2000]
     save(job_id, plan)
@@ -203,21 +204,24 @@ def add_story(question: str, answer: str) -> None:
 def remove_story(index: int) -> None:
     kept = stories()
     if 0 <= index < len(kept):
-        gone = kept.pop(index).get("answer")
+        gone = kept.pop(index)
         store.meta_set(STORIES, json.dumps(kept, ensure_ascii=False))
-        _forget_answer(gone)
+        store.meta_set(REMOVED_AT, now_iso())
+        _forget_answer(gone.get("question"), str(gone.get("answer")).strip())
 
 
-def _forget_answer(answer: str) -> None:
+def _forget_answer(question: str, answer: str) -> None:
     """Removed means removed: no plan of this account keeps it, to send or to bring back."""
     for key, raw in store.meta_like(_key("")):
         try:
             plan = json.loads(raw)
         except ValueError:
             continue
+        asked = {item["id"]: item["question"] for item in (plan.get("strategy") or {}).get("questions", [])}
         answers = plan.get("answers") or {}
-        if answer in answers.values():
-            plan["answers"] = {name: value for name, value in answers.items() if value != answer}
+        left = {name: value for name, value in answers.items() if (asked.get(name), value.strip()) != (question, answer)}
+        if left != answers:
+            plan["answers"] = left
             store.meta_set(key, json.dumps(plan, ensure_ascii=False))
 
 
@@ -225,7 +229,7 @@ def _story_lines() -> list[str]:
     """The newest whole stories that fit, oldest first."""
     lines, size = [], 0
     for item in reversed(stories()):
-        line = f"- {item['question']}: {item['answer']}"
+        line = f"- {item['question']}: {item['answer']}"[:2000]  # one long one must not crowd out the rest
         size += len(line) + 1
         if size > 5000:
             break
@@ -307,6 +311,10 @@ def _carry_choices(earlier: dict, plan: dict) -> None:
     angles = plan["strategy"]["angles"]
     same = next((item for item in angles if item["title"] == chosen["title"]), None)
     if not same:  # worded differently now: the line they picked stays on offer, and chosen
+        # unless a story was removed since it was written: its wording may rest on that story.
+        removed = store.meta_get(REMOVED_AT)
+        if removed and removed >= str(earlier.get("created_at") or ""):
+            return
         same = {**chosen, "id": "eerder"}
         angles.append(same)
     plan["angle"] = same["id"]

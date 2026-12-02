@@ -692,3 +692,40 @@ def test_a_new_plan_hears_the_answers_and_keeps_a_reworded_story_line(monkeypatc
     plan = application_plan.make(manager, dict(store.get_job(job_id)))
     assert "Welk resultaat?: Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
     assert plan["angle"] == "eerder" and plan["strategy"]["angles"][-1]["title"] == "Brug"
+
+
+def test_removing_one_story_leaves_an_equal_answer_to_another_question():
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.choose(job_id, "a", {"q1": "Ja"}, "", remember=False)
+    application_plan.add_story("Heb je BHV?", "Ja")
+    application_plan.remove_story(0)
+    assert application_plan.load(job_id)["answers"] == {"q1": "Ja"}
+
+
+def test_a_cut_off_answer_is_removed_everywhere():
+    job_id = add_job(1)
+    _plan(job_id)
+    long = "x" * 1499 + " and more"
+    application_plan.choose(job_id, "a", {"q1": long}, "")
+    application_plan.choose(job_id, "a", {"q1": long}, "", remember=False)
+    application_plan.remove_story(0)
+    assert application_plan.load(job_id)["answers"] == {}
+
+
+def test_a_huge_story_does_not_hide_the_others():
+    application_plan.add_story("Kort?", "Blijft zichtbaar")
+    application_plan.add_story("Lang?", "y" * 9000)
+    assert "Blijft zichtbaar" in application_plan.person_source()
+
+
+def test_after_a_removal_an_old_story_line_is_not_carried_over(monkeypatch):
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.choose(job_id, "a", {}, "")
+    application_plan.add_story("Vraag?", "Weg")
+    application_plan.remove_story(0)
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
+    reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
+    plan = application_plan.make(_manager([RESEARCH, reworded]), dict(store.get_job(job_id)))
+    assert plan["angle"] == "b" and len(plan["strategy"]["angles"]) == 2
