@@ -32,7 +32,8 @@
       return `${rule} Nu: ${filled.length}.`;
     }
     const limits = parts ? parts.split(",").map(Number) : [];
-    for (const [index, line] of filled.entries()) {
+    for (const [index, line] of value.split("\n").entries()) {
+      if (!line.trim()) continue;
       const found = line.split("|").map((part) => part.trim());
       if (limits.length && !found[0]) return `Regel ${index + 1}: begin met de naam, vóór de eerste |.`;
       const long = limits.findIndex((limit, at) => (found[at] || "").length > limit);

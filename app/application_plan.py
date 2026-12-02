@@ -194,7 +194,8 @@ def stories() -> list[dict]:
 
 
 def add_story(question: str, answer: str) -> None:
-    kept = [item for item in stories() if item.get("answer") != answer]
+    new = (question, answer)
+    kept = [item for item in stories() if (item.get("question"), item.get("answer")) != new]
     kept.append({"question": question, "answer": answer})
     store.meta_set(STORIES, json.dumps(kept[-MAX_STORIES:], ensure_ascii=False))
 
@@ -202,23 +203,47 @@ def add_story(question: str, answer: str) -> None:
 def remove_story(index: int) -> None:
     kept = stories()
     if 0 <= index < len(kept):
-        kept.pop(index)
+        gone = kept.pop(index).get("answer")
         store.meta_set(STORIES, json.dumps(kept, ensure_ascii=False))
+        _forget_answer(gone)
 
 
-def _stories_text() -> str:
-    return "\n".join(f"- {item['question']}: {item['answer']}" for item in stories())[:5000]
+def _forget_answer(answer: str) -> None:
+    """Removed means removed: no plan of this account keeps it, to send or to bring back."""
+    for key, raw in store.meta_like(_key("")):
+        try:
+            plan = json.loads(raw)
+        except ValueError:
+            continue
+        answers = plan.get("answers") or {}
+        if answer in answers.values():
+            plan["answers"] = {name: value for name, value in answers.items() if value != answer}
+            store.meta_set(key, json.dumps(plan, ensure_ascii=False))
+
+
+def _story_lines() -> list[str]:
+    """The newest whole stories that fit, oldest first."""
+    lines, size = [], 0
+    for item in reversed(stories()):
+        line = f"- {item['question']}: {item['answer']}"
+        size += len(line) + 1
+        if size > 5000:
+            break
+        lines.append(line)
+    return lines[::-1]
 
 
 def person_source(plan: dict | None = None) -> str:
     """Everything a document may say about the person. Name and contact are never in here."""
     parts = [profile.read_document_excerpt(12000)]
-    stories_text = _stories_text()
-    if stories_text:
-        parts.append("## Aanvullingen van de gebruiker\n" + stories_text)
+    told = _story_lines()
+    if told:
+        parts.append("## Aanvullingen van de gebruiker\n" + "\n".join(told))
     # Answers still in the plan count as the person's own words too: the writer gets them.
-    if plan and (answered := [value for value in (plan.get("answers") or {}).values() if value not in stories_text]):
-        parts.append("## Antwoorden van de gebruiker voor deze sollicitatie\n" + "\n".join(f"- {value}" for value in answered))
+    asked = {item["id"]: item["question"] for item in ((plan or {}).get("strategy") or {}).get("questions", [])}
+    answered = [f"- {asked.get(key, key)}: {value}" for key, value in ((plan or {}).get("answers") or {}).items()]
+    if fresh := [line for line in answered if line not in told]:
+        parts.append("## Antwoorden van de gebruiker voor deze sollicitatie\n" + "\n".join(fresh))
     if plan and plan.get("note"):
         parts.append("## Toelichting van de gebruiker voor deze sollicitatie\n" + plan["note"])
     return "\n\n".join(part for part in parts if part)
@@ -251,11 +276,11 @@ def research_prompt(job: dict, pages: list[dict]) -> str:
     )
 
 
-def strategy_prompt(job: dict, research: dict) -> str:
+def strategy_prompt(job: dict, research: dict, earlier: dict | None = None) -> str:
     return (
         f"## Vacature\n{job.get('title')} bij {job.get('company') or 'onbekende organisatie'}\n\n"
         f"## Analyse van vacature en werkgever\n{json.dumps(research, ensure_ascii=False)}\n\n"
-        f"## Wat we van de gebruiker weten\n{person_source()}\n\n"
+        f"## Wat we van de gebruiker weten\n{person_source(earlier)}\n\n"
         "Geef JSON met: fit_summary (twee zinnen, eerlijk), evidence (elke belangrijke eis met "
         "{need, proof, strength}), angles (precies 3, elk {id, title, story}; id is a, b of c; "
         "story vertelt in twee zinnen het verhaal van deze invalshoek), recommended_angle, "
@@ -275,12 +300,16 @@ def _carry_choices(earlier: dict, plan: dict) -> None:
             add_story(question, value)
             if question in new_ids:
                 plan["answers"][new_ids[question]] = value
-    chosen = next((item["title"] for item in before.get("angles", []) if item["id"] == earlier.get("angle")), None)
+    chosen = next((item for item in before.get("angles", []) if item["id"] == earlier.get("angle")), None)
     # Only a line someone picked themselves; the old recommendation gives way to the new one.
-    if earlier.get("angle") != before.get("recommended_angle"):
-        for item in plan["strategy"].get("angles", []):
-            if item["title"] == chosen:
-                plan["angle"] = item["id"]
+    if not chosen or chosen["id"] == before.get("recommended_angle"):
+        return
+    angles = plan["strategy"]["angles"]
+    same = next((item for item in angles if item["title"] == chosen["title"]), None)
+    if not same:  # worded differently now: the line they picked stays on offer, and chosen
+        same = {**chosen, "id": "eerder"}
+        angles.append(same)
+    plan["angle"] = same["id"]
 
 
 def make(mgr, job: dict, emit=lambda stage: None) -> dict:
@@ -290,7 +319,7 @@ def make(mgr, job: dict, emit=lambda stage: None) -> dict:
     research = call_json(mgr, research_prompt(job, pages), agent="doc_researcher", model=Research, ref=ref)
     research["employer_facts"] = _sourced_facts(research["employer_facts"], pages)
     emit("strategy")
-    strategy = call_json(mgr, strategy_prompt(job, research), agent="doc_strategist", model=Strategy, ref=ref)
+    strategy = call_json(mgr, strategy_prompt(job, research, load(job["id"])), agent="doc_strategist", model=Strategy, ref=ref)
     if strategy["recommended_angle"] not in {item["id"] for item in strategy["angles"]} and strategy["angles"]:
         strategy["recommended_angle"] = strategy["angles"][0]["id"]
     earlier = load(job["id"]) or {}

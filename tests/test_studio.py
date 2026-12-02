@@ -667,3 +667,28 @@ def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # 
 def test_line_breaks_in_a_profile_count_once():
     profile_text = "x" * 783 + "\r\n" * 6 + "y" * 6
     assert "\r" not in document_content.edited_cv({"profiel": profile_text})["profile"]
+
+
+def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch):  # noqa: F811
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
+    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"antwoord_q1": "Dit moet weg", "toelichting": ""})
+    assert application_plan.load(job_id)["answers"] == {}
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
+    application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))
+    assert application_plan.stories() == []
+
+
+def test_a_new_plan_hears_the_answers_and_keeps_a_reworded_story_line(monkeypatch):
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.choose(job_id, "a", {"q1": "Ja"}, "", remember=False)
+    application_plan.add_story("Andere vraag", "Jaarlijks")
+    assert "- Welk resultaat?: Ja" in application_plan.person_source(application_plan.load(job_id))
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
+    reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
+    manager = _manager([RESEARCH, reworded])
+    plan = application_plan.make(manager, dict(store.get_job(job_id)))
+    assert "Welk resultaat?: Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
+    assert plan["angle"] == "eerder" and plan["strategy"]["angles"][-1]["title"] == "Brug"
