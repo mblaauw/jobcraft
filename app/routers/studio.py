@@ -78,10 +78,14 @@ def _versions(job_id: int, kind: str) -> list[dict]:
     return sorted(found, key=lambda item: item["row"]["version"], reverse=True)
 
 
-def _forget_failure(job_id: int) -> None:
-    """Someone who saved their own version has moved on from an earlier failed run."""
-    if _doc_status(job_id).get("state") == "error":
-        store.meta_set(f"doc_status:{job_id}", "")
+def _forget_failure(job_id: int, saved: str) -> None:
+    """Someone who saved their own version has moved on from an earlier failed run. A save of the
+    other document does not: forgetting which one failed would have both written, and paid, again."""
+    with _document_lock:
+        status = _doc_status(job_id)
+        failed = status.get("retry") or status.get("kind")
+        if status.get("state") == "error" and (failed not in KINDS.values() or failed == saved):
+            store.meta_set(f"doc_status:{job_id}", "")
 
 
 def _enqueue(job_id: int, kind: str) -> str:
@@ -275,7 +279,7 @@ def restyle(job_id: int, document_id: int, design: str = Form(""), colour: str =
     document_pipeline.save_version(
         job, row["kind"], meta["content"], design=design, colour=colour, review=meta.get("review")
     )
-    _forget_failure(job_id)
+    _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"])
 
 
@@ -309,18 +313,19 @@ async def save_text(request: Request, job_id: int, document_id: int):
         colour=meta.get("colour"),
         extra={"edited": True},
     )
-    _forget_failure(job_id)
+    _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"], opgeslagen="tekst")
 
 
 @router.post("/jobs/{job_id}/sollicitatie/documenten/{document_id}/toon")
-def retone(job_id: int, document_id: int, tone: str = Form("")):
+async def retone(request: Request, job_id: int, document_id: int, tone: str = Form("")):
     """In the background like all writing, so nobody has to stay on this page."""
     if tone not in (*document_pipeline.TONES, document_pipeline.CHECKED):
         raise HTTPException(status_code=400, detail="unknown tone")
     _job(job_id)
     row, _meta_data = _document(job_id, document_id)
-    problem = _enqueue(job_id, f"tone:{tone}:{document_id}")
+    application_plan.keep_draft(job_id, await request.form())  # a retry from the plan carries it
+    problem = await run_in_threadpool(_enqueue, job_id, f"tone:{tone}:{document_id}")
     return _after(job_id, row["kind"], probleem=problem)
 
 

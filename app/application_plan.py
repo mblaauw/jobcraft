@@ -216,6 +216,9 @@ def person_source(plan: dict | None = None) -> str:
     stories_text = _stories_text()
     if stories_text:
         parts.append("## Aanvullingen van de gebruiker\n" + stories_text)
+    # Answers still in the plan count as the person's own words too: the writer gets them.
+    if plan and (answered := [value for value in (plan.get("answers") or {}).values() if value not in stories_text]):
+        parts.append("## Antwoorden van de gebruiker voor deze sollicitatie\n" + "\n".join(f"- {value}" for value in answered))
     if plan and plan.get("note"):
         parts.append("## Toelichting van de gebruiker voor deze sollicitatie\n" + plan["note"])
     return "\n\n".join(part for part in parts if part)
@@ -261,6 +264,25 @@ def strategy_prompt(job: dict, research: dict) -> str:
     )
 
 
+def _carry_choices(earlier: dict, plan: dict) -> None:
+    """A new plan may ask other things. What was answered becomes a story, so it is kept and shown;
+    an answer or a chosen story line returns to the plan where the new one has the same wording."""
+    before = earlier.get("strategy", {})
+    asked = {item["id"]: item["question"] for item in before.get("questions", [])}
+    new_ids = {item["question"]: item["id"] for item in plan["strategy"].get("questions", [])}
+    for key, value in (earlier.get("answers") or {}).items():
+        if question := asked.get(key):
+            add_story(question, value)
+            if question in new_ids:
+                plan["answers"][new_ids[question]] = value
+    chosen = next((item["title"] for item in before.get("angles", []) if item["id"] == earlier.get("angle")), None)
+    # Only a line someone picked themselves; the old recommendation gives way to the new one.
+    if earlier.get("angle") != before.get("recommended_angle"):
+        for item in plan["strategy"].get("angles", []):
+            if item["title"] == chosen:
+                plan["angle"] = item["id"]
+
+
 def make(mgr, job: dict, emit=lambda stage: None) -> dict:
     ref = f"job:{job['id']}"
     emit("research")
@@ -281,6 +303,7 @@ def make(mgr, job: dict, emit=lambda stage: None) -> dict:
         "answers": {},
         "note": earlier.get("note", ""),
     }
+    _carry_choices(earlier, plan)
     save(job["id"], plan)
     return plan
 

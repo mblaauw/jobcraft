@@ -622,3 +622,48 @@ def test_a_failed_plan_says_it_was_the_plan(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(workflows, "get_manager", lambda: None)
     workflows._run_document(job_id, "plan")
     assert workflows._doc_status(job_id)["error"].startswith("Er ging iets mis bij het maken van je plan.")
+
+
+def test_saving_the_finished_document_remembers_which_one_still_failed(client, monkeypatch):  # noqa: F811
+    _no_pdf(monkeypatch)
+    job_id = add_job(1)
+    document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
+    row = store.list_documents(job_id)[0]
+    url = f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/tekst"
+    failed = {"state": "error", "kind": "both", "retry": "resume", "error": "Cv mislukt."}
+    store.meta_set(f"doc_status:{job_id}", json.dumps(failed))
+    client.post(url, data={"aanhef": "Hallo,", "tekst": "Een.\n\nTwee."})
+    assert workflows._doc_status(job_id) == failed
+    store.meta_set(f"doc_status:{job_id}", json.dumps({**failed, "retry": "motivatie"}))
+    client.post(url, data={"aanhef": "Dag,", "tekst": "Een.\n\nTwee."})
+    assert workflows._doc_status(job_id) == {}
+
+
+def test_a_new_plan_keeps_what_was_answered_and_chosen(monkeypatch):
+    job_id = add_job(1)
+    _plan(job_id)
+    application_plan.choose(job_id, "a", {"q1": "Halve doorlooptijd"}, "", remember=False)
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
+    plan = application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))
+    assert (plan["angle"], plan["answers"]) == ("a", {"q1": "Halve doorlooptijd"})
+    assert [item["answer"] for item in application_plan.stories()] == ["Halve doorlooptijd"]
+
+
+def test_an_answer_still_in_the_plan_counts_as_the_persons_own_words():
+    assert "37% sneller" in application_plan.person_source({"answers": {"q1": "37% sneller"}})
+
+
+def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # noqa: F811
+    _no_pdf(monkeypatch)
+    job_id = add_job(1)
+    _plan(job_id)
+    document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
+    row = store.list_documents(job_id)[0]
+    monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
+    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"tone": "warmer", "toelichting": "Dit ook"})
+    assert application_plan.load(job_id)["note"] == "Dit ook"
+
+
+def test_line_breaks_in_a_profile_count_once():
+    profile_text = "x" * 783 + "\r\n" * 6 + "y" * 6
+    assert "\r" not in document_content.edited_cv({"profiel": profile_text})["profile"]

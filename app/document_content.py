@@ -86,7 +86,7 @@ class CriticReview(BaseModel):
 
 # What to tell someone whose own edit does not fit the shape above.
 SAVE_PROBLEM = {
-    "resume": "Dit kon niet worden opgeslagen. Een cv heeft een kop, een profiel van 60 tot 800 tekens en 2 tot 5 regels onder Voor deze rol.",
+    "resume": "Dit kon niet worden opgeslagen. Een cv heeft een kop, een profiel van 60 tot 800 tekens en 2 tot 5 regels onder Voor deze rol. Elke regel bij Opleiding begint met de naam van de opleiding.",
     "motivatie": "Dit kon niet worden opgeslagen. Een brief heeft een aanhef en 2 tot 6 alinea's.",
 }
 
@@ -115,7 +115,7 @@ def edited_cv(form) -> dict:
         education.append({"title": parts[0], "organisation": parts[1] if len(parts) > 1 else "", "period": parts[2] if len(parts) > 2 else ""})
     return {
         "headline": str(form.get("kop") or "").strip(),
-        "profile": str(form.get("profiel") or "").strip(),
+        "profile": str(form.get("profiel") or "").replace("\r\n", "\n").strip(),
         "highlights": _lines(form.get("hoogtepunten")),
         "experience": roles,
         "education": education,
