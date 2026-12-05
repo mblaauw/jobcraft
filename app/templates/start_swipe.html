@@ -25,7 +25,7 @@
     {% include '_csrf.html' %}
     <button class="button primary" type="submit" name="answer" value="ja">{{ ui.icon('thumbs-up') }}Ja</button>
     <button class="button" type="submit" name="answer" value="nee">{{ ui.icon('thumbs-down') }}Nee</button>
-    <button class="button link-button" type="submit" name="answer" value="overslaan">Weet ik niet</button>
+    <button class="button quiet" type="submit" name="answer" value="overslaan">Weet ik niet</button>
   </form>
 </article>
 <form method="post" action="/start/vacatures/stoppen" class="start-later" data-pending-form>{% include '_csrf.html' %}<button class="button small" type="submit">Genoeg vacatures, ga verder</button></form>

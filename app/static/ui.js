@@ -12,6 +12,58 @@
     if (form && form.matches("form[data-autosubmit]") && target.matches("select, input[type=checkbox], input[type=radio]")) form.requestSubmit();
   });
 
+  // What the server would refuse is held back by the browser, so nothing typed is lost:
+  // data-lines or data-blocks ("min-max" lines, or blank-line separated paragraphs),
+  // data-parts (longest "a | b | c" parts of each line, the first required) and
+  // data-trimmed (minlength counts without the spaces around the text).
+  const refusal = (field) => {
+    const { blocks, lines, parts, trimmed } = field.dataset;
+    const value = field.value;
+    if (trimmed !== undefined && value && value.trim().length < field.minLength) {
+      return `Gebruik minstens ${field.minLength} tekens. Nu: ${value.trim().length}.`;
+    }
+    const range = blocks || lines;
+    if (!range) return "";
+    const [min, max] = range.split("-").map(Number);
+    const filled = value.split(blocks ? /\n\n/ : /\n/).filter((part) => part.trim());
+    if (filled.length < min || filled.length > max) {
+      const what = blocks ? "alinea's, met een lege regel ertussen" : "regels";
+      const rule = min ? `Gebruik ${min} tot ${max} ${what}.` : `Gebruik hoogstens ${max} ${what}.`;
+      return `${rule} Nu: ${filled.length}.`;
+    }
+    const limits = parts ? parts.split(",").map(Number) : [];
+    for (const [index, line] of value.split("\n").entries()) {
+      if (!line.trim()) continue;
+      const found = line.split("|").map((part) => part.trim());
+      if (limits.length && !found[0]) return `Regel ${index + 1}: begin met de naam, vóór de eerste |.`;
+      const long = limits.findIndex((limit, at) => (found[at] || "").length > limit);
+      if (long >= 0) return `Regel ${index + 1}: deel ${long + 1} mag hoogstens ${limits[long]} tekens zijn.`;
+    }
+    return "";
+  };
+  const checked = "[data-lines], [data-blocks], [data-trimmed]";
+  const check = (field) => field.matches?.(checked) && field.setCustomValidity(refusal(field));
+  document.querySelectorAll(checked).forEach(check);
+  document.addEventListener("input", (event) => check(event.target));
+
+  // Sending one form must not throw away what was typed in another: <form data-carry="id">
+  // takes the fields of that form along.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    const source = form.dataset.carry && document.getElementById(form.dataset.carry);
+    if (!source) return;
+    form.querySelectorAll("input[data-carried]").forEach((input) => input.remove());
+    new FormData(source).forEach((value, name) => {
+      if (form.elements.namedItem(name)) return;
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      input.dataset.carried = "";
+      form.append(input);
+    });
+  });
+
   // Prevent double posts and show that a change is being saved.
   const announcement = document.getElementById("jobs-action-status");
   document.querySelectorAll("[data-pending-form]").forEach((form) => {

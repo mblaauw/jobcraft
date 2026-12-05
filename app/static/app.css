@@ -335,8 +335,6 @@ input[type="file"]::file-selector-button:hover { background: var(--surface-2); b
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: var(--sp-4); }
 .btn-row form { margin: 0; }
 .inline-form { display: inline; margin: 0; }
-.link-button { border: 0; padding: 0; background: none; color: var(--moss); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.link-button:hover { color: var(--moss-hover); }
 
 .icon-button {
   display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0;
@@ -376,7 +374,7 @@ select.input, .field select, .jobs-filters select {
 .panel.form-stack { max-width: none; }
 .input-icon { position: relative; }
 .input-icon > .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
-.input-icon > input { padding-left: 38px !important; }
+.input-icon > input { padding-left: 38px !important; text-overflow: ellipsis; }
 
 /* Switch: a real checkbox with a visual track. */
 .switch, .switch-row { display: inline-flex; align-items: center; gap: 10px; min-height: var(--ctl); cursor: pointer; font-size: var(--fs-sm); font-weight: 600; }
@@ -1210,8 +1208,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
 .swipe-card .chips { margin: 0 0 12px; }
 .swipe-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .swipe-actions .button { min-height: 48px; flex: 1 1 130px; justify-content: center; }
-.swipe-actions .link-button { flex-basis: 100%; min-height: var(--ctl); border: 0; background: none; color: var(--ink-2); text-decoration: none; }
-.swipe-actions .link-button:hover { color: var(--ink); background: var(--sunk); }
+.swipe-actions .button.quiet { flex-basis: 100%; min-height: var(--ctl); }
 .start-question { font-size: var(--fs-lg); line-height: 1.4; letter-spacing: -0.01em; font-weight: 600; margin: 0; }
 
 /* -------------------------------------------------------------- responsive */
@@ -1300,6 +1297,10 @@ details.stage > summary:hover h2 { color: var(--moss); }
   .jobs-matching > span:first-child { display: none; }
   .jobs-links { flex-wrap: nowrap; width: 100%; }
   .jobs-links .button { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
+  /* The line under Gebruikers belongs to its tabs, not under the button stacked below them. */
+  .page-head:has(.users-tabs) { border-bottom: 0; }
+  .page-head:has(.users-tabs) > div:first-child { flex-basis: 100%; max-width: none; }
+  .users-tabs { border-bottom: 1px solid var(--line); }
   .vacancy-list { margin: 0 -16px; border-radius: 0; border-inline: 0; }
   .vacancy-row { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 14px 16px; }
   .vacancy-row .vacancy-score { --size: 44px; }
@@ -1314,7 +1315,6 @@ details.stage > summary:hover h2 { color: var(--moss); }
   .job-actionbar { position: static; padding: 10px 12px; box-shadow: none; }
   .job-actionbar form.group:first-child { width: 100%; }
   .job-text, .job-layout .panel { padding: var(--sp-4); }
-  .pipeline { grid-template-columns: repeat(5, minmax(84px, 1fr)); overflow-x: auto; scrollbar-width: none; }
   .pipeline-step { padding: 10px 12px; }
   .pipeline-step strong { font-size: var(--fs-lg); }
   .app-row { grid-template-columns: auto minmax(0, 1fr); padding: 14px 16px; }
@@ -1357,12 +1357,19 @@ details.stage > summary:hover h2 { color: var(--moss); }
   /* The status tabs run edge to edge and scroll; the note about what is hidden drops under the count. */
   .jobs-bar .status-tabs { margin: 0 -16px; padding: 0 16px; }
   .jobs-results-note { grid-column: 1 / -1; grid-row: 2; }
+  .jobs-results-note::first-letter { text-transform: uppercase; }
+  .jobs-matching { width: 100%; margin-left: 0; }
   .jobs-results-head { grid-template-columns: minmax(0, 1fr) auto; }
   .jobs-results-head .filters-sort { grid-column: 2; }
 }
 
 @media (max-width: 520px) {
   .stats { grid-template-columns: minmax(0, 1fr); }
+  /* Five stages do not fit side by side: three on the first row, two on the second, all in view. */
+  .pipeline { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pipeline-step { grid-column: span 2; }
+  .pipeline-step:nth-child(n + 4) { grid-column: span 3; border-top: 1px solid var(--line); }
+  .pipeline-step:nth-child(4) { border-left: 0; }
   .reach-ticks .is-minor { display: none; }
   .start-steps li:not(.is-current) { font-size: 0; gap: 0; }
   .start-steps li:not(.is-current) span { font-size: var(--fs-2xs); }

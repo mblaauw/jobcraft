@@ -141,7 +141,7 @@ def _doc_status(job_id: int) -> dict:
         # run, and "probeer het opnieuw" would have someone start it a second time.
         owner = tenancy.user_id()
         if age > DOC_STALE_SECONDS and not tasks.waiting("document", owner, f"document:{owner}:{job_id}:"):
-            return {"state": "error", "error": "Dit duurde te lang. Probeer het opnieuw."}
+            return {"state": "error", "kind": status.get("kind"), "error": "Dit duurde te lang. Probeer het opnieuw."}
     return status
 
 
@@ -198,7 +198,8 @@ def _run_document(job_id: int, kind: str) -> None:
         )
     except Exception as exc:
         log.exception("document generation failed")
-        message = "Er ging iets mis bij het schrijven. Probeer het opnieuw."
+        doing = "maken van je plan" if kind == "plan" else "schrijven"
+        message = f"Er ging iets mis bij het {doing}. Probeer het opnieuw."
         retry = {}
         if isinstance(exc, LLMAuthError | LLMRateLimited):
             message = "De AI-dienst is nu niet bereikbaar. Probeer het later opnieuw."
