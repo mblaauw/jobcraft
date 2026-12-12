@@ -23,6 +23,10 @@ from .util import now_local, parse_json_object
 PROFILE_PROMPT_LIMIT = 4000
 
 
+class InvalidVerdict(ValueError):
+    """The matcher returned an answer that does not fit the verdict schema."""
+
+
 def _parse_verdict(text: str) -> dict:
     data = parse_json_object(text)
     score = data.get("score")
@@ -260,7 +264,10 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
         float(usage.get("cost_usd") or 0.0),
         agent="matcher",
     )
-    verdict = _parse_verdict(text)
+    try:
+        verdict = _parse_verdict(text)
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        raise InvalidVerdict("Invalid matcher verdict") from exc
     reason = json.dumps(
         {
             "why": verdict["why"],
@@ -338,7 +345,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
-            if isinstance(exc, ValueError | KeyError | TypeError | LLMSchemaError):
+            if isinstance(exc, LLMSchemaError | InvalidVerdict):
                 # An answer that cannot be read is this vacancy's problem. An expired key, a
                 # rate limit or a timeout is not: those vacancies must be tried again at once.
                 failed_today.add(job["id"])

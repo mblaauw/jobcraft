@@ -307,3 +307,26 @@ def test_interview_turn_includes_user_message_and_streams_tokens():
     done = next(event for event in events if event["type"] == "done")
     assert done["user"]["text"] == "Nog een antwoord"
     assert done["assistant"]["text"] == "Nog hallo"
+
+
+def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch):
+    from app.llm_client import LLMError
+
+    job_id = add_job(1, "Amsterdam", "2026-10-01T10:00:00")
+    monkeypatch.setattr(systemone, "enabled", lambda: False)
+    monkeypatch.setattr(
+        matching.ranking, "escalation_candidates", lambda *args, **kwargs: [store.get_job(job_id)]
+    )
+    monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
+    outcomes = iter([LLMError("429"), LLMError("invalid response"), ValueError(), "{}"])
+
+    class Fake:
+        def generate(self, *args, **kwargs):
+            result = next(outcomes)
+            if isinstance(result, Exception):
+                raise result
+            return result, {}
+
+    for expected in (set(), set(), set(), {job_id}):
+        assert matching.match_jobs(Fake(), limit=1)["failed"] == 1
+        assert matching._failed_today() == expected

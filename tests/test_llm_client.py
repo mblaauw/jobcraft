@@ -97,3 +97,43 @@ def test_stream_complete_yields_tokens_and_usage():
     assert usage["output_tokens"] == 2
     assert '"stream":true' in seen["body"]
     assert "include_usage" in seen["body"]
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("3600", 30),
+        ("Thu, 01 Jan 1970 00:00:10 GMT", 10.1),
+        ("bad", 1.1),
+        ("NaN", 1.1),
+        ("-1", 1.1),
+    ],
+)
+def test_retry_after(monkeypatch, header, expected):
+    delays = []
+    monkeypatch.setattr("app.llm_client.time.time", lambda: 0)
+    monkeypatch.setattr("app.llm_client.time.sleep", delays.append)
+    monkeypatch.setattr("app.llm_client.random.uniform", lambda a, b: 0.1)
+    responses = iter(
+        [
+            httpx.Response(429, headers={"retry-after": header}),
+            httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}),
+        ]
+    )
+    assert _client(lambda request: next(responses), retries=1).complete([]).text == "ok"
+    assert delays == [expected]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html>",
+        "[]",
+        '{"choices":[null]}',
+        '{"choices":[{"message":{"content":[]}}]}',
+        '{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":"oops"}}',
+    ],
+)
+def test_invalid_provider_response(body):
+    with pytest.raises(LLMError):
+        _client(lambda request: httpx.Response(200, text=body)).complete([])
