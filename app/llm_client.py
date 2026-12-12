@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -57,6 +60,25 @@ class Completion:
     usage: dict[str, Any]
     model: str
     parsed: Any | None = None
+
+
+def _retry_delay(header: str | None, attempt: int) -> float:
+    delay = 2 ** min(attempt, 5)
+    if header:
+        try:
+            seconds = float(header)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(header)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                delay = max(0, when.timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass  # Keep exponential backoff for malformed dates.
+        else:
+            if math.isfinite(seconds) and seconds >= 0:
+                delay = seconds
+    return min(30, delay + random.uniform(0, 0.25))
 
 
 def _usage(payload: dict, model: str) -> dict[str, Any]:
@@ -194,8 +216,7 @@ class OpenAICompatClient:
                 if response.status_code == 429:
                     last_error = LLMRateLimited("LLM-provider rate limit")
                     if attempt < self.max_retries:
-                        delay = float(response.headers.get("retry-after", 2**attempt))
-                        time.sleep(delay + random.uniform(0, 0.25))
+                        time.sleep(_retry_delay(response.headers.get("retry-after"), attempt))
                         continue
                     raise last_error
                 if response.status_code >= 500:
@@ -210,16 +231,20 @@ class OpenAICompatClient:
                 elif response.status_code >= 400:
                     raise LLMError(f"LLM-provider HTTP {response.status_code}")
                 else:
-                    payload = response.json()
-                    choices = payload.get("choices") or []
-                    if not choices:
-                        raise LLMError("LLM response has no choices")
-                    text = (choices[0].get("message") or {}).get("content") or ""
-                    return Completion(
-                        text=text,
-                        usage=_usage(payload, body["model"]),
-                        model=body["model"],
-                    )
+                    try:
+                        payload = response.json()
+                        choices = payload["choices"]
+                        if not isinstance(choices, list) or not choices:
+                            raise LLMError("LLM response has no choices")
+                        text = choices[0]["message"]["content"]
+                        if not isinstance(text, str):
+                            raise LLMError("LLM response has no text")
+                        if payload.get("usage") is not None and not isinstance(payload["usage"], dict):
+                            raise LLMError("Invalid LLM usage")
+                        usage = _usage(payload, body["model"])
+                    except (ValueError, KeyError, TypeError, OverflowError):
+                        raise LLMError("Invalid LLM provider response") from None
+                    return Completion(text=text, usage=usage, model=body["model"])
             if attempt < self.max_retries:
                 time.sleep((2**attempt) + random.uniform(0, 0.25))
         raise LLMError(str(last_error or "LLM request failed"))
