@@ -344,13 +344,20 @@ def load() -> dict:
     return stored
 
 
+def prepared(data: dict) -> dict:
+    """Per-pass lookup sets. Keep the saved spelling and order intact."""
+    return {**data, **{key: frozenset(name.lower() for name in data.get(key, ()))
+                       for key in ("liked_companies", "disliked_companies")}}
+
+
 def rule_adjust(
-    text: str, company: str | None, source_id: str | None, data: dict | None = None
+    text: str, company: str | None, source_id: str | None, data: dict | None = None,
+    *, normalized: bool = False,
 ) -> tuple[float, list[str]]:
     data = data if data is not None else {}
     if not data.get("counts", {}).get("up") and not data.get("counts", {}).get("down"):
         return 0.0, []
-    low = text.lower()
+    low = text if normalized else text.lower()
     delta = 0.0
     notes: list[str] = []
 
@@ -368,11 +375,13 @@ def rule_adjust(
         notes.append("feedback-: " + ", ".join(disliked_hits[:4]))
 
     if company:
+        if not isinstance(data.get("liked_companies"), frozenset):
+            data = prepared(data)
         company_low = company.lower()
-        if company_low in {name.lower() for name in data.get("liked_companies", [])}:
+        if company_low in data["liked_companies"]:
             delta += 4.0
             notes.append("eerdere upvote voor organisatie")
-        elif company_low in {name.lower() for name in data.get("disliked_companies", [])}:
+        elif company_low in data["disliked_companies"]:
             delta -= 6.0
             notes.append("eerdere downvote voor organisatie")
 

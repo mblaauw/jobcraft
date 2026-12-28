@@ -200,3 +200,55 @@ def test_plan_cv_and_letter_calls_know_what_day_it_is(cv, monkeypatch):
     cv_ai.coach(manager, cv)
     prompt = manager.client.calls[0]["messages"][-1]["content"]
     assert prompt.rstrip().endswith("Vandaag is 5 november 2026. Reken een periode tot 'heden' tot vandaag.")
+
+
+def test_old_active_import_cannot_be_replaced_and_failed_submission_rolls_back(client, monkeypatch):  # noqa: F811
+    import sqlite3
+
+    monkeypatch.setattr(runtime, "manager", _manager([]))
+    assert not cv_ai.request("import", text="eerste")
+    task = tasks.claim_next()
+    cv_ai._set_status("running", "import", updated_at="2000-01-01T00:00:00+00:00")
+    assert cv_ai.status()["state"] == "running"
+    assert cv_ai.request("import", text="tweede")
+    assert cv_ai.request("coach")
+    assert json.loads(store.meta_get(cv_ai.TEXT_KEY))["text"] == "eerste"
+    tasks.fail(task["id"], "interrupted")
+    assert cv_ai.status()["retry"]
+    with store.connect() as con:
+        con.execute("CREATE TRIGGER reject_cv BEFORE INSERT ON user_meta WHEN NEW.key='cv_import_text' "
+                    "BEGIN SELECT RAISE(FAIL,'blocked'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        cv_ai.request("import", text="replacement")
+    assert tasks.open_count() == 0
+    assert json.loads(store.meta_get(cv_ai.TEXT_KEY))["text"] == "eerste"
+    assert cv_ai.status()["state"] == "error"
+
+
+def test_blocked_cv_replacement_stays_editable_and_stale_retry_needs_review(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "manager", _manager([]))
+    assert not cv_ai.request("import", text="Eerste bewaarde tekst")
+    url = "/profile/cv/inlezen"
+    page = client.post(url, data={"actie": "delen", "tekst": "Nieuwe tekst", "base": cv_model.profile_digest()})
+    assert "Er loopt nog" in page.text and "Nieuwe tekst" in page.text
+    task = tasks.claim_next()
+    profile.merge_sections({"Over mij": "Nieuw"})
+    with tenancy.scope({"id": task["owner"]}):
+        monkeypatch.setattr(cv_ai, "get_manager", lambda: pytest.fail("stale CV reached provider"))
+        failure = cv_ai._task_import(task)
+    assert isinstance(failure, tasks.Failed)
+    tasks.fail(task["id"], failure.message)
+    attempt = cv_ai.status()["attempt"]
+    page = client.post(url, data={"bron": "opnieuw", "attempt": attempt})
+    assert "Eerste bewaarde tekst" in page.text and "Controleer de bewaarde tekst" in page.text
+    from bs4 import BeautifulSoup
+    saved = {item["name"]: item["value"] for item in BeautifulSoup(page.text, "html.parser").select("input[name]")}
+    assert saved["attempt"] == attempt
+    assert not tasks.open_count()
+    assert not cv_ai.request("import", text="Andere tekst")
+    task = tasks.claim_next()
+    tasks.fail(task["id"], "interrupted")
+    assert "al afgehandeld" in client.post(url, data={"bron": "opnieuw", "attempt": attempt}).text
+    page = client.post(url, data={**saved, "actie": "delen", "tekst": "stale " * 60})
+    assert "al afgehandeld" in page.text and cv_ai.pending_import()["text"] == "Andere tekst"
+    assert not tasks.open_count()

@@ -23,11 +23,18 @@ from .scoring.freshness import (
 )
 from .scoring.freshness import effective_fit as effective_fit
 from .scoring.freshness import for_display as for_display
-from .scoring.route import HANDLED_STATUSES, OUTCOMES, Route, Thresholds, read_thresholds
+from .scoring.route import (
+    HANDLED_STATUSES,
+    OUTCOMES,
+    Route,
+    RouteSummary,
+    Thresholds,
+    read_thresholds,
+)
 from .scoring.route import route as _route
-from .scoring.rules import _row_get, rule_score
+from .scoring.rules import Facts, _row_get, facts, rule_score
+from .scoring.signals import batch_travel, prepare_travel
 from .scoring.signals import excluded_from_matching as excluded_from_matching
-from .scoring.signals import prepare_travel
 from .scoring.signals import refresh_travel as refresh_travel
 from .scoring.signals import signals_of as signals_of
 from .scoring.signals import travel_of as travel_of
@@ -47,11 +54,12 @@ def rank_for(
     calibration: tuple[float, float] = (1.0, 0.0),
     taste_score: float | None = None,
     weights=None,
+    known: Facts | None = None,
 ) -> tuple[float, RankDetail]:
     # Hard-filter rules also read typed_signals. Discard old facts together with old fit.
     if signals is None and _row_get(job, "typed_signals"):
         job = {**job, "typed_signals": None}
-    rule, notes = rule_score(job, preferences, feedback_data)
+    rule, notes = rule_score(job, preferences, feedback_data, known)
     fit = calibrated_fit(signals, calibration)
     llm = None
     if digest is not None and verdict_is_fresh(job, digest):
@@ -76,8 +84,7 @@ def immediate_score(job) -> float:
 
 
 def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
-    """Reblend small selections immediately. For large ones update a single vacancy
-    and queue the full comparison. Worker tasks that route on fresh rank pass ``full_pass_here``."""
+    """Reblend small selections immediately. Workers routing on fresh rank pass ``full_pass_here``."""
     revision = feedback.revision()
     if not full_pass_here and job_state.large_catalogue(store.WEB_WALK_LIMIT):
         job = store.get_job(job_id)
@@ -135,29 +142,34 @@ def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
         tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
 
 
-def after_signals(job_id: int, signals: dict) -> None:
-    """A fresh quick assessment for one job joins the stored parts, then everything re-blends."""
-    try:
-        parts = json.loads(store.meta_get(PARTS_KEY) or "{}")
-        stored = json.loads(store.meta_get("fit_calibration") or "{}")
-        calibration = (float(stored.get("slope", 1.0)), float(stored.get("intercept", 0.0)))
-    except (ValueError, TypeError):
-        parts, calibration = {}, (1.0, 0.0)
-    if str(job_id) in parts:
-        parts[str(job_id)][1] = calibrated_fit(signals, calibration)
-        store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
-    after_vote(job_id, full_pass_here=True)  # the worker routes on the new rank next
-
-
-def after_verdict(job_id: int, score: float) -> None:
-    """A fresh verdict for one job joins the stored parts, then everything re-blends cheaply."""
+def _update_part(job_id: int, column: int, value: float | None, rule: float | None = None) -> None:
     try:
         parts = json.loads(store.meta_get(PARTS_KEY) or "{}")
     except ValueError:
-        parts = {}
+        return
     if str(job_id) in parts:
-        parts[str(job_id)][2] = score
+        if rule is not None:
+            parts[str(job_id)][0] = round(rule, 1)
+        parts[str(job_id)][column] = value
         store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
+
+
+def after_signals(job_id: int, signals: dict) -> None:
+    """A fresh quick assessment joins the stored parts before the worker routes."""
+    try:
+        stored = json.loads(store.meta_get("fit_calibration") or "{}")
+        calibration = (float(stored.get("slope", 1.0)), float(stored.get("intercept", 0.0)))
+    except (ValueError, TypeError):
+        calibration = (1.0, 0.0)
+    job, prefs = store.get_job(job_id), profile.read_preferences()
+    if job is not None and current_signals(job, systemone.signals_digest(preferences=prefs)) == signals:
+        rule, _ = rule_score(job, prefs, feedback.load())
+        _update_part(job_id, 1, calibrated_fit(signals, calibration), rule)
+    after_vote(job_id, full_pass_here=True)
+
+
+def after_verdict(job_id: int, score: float) -> None:
+    _update_part(job_id, 2, score)
     after_vote(job_id, full_pass_here=True)
 
 
@@ -168,8 +180,8 @@ def rerank_all(
     limit: int | None = None,
     route: bool = True,
 ) -> int:
-    """Rank every live vacancy; ``limit`` keeps a pass inside a web request small, and a
-    caller that routes itself right after passes ``route=False`` to spare a second walk."""
+    """Rank every live vacancy. ``limit`` keeps a pass inside a web request small, and a
+    caller that routes itself right after passes ``route=False`` to skip route aggregation."""
     if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
         return 0
     revision = feedback.revision()
@@ -186,6 +198,11 @@ def rerank_all(
         scores: dict[int, float] = {}
         parts: dict[int, list] = {}
         markers = {}
+        data = feedback.prepared(data)
+        travel = batch_travel()
+        summary = RouteSummary(TOP_OF_LIST) if route and not limit else None
+        if summary:
+            quick, thresholds = systemone.enabled(), read_thresholds()
         with ranking_inputs(limit) as (pairs, labels, jobs):
             calibration = fit_calibration(pairs, digest, signal_digest)
             tastes = taste.scores(labels, prefs, lambda job: verdict_is_fresh(job, digest))
@@ -193,32 +210,36 @@ def rerank_all(
                 jobs = prepare_travel(list(jobs))
             for job in jobs:
                 signals = current_signals(job, signal_digest)
-                rank, detail = rank_for(
-                    job, prefs, data, signals, digest, calibration, tastes.get(job["id"]), weights
-                )
+                known = facts(job, prefs, travel(job), stored=True)
+                rank, detail = rank_for(job, prefs, data, signals, digest, calibration,
+                                        tastes.get(job["id"]), weights, known)
+                if summary:
+                    decision = Route("excluded", "limits", "") if known.conflicts else _route(
+                        job, signals, fresh=detail["llm"] is not None, rank=rank,
+                        too_far=geo.too_far(known.travel), quick=quick, thresholds=thresholds,
+                    )
+                    summary.add(job["id"], decision, rank)
                 if (job["typed_signals"] and signals is None) or (job["match_score"] is not None and detail["llm"] is None):
                     markers[job["id"]] = rank_marker(job, rank, digest, signal_digest)
-                scores[job["id"]] = rank
+                if job["rank_score"] != rank:
+                    scores[job["id"]] = rank
                 parts[job["id"]] = [detail["rule"], detail["fit"], detail["llm"]]
         if not store.set_rank_scores(scores, revision=revision):
             return 0
-        store.meta_set(
-            "fit_calibration",
-            json.dumps({"slope": calibration[0], "intercept": calibration[1]}),
-        )
+        store.meta_set("fit_calibration", json.dumps({"slope": calibration[0], "intercept": calibration[1]}))
         save_rank_markers(markers)
+        del jobs, markers, scores
         store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
         store.meta_set("rank_has_taste", "1" if tastes else "0")
         store.meta_set("queue_depth_digest", "")
-        count = len(scores)
-        del jobs, tastes, parts, markers, scores
+        count = len(parts)
+        del tastes, parts
         # Queue after publishing the partial cache. Even a very fast worker must have the last write.
         if limit and count >= limit:
             owner = tenancy.user_id()
             tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
-        if limit or not route:  # a partial pass in a request: the worker's full pass routes everything
-            return count
-        _remember_routes(digest, routed(digest, prefs, data))
+        if summary:
+            _publish_routes(digest, summary)
     return count
 
 
@@ -227,22 +248,16 @@ TOP_OF_LIST = 200  # the vacancies a person actually scrolls through
 
 def _remember_routes(digest: str, decided) -> dict[str, int]:
     """Queue depth and route counts from one routed pass, cached until the digest changes."""
-    counts = dict.fromkeys(OUTCOMES, 0)
-    history, eligible = {}, []
+    summary = RouteSummary(TOP_OF_LIST)
     for decision, rank, job in decided:
-        counts[decision.outcome] += 1
-        history[job["id"]] = f"{decision.outcome}:{decision.code}"
-        if decision.outcome != "excluded":
-            eligible.append((rank, decision))
-    # How much of the top still waits for Jev: new vacancies land there with an optimistic
-    # rank, so an administrator should see when the quick assessment is not keeping up.
-    top = _by_rank(eligible)[:TOP_OF_LIST]
-    store.meta_set(
-        "top_wait",
-        json.dumps({"waiting": sum(1 for decision in top if decision.outcome == "wait"), "of": len(top)}),
-    )
-    # Only changes are stored, so the history says when and why a vacancy moved route.
-    store.record_routes(history)
+        summary.add(job["id"], decision, rank)
+    return _publish_routes(digest, summary)
+
+
+def _publish_routes(digest: str, summary: RouteSummary) -> dict[str, int]:
+    counts = summary.counts
+    store.meta_set("top_wait", json.dumps(summary.gap()))
+    store.record_routes(summary.history)
     store.meta_set("queue_depth", str(counts["escalate"]))
     store.meta_set("route_counts", json.dumps(counts))
     store.meta_set("queue_depth_digest", digest)
@@ -271,14 +286,8 @@ def _decide(
         data = feedback_data if feedback_data is not None else feedback.load()
         rank = rank_for(job, prefs, data, signals, digest)[0]
     decision = _route(
-        job,
-        signals,
-        fresh=verdict_is_fresh(job, digest),
-        rank=rank,
-        too_far=geo.too_far(travel),
-        wanted=wanted,
-        quick=quick,
-        thresholds=thresholds,
+        job, signals, fresh=verdict_is_fresh(job, digest), rank=rank,
+        too_far=geo.too_far(travel), wanted=wanted, quick=quick, thresholds=thresholds,
     )
     return decision, rank
 
@@ -375,10 +384,7 @@ def top_wait() -> dict | None:
 
 
 def queue_depth(digest: str, *, compute: bool = True) -> int | None:
-    """How many vacancies still wait for a full assessment. Counting it fresh is a routed
-    pass over the whole catalogue: some 12 s and hundreds of MB at 25,000 vacancies. A page
-    passes ``compute=False``: it gets the last count (None if there is none) and the worker
-    is asked for a fresh one, which a full re-rank stores."""
+    """With compute=False, return the last count and let a worker refresh it."""
     if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
         return 0
     cached = store.meta_get("queue_depth")

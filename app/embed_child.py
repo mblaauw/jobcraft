@@ -68,13 +68,19 @@ def load_model(root: Path) -> StaticModel:
     return StaticModel.from_pretrained(str(root), force_download=False)
 
 
-def encode(model, texts, output):
-    header = {"descr": np.dtype(np.float32).str, "fortran_order": False, "shape": (len(texts), model.dim)}
+def encode(model, texts, output, *, catalogue=False):
+    dtype = np.float16 if catalogue else np.float32
+    header = {"descr": np.dtype(dtype).str, "fortran_order": False, "shape": (len(texts), model.dim)}
     np.lib.format.write_array_header_1_0(output, header)
     for start in range(0, len(texts), BATCH):
         vectors = model.encode(texts[start:start + BATCH], use_multiprocessing=False)
-        output.write(np.asarray(vectors, dtype=np.float32).tobytes())
+        batch = np.asarray(vectors, dtype=np.float32)
+        if catalogue:
+            # Normalize at full precision before rounding into the index's storage format.
+            batch = batch / (np.linalg.norm(batch, axis=1, keepdims=True) + 1e-9)
+        output.write(batch.astype(dtype, copy=False).tobytes())
 
 
 if __name__ == "__main__":
-    encode(load_model(Path(sys.argv[1])), json.load(sys.stdin), sys.stdout.buffer)
+    encode(load_model(Path(sys.argv[1])), json.load(sys.stdin), sys.stdout.buffer,
+           catalogue=sys.argv[2:] == ["--catalogue"])

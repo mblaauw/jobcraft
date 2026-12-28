@@ -85,7 +85,10 @@ def ranking_inputs(limit: int | None = None) -> Iterator[tuple[sqlite3.Cursor, s
         ids = json.dumps(_ids(con, limit))
         pairs = _rows(con, ids, _META + ",typed_signals",
                       "WHERE match_score IS NOT NULL AND typed_signals IS NOT NULL")
-        labels = _rows(con, ids, _META)
+        # A label only needs vacancy fingerprint fields for a stored verdict.
+        identity = ("title", "company", "location", "hours", "url", "lat", "lon")
+        labels = _rows(con, ids, "job.id, content_hash, source_id, status, vote, match_score, profile_hash, "
+                       + ", ".join(f"CASE WHEN match_score IS NOT NULL THEN {key} END AS {key}" for key in identity))
         yield pairs, labels, _rows(con, ids)
 
 

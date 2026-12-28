@@ -33,11 +33,11 @@ def test_a_partial_rerank_ranks_the_newest_and_leaves_routing_to_the_worker(clie
         add_job(f"Vacature {n}", date=f"2026-10-0{n}")
     routed = []
     monkeypatch.setattr(ranking, "rerank_all", REAL_RERANK)
-    monkeypatch.setattr(ranking, "routed", lambda *args, **kwargs: routed.append(1) or [])
+    monkeypatch.setattr(store, "record_routes", lambda history: routed.append(len(history)))
     assert ranking.rerank_all(limit=2) == 2
     assert routed == []
     assert ranking.rerank_all() == 3
-    assert routed == [1]
+    assert routed == [3]
 
 
 def test_onboarding_ranks_part_in_the_request_and_the_whole_in_the_worker(flow, monkeypatch):  # noqa: F811

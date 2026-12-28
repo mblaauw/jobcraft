@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from . import account_lifecycle, memory, store, tenancy
 from .contracts import ClaimedTask
+from .store.recovery import release_document
 from .task_submission import AGAIN
 from .task_submission import enqueue as enqueue
 from .task_submission import enqueue_in as enqueue_in
@@ -89,14 +90,33 @@ def finish(task_id: int, result: dict | None = None) -> None:
         _follow_up(con, task_id)
 
 
+def _release_status(con: sqlite3.Connection, task_id: int) -> None:
+    """A claim can fail before the handler gets to clear the account's busy flag."""
+    row = con.execute("SELECT kind,owner,payload_json FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if not row:
+        return
+    if row["kind"] == "document":
+        release_document(con, row["owner"], row["payload_json"])
+        return
+    key = {"consolidate": "bootstrap_status", "match": "match_status"}.get(row["kind"])
+    if key:
+        con.execute(
+            "UPDATE user_meta SET value='interrupted' WHERE owner=? AND key=? AND value='running' "
+            "AND NOT EXISTS (SELECT 1 FROM tasks WHERE owner=? AND kind=? AND status IN ('queued','running'))",
+            (row["owner"], key, row["owner"], row["kind"]),
+        )
+
+
 def fail(task_id: int, error: str, result: dict | None = None) -> None:
     with store.connect() as con:
-        con.execute(
+        changed = con.execute(
             "UPDATE tasks SET status='error', error=?, result_json=?, finished_at=? "
             "WHERE id=? AND status='running'",
             (error[:1000], json.dumps(result) if result is not None else None, store.now(), task_id),
         )
-        _follow_up(con, task_id)
+        if changed.rowcount:
+            _follow_up(con, task_id)
+            _release_status(con, task_id)
 
 
 def cancel(task_id: int, *, owner: str | None) -> bool:
@@ -107,6 +127,8 @@ def cancel(task_id: int, *, owner: str | None) -> bool:
             "WHERE id=? AND owner IS ? AND status='queued'",
             (store.now(), task_id, owner),
         )
+        if cursor.rowcount:
+            _release_status(con, task_id)
     return cursor.rowcount > 0
 
 
@@ -339,6 +361,7 @@ def _close_interrupted(con: sqlite3.Connection, row: sqlite3.Row, *, resume: boo
         )
     elif resume:  # a re-rank cut off by a restart still owes the pass that was asked for
         _follow_up(con, row["id"])
+    _release_status(con, row["id"])
     return again
 
 

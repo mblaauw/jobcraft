@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import sqlite3
-from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -36,7 +36,6 @@ STATUS_KEY = "cv_status"
 TEXT_KEY = "cv_import_text"  # the text to read waits here, not in the task queue
 DRAFT_KEY = "cv_draft"
 COACH_KEY = "cv_coach"
-STALE_SECONDS = 10 * 60
 MAX_NOTES = 12
 START_SOURCE = "start"  # a CV confirmed in the quick start needs no second approval
 KINDS = ("vraag", "klopt_niet", "sterker", "niet_claimen")
@@ -63,42 +62,66 @@ def status() -> dict:
         data = json.loads(store.meta_get(STATUS_KEY) or "{}")
     except ValueError:
         return {}
-    if data.get("state") == "running":
-        try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(data.get("updated_at") or "")).total_seconds()
-        except ValueError:
-            age = 0
-        if age > STALE_SECONDS:
-            data = {"state": "error", "kind": data.get("kind"), "error": "Dit duurde te lang. Probeer het opnieuw."}
+    if not isinstance(data, dict):
+        return {}
+    if data.get("state") == "running" and not tasks.waiting(
+        f"cv_{data.get('kind')}", tenancy.user_id(), "cv:"
+    ):
+        data = {"state": "error", "kind": data.get("kind"), "error": "De taak is onderbroken. Probeer het opnieuw."}
     if data.get("state") == "error" and data.get("kind") == "import":
-        data["retry"] = text_waiting()  # the text is still there: one button reads it again
+        waiting = pending_import()
+        data["retry"] = bool(waiting)
+        data["attempt"] = waiting.get("attempt", "")
     return data
 
 
-def text_waiting() -> bool:
+def pending_import() -> dict:
     try:
-        return bool(json.loads(store.meta_get(TEXT_KEY) or "{}").get("text"))
+        waiting = json.loads(store.meta_get(TEXT_KEY) or "{}")
     except ValueError:
-        return False
+        return {}
+    return waiting if isinstance(waiting, dict) and waiting.get("text") else {}
+
+
+def text_waiting() -> bool:
+    return bool(pending_import())
 
 
 def _set_status(state: str, kind: str, **extra) -> None:
     store.meta_set(STATUS_KEY, json.dumps({"state": state, "kind": kind, "updated_at": now_iso(), **extra}))
 
 
-def request(kind: str, text: str = "", source: str = "", contact: dict | None = None) -> str:
-    """Queue an import or a coach run; returns what to tell the person, or empty."""
-    if status().get("state") == "running":
-        return ""
+@editing()
+def request(kind: str, text: str = "", source: str = "", contact: dict | None = None,
+            *, after_import: int | None = None) -> str:
+    """Serialize submissions for the shared CV slot, including the import-to-coach handoff."""
     if getattr(runtime.manager, "client", None) is None:
         return "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw."
     if budget_reached():
         return "Je daglimiet voor AI is bereikt. Morgen kan het weer."
-    if text:
-        store.meta_set(TEXT_KEY, json.dumps({"text": text, "source": source, "contact": contact, "base": cv_model.profile_digest()}, ensure_ascii=False))
-    _set_status("running", kind)
     owner = tenancy.user_id()
-    tasks.enqueue(f"cv_{kind}", owner=owner, dedupe_key=f"cv:{owner}:{kind}")
+    pending = {STATUS_KEY: json.dumps({"state": "running", "kind": kind, "updated_at": now_iso()})}
+    if kind == "import":
+        base = cv_model.profile_digest()
+        waiting = ({"text": text, "source": source, "contact": contact, "base": base}
+                   if text else pending_import())
+        if not waiting or (waiting.get("base") and waiting["base"] != base):
+            return "Je cv is intussen gewijzigd. Lees het opnieuw in."
+        pending[TEXT_KEY] = json.dumps({**waiting, "attempt": secrets.token_hex(16)}, ensure_ascii=False)
+    with store.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        busy = con.execute(
+            "SELECT 1 FROM tasks WHERE owner=? AND kind IN ('cv_import','cv_coach') "
+            "AND status IN ('queued','running') AND id IS NOT ?", (owner, after_import),
+        ).fetchone()
+        if busy:
+            return "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw."
+        tasks.enqueue_in(con, f"cv_{kind}", owner=owner, dedupe_key=f"cv:{owner}:{kind}", follow=False)
+        con.executemany(
+            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
+            "ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value",
+            ((owner, key, value) for key, value in pending.items()),
+        )
     return ""
 
 
@@ -253,28 +276,34 @@ def _scoped(task, work) -> dict | tasks.Failed:
     return {}
 
 
+def _stale_import() -> tasks.Failed:
+    message = "Je cv is intussen gewijzigd. Controleer de tekst opnieuw."
+    _set_status("error", "import", error=message)
+    return tasks.Failed(message)
+
+
 @tasks.handler("cv_import")
 def _task_import(task):
     def work():
         waiting = json.loads(store.meta_get(TEXT_KEY) or "{}")
         if not waiting.get("text"):
             raise RuntimeError("nothing to read")
+        if waiting.get("base") and waiting["base"] != cv_model.profile_digest():
+            return _stale_import()
         read_back = read(get_manager(), waiting["text"])
         data = cv_model.from_read(read_back)
-        # Only now: when the reading fails, the text someone pasted or uploaded is still
-        # there for "Probeer het opnieuw", instead of having to be found and pasted again.
-        store.meta_set(TEXT_KEY, "{}")
         with editing():
             if waiting.get("base") and waiting["base"] != cv_model.profile_digest():
-                _set_status("error", "import", error="Je cv is intussen gewijzigd. Lees het opnieuw in.")
-                return tasks.Failed("Je cv is intussen gewijzigd. Lees het opnieuw in.")
+                return _stale_import()
             if waiting.get("source") == START_SOURCE and cv_model.load() is None:
                 # Already checked in the quick start ("Klopt dit?"): straight into Mijn cv.
                 cv_model.save(data, note="cv uit de snelle start")
+                store.meta_set(TEXT_KEY, "{}")
                 _set_status("done", "import")
-                request("coach")
+                request("coach", after_import=task["id"])
                 return
             store.meta_set(DRAFT_KEY, json.dumps({"data": data, "contact": waiting.get("contact"), "base": waiting.get("base"), "source": waiting.get("source", ""), "created_at": now_iso()}, ensure_ascii=False))
+            store.meta_set(TEXT_KEY, "{}")
             _set_status("done", "import")
 
     return _scoped(task, work)

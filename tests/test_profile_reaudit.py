@@ -201,3 +201,56 @@ def test_accept_preserves_nested_private_material_without_exposing_it(heading):
     assert "LOKAAL" not in profile.read_public_excerpt()
     assert "LOKAAL" not in profile.read_document_excerpt(10000)
     assert "LOKAAL" not in profile.build_consolidation_prompt()
+
+
+@pytest.mark.parametrize("endpoint", ["/start/keuzes", "/profile/zoek"])
+def test_clearing_roles_removes_public_prompt_text(client, endpoint):  # noqa: F811
+    profile.write_profile("## Over mij\nErvaring\n", "test")
+    store.meta_set("start_finished_at", "1")
+    for value in ("Droomfunctie", ""):
+        assert client.post(endpoint, data={"roles": value}, follow_redirects=False).status_code == 303
+        assert ("Droomfunctie" in profile.read_public_excerpt(4000)) == bool(value)
+    assert profile.read_preferences()["tracks"] == []
+    assert "Ervaring" in profile.read_profile()
+
+
+@pytest.mark.parametrize("place", ["", "Zelfgekozen plaats"])
+def test_changed_place_cannot_reuse_hidden_coordinates_or_overwrite_a_new_home(client, place):  # noqa: F811
+    def save(**fields):
+        return client.post("/profile/home", data=fields, follow_redirects=False)
+
+    assert save(place="Utrecht").status_code == 303
+    page = soup(client.get("/profile?tab=zoek"))
+    fields = {name: page.select_one(f"input[name={name}]")["value"] for name in ("original_home", "lat", "lon")}
+    response = save(place=place, **fields)
+    assert ("error=place" in response.headers["location"]) == bool(place)
+    home = profile.read_preferences()["home"]
+    assert home["lat"] == home["lon"] == 0
+    assert "error=home_changed" in save(place="Amsterdam", **fields).headers["location"]
+    assert profile.read_preferences()["home"] == home
+    assert save(place="Mijn dorp", lat="52.21", lon="5.22").status_code == 303
+    assert profile.read_preferences()["home"]["lat"] == 52.21
+
+
+@pytest.mark.parametrize("endpoint", ["/start/keuzes", "/profile/zoek"])
+def test_role_replacement_preserves_all_nested_private_notes(client, endpoint):  # noqa: F811
+    profile.write_profile("## Gewenste functies\nOud A\n### Privé\nGeheim A\n"
+                          "## Werk\nActueel\n## Gewenste functies\nOud B\n### Open vragen\nGeheim B", "test")
+    store.meta_set("start_finished_at", "1")
+    for value in ("Nieuw", ""):
+        assert client.post(endpoint, data={"roles": value}, follow_redirects=False).status_code == 303
+        assert profile.read_profile().count("Geheim") == 2
+        public = profile.read_public_excerpt(4000)
+        assert "Geheim" not in public and "Oud" not in public and "Actueel" in public
+        assert ("Nieuw" in public) == bool(value)
+
+
+def test_stale_commute_budget_cannot_replace_newer_limits_in_same_city(client):  # noqa: F811
+    client.post("/profile/home", data={"place": "Utrecht", "bike_minutes": 10})
+    original = soup(client.get("/profile?tab=zoek")).select_one("input[name=original_home]")["value"]
+    data = {"place": "Utrecht", "original_home": original}
+    client.post("/profile/home", data={**data, "bike_minutes": 50, "bike_kind": "fiets"})
+    page = client.post("/profile/home", data={**data, "bike_minutes": 10})
+    assert "intussen gewijzigd" in page.text
+    home = profile.read_preferences()["home"]
+    assert home["bike_minutes"] == 50 and home["bike_kind"] == "fiets"

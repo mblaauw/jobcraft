@@ -20,7 +20,6 @@ from .scoring.route import Route
 log = logging.getLogger("jobcraft")
 
 KIND = "verdict"
-STALE_SECONDS = 5 * 60
 RETRY_AFTER_SECONDS = 24 * 3600  # a failed answer is not asked again on every visit
 WANTED_PREFIX = "verdict_wanted:"
 
@@ -32,7 +31,7 @@ def _key(job_id: int) -> str:
 def _age(moment: str | None) -> float:
     try:
         return (datetime.now(UTC) - datetime.fromisoformat(moment or "")).total_seconds()
-    except ValueError:
+    except (ValueError, TypeError):
         return float("inf")
 
 
@@ -66,7 +65,7 @@ def state(job) -> dict:
     if not task or _assessed(job):
         return {"pending": False, "since": "", "failed": False}
     since = task.get("started_at") or task.get("created_at") or ""
-    pending = task["status"] in ("queued", "running") and _age(task.get("created_at")) < STALE_SECONDS
+    pending = task["status"] in ("queued", "running")
     failed = task["status"] == "error" and _age(task.get("finished_at")) < RETRY_AFTER_SECONDS
     return {"pending": pending, "since": since, "failed": failed}
 

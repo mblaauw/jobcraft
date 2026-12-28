@@ -121,7 +121,7 @@ def test_shared_statistics_and_index_never_contain_private_imports(monkeypatch):
     corpus, total = feedback._document_frequency()
     assert total == 1 and not corpus["woordgeheim"]
     monkeypatch.setattr(job_index, "model_available", lambda: True)
-    monkeypatch.setattr(job_index, "embed", lambda texts: np.ones((len(texts), 4)))
+    monkeypatch.setattr(job_index, "embed", lambda texts, **kw: np.ones((len(texts), 4)))
     assert job_index.refresh() == 1
     assert job_index.load()[0].tolist() == [public]
     with store.connect() as con:
@@ -218,3 +218,110 @@ def test_taste_wish_reads_bounded_vectors_without_copying_the_catalogue(monkeypa
     jobs = [{"id": i, "vote": 0, "status": "new"} for i in reversed(range(15))]
     scores = taste.scores(jobs, {}, lambda _: False)
     assert max(sizes) == 4 and scores[0] == 0 and scores[14] == 100
+
+
+def test_one_pass_routes_match_independent_decisions_and_only_parse_once(monkeypatch):
+    from app.scoring import signals
+
+    prefs = {"wishes": {"salary_min": 3000}, "hard_filters": {"hours_min": 20}}
+    ids = [add_job(i, description=text) for i, text in enumerate((
+        "Adviseur € 2500", "Euro 4000", "stage", "2500 euro bonus", "€ 3.000",
+    ))]
+    store.set_job_vote(ids[0], 1)
+    store.set_job_vote(ids[1], -1)
+    store.update_job_match(ids[2], 82, "{}", job_match_digest("d", store.get_job(ids[2])))
+    store.update_job_match(ids[3], 90, "{}", "stale")
+    monkeypatch.setattr(systemone, "enabled", lambda: True)
+    calls, estimates = [], []
+    salary, judge = wishes.monthly_salary, signals.geo.judge
+    ranking.refresh_travel()
+    with monkeypatch.context() as patch:
+        patch.setattr(wishes, "monthly_salary", lambda *a, **k: calls.append(1) or salary(*a, **k))
+        patch.setattr(signals.geo, "judge", lambda raw, home: estimates.append(1) or judge(raw, home))
+        assert ranking.rerank_all(prefs, {}, "d") == len(ids)
+    assert len(calls) == len(ids) and len(estimates) == 1
+    routes = ranking.route_counts("d")
+    history = [(r["job_id"], r["value"]) for r in store.list_job_events(kind="route")]
+    expected = [(job["id"], f"{decision.outcome}:{decision.code}")
+                for decision, _, job in ranking.routed("d", prefs, {})]
+    assert history == expected
+    assert routes["excluded"] == 2 and routes["verdict"] == 1 and routes["wait"] == 2
+    assert dict(history)[ids[0]] == "excluded:limits"
+
+
+def test_route_summary_keeps_newest_eligible_ties_only():
+    from app.scoring.route import RouteSummary
+
+    summary = RouteSummary(2)
+    for i, (rank, outcome) in enumerate(((99, "excluded"), (8, "wait"), (8, "act"), (8, "act"), (9, "act"))):
+        summary.add(i, Route(outcome, outcome, ""), rank)
+        assert len(summary.top) <= 2
+    assert summary.gap() == {"of": 2, "waiting": 1}
+    assert summary.history[2] is summary.history[3]
+
+
+def test_label_view_avoids_unused_text_and_keeps_all_verdict_inputs():
+    plain, judged = add_job(1), add_job(2)
+    row = store.get_job(judged)
+    store.update_job_match(judged, 95, "{}", job_match_digest("d", row))
+    with job_walk.ranking_inputs() as (_, labels, _):
+        by_id = {j["id"]: j for j in labels}
+    assert by_id[plain]["title"] is None and by_id[plain]["url"] is None
+    assert ranking.verdict_is_fresh(by_id[judged], "d")
+
+
+def test_taste_does_not_retain_label_rows(monkeypatch):
+    import weakref
+
+    class Row(dict):
+        pass
+
+    def rows():
+        refs = []
+        for i in range(50):
+            row = Row(id=i, vote=1, status="new")
+            refs.append(weakref.ref(row))
+            yield row
+            assert sum(ref() is not None for ref in refs) <= 2
+
+    monkeypatch.setattr(job_index, "load", lambda: (np.arange(50), np.eye(50, dtype=np.float16)))
+    assert len(taste.scores(rows(), {}, lambda _: False)) == 50
+
+
+def test_prepared_feedback_and_salary_boundaries_keep_scalar_results():
+    raw = {"counts": {"up": 1}, "liked_companies": ["FiXtUrE"], "disliked_companies": ["OTHER"],
+           "liked_keywords": [{"keyword": "team"}]}
+    ready = feedback.prepared(raw)
+    for name in ["Fixture", "OTHER", "another"]:
+        assert feedback.rule_adjust("Team", name, None, raw) == feedback.rule_adjust(
+            "team", name, None, ready, normalized=True)
+    assert raw["liked_companies"] == ["FiXtUrE"]
+    for text in ("Adviseur 4000", "werknemer_eur 3000", "éEUR 3000", "BONUS: Euro 4000"):
+        assert wishes.monthly_salary(text) is None
+    assert wishes.monthly_salary("Adviseur € 2500, (EUR 4000)") == 4000
+
+
+@pytest.mark.parametrize("corrupt", ["null", "[]", "false"])
+def test_worker_recomputes_invalid_cached_travel_objects(corrupt):
+    job_id = add_job()
+    ranking.refresh_travel()
+    original = store.get_job(job_id)
+    store.set_job_travel(job_id, original["travel_key"], corrupt)
+    assert ranking.rerank_all() == 1
+    assert json.loads(store.get_job(job_id)["travel_json"]) == json.loads(original["travel_json"])
+
+
+def test_quick_answer_recomputes_hard_filters_before_paid_routing(monkeypatch):
+    prefs = profile.write_preferences({"hard_filters": {"no_phone_main": True}})
+    monkeypatch.setattr(systemone, "enabled", lambda: True)
+    job_id = add_job(location="")
+    ranking.rerank_all()
+    signals = {"noul": {"phone_sales_main": 0.9}, "fit": 25, "confidence": 0.6}
+    job = store.get_job(job_id)
+    key = systemone.job_signals_key(job, systemone.signals_digest(preferences=prefs))
+    store.update_job_signals(job_id, 36.2, json.dumps(signals), key, 0.6)
+    ranking.after_signals(job_id, signals)
+    updated = store.get_job(job_id)
+    assert ranking.route_of(updated, "d").code == "low_rank"
+    ranking.rerank_all()
+    assert updated["rank_score"] == store.get_job(job_id)["rank_score"] < 35

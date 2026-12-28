@@ -214,3 +214,24 @@ def test_a_handler_cut_off_by_a_restart_requeues_its_round(monkeypatch):
         tasks._STOP.clear()
         tasks._WORKERS.clear()
     assert tasks.latest("scan", key="scan")["status"] == "queued"
+
+
+@pytest.mark.parametrize(("kind", "key"), [("match", "match_status"), ("consolidate", "bootstrap_status")])
+def test_owner_failure_and_cancel_release_busy_flags_only_after_last_task(kind, key):
+    from app import store, tenancy
+
+    owner = tenancy.user_id()
+    with tenancy.scope({"id": "other"}):
+        store.meta_set(key, "running")
+    first = tasks.enqueue(kind, owner=owner, pending={key: "running"})
+    second = tasks.enqueue(kind, owner=owner)
+    assert tasks.run_one(resolve_owner=lambda _: None)
+    assert tasks.get(first, owner=owner)["status"] == "error"
+    assert store.meta_get(key) == "running"
+    assert tasks.cancel(second, owner=owner)
+    assert store.meta_get(key) == "interrupted"
+    tasks.enqueue(kind, owner=owner, pending={key: "running"})
+    assert tasks.run_one(resolve_owner=lambda _: None)
+    assert store.meta_get(key) == "interrupted"
+    with tenancy.scope({"id": "other"}):
+        assert store.meta_get(key) == "running"

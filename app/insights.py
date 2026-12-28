@@ -19,7 +19,6 @@ log = logging.getLogger("jobcraft")
 
 KINDS = {"gap": "job_gap", "prep": "job_prep"}
 STATUS_PREFIX = "insight_status:"
-STALE_SECONDS = 10 * 60
 PROBLEMS = {
     "ai": "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw.",
     "budget": "Je daglimiet voor AI is bereikt. Morgen kan het weer.",
@@ -41,17 +40,17 @@ def _set_status(kind: str, job_id: int, state: str, **extra) -> None:
 
 
 def status(kind: str, job_id: int) -> dict:
-    """running, done or error; a run that went silent counts as failed."""
+    """A slow request stays visible as long as its exact task is active."""
     try:
         data = json.loads(store.meta_get(_status_key(kind, job_id)) or "{}")
     except ValueError:
         return {}
+    if not isinstance(data, dict):
+        return {}
     if data.get("state") == "running":
-        try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(data.get("updated_at") or "")).total_seconds()
-        except ValueError:
-            age = 0
-        if age > STALE_SECONDS:
+        owner = tenancy.user_id()
+        task = tasks.latest("insight", owner=owner, key=f"insight:{owner}:{kind}:{job_id}")
+        if not task or task["status"] not in ("queued", "running"):
             return {"state": "error"}
     return data
 
@@ -64,12 +63,12 @@ def request(kind: str, job) -> str:
         return "ai"
     if _budget_reached():
         return "budget"
-    _set_status(kind, job["id"], "running")
     owner = tenancy.user_id()
     tasks.enqueue(
         "insight",
         owner=owner,
         payload={"job_id": job["id"], "kind": kind},
+        pending={_status_key(kind, job["id"]): json.dumps({"state": "running", "updated_at": now_iso()})},
         dedupe_key=f"insight:{owner}:{kind}:{job['id']}",
     )
     return ""

@@ -66,6 +66,7 @@ def test_votes_during_rerank_cannot_publish_old_scores_or_lose_the_latest_vote(m
     chosen, other = add_job(), add_job(2)
     store.set_rank_scores({other: 25})
     judgements.vote_on(chosen, -1)
+    store.set_rank_scores({chosen: 35})  # ensure the worker has a change to publish
     save = store.set_rank_scores
 
     def during_write(scores, **kwargs):

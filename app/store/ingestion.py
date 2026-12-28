@@ -12,6 +12,20 @@ from .jobs import normalize_posted_at
 from .schema import _search_text
 
 
+def sitemap_offset(source_id: str, length: int, step: int) -> int:
+    """Advance the shared scan even if every attempted page failed or lacked a posting."""
+    key = "sitemap_offset:" + hashlib.sha256(source_id.encode()).hexdigest()
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        offset = int(row[0]) % length if row else 0
+        con.execute(
+            "INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str((offset + step) % length)),
+        )
+    return offset
+
+
 def record_detail_fetch(url: str) -> None:
     key = "detail_fetched:" + hashlib.sha256(url.encode()).hexdigest()
     with connect() as con:

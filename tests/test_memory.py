@@ -120,40 +120,15 @@ def test_every_task_hands_its_memory_back(monkeypatch):
     assert released == [1, 1]  # a failing task too
 
 
-def test_a_rerank_lets_its_first_copy_go_before_the_routed_pass(monkeypatch):
-    """The routed pass reads the catalogue again; the first copy must be gone by then."""
-    import weakref
+def test_rerank_routes_without_a_second_walk(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("rerank reread the catalogue")
 
-    class Rows(list):
-        pass
-
-    alive = []
-
-    def listing(limit=None):
-        rows = Rows()
-        alive.append(weakref.ref(rows))
-        return rows
-
-    seen_alive = []
-
-    def routed(*args, **kwargs):
-        seen_alive.append(sum(1 for ref in alive if ref() is not None))
-        return []
-
+    monkeypatch.setattr(ranking, "matching_batches", unexpected)
+    monkeypatch.setattr(ranking, "routed", unexpected)
     monkeypatch.setattr(ranking.profile, "profile_exists", lambda: True)
-    monkeypatch.setattr(ranking.profile, "read_preferences", lambda: {})
-    monkeypatch.setattr(ranking.feedback, "load", lambda: {})
-    monkeypatch.setattr(ranking, "_current_digest", lambda prefs: "d")
-    monkeypatch.setattr(ranking, "refresh_travel", lambda: 0)
-    monkeypatch.setattr(ranking.store, "list_jobs_for_matching", listing)
-    monkeypatch.setattr(ranking.store, "set_rank_scores", lambda scores, **kwargs: True)
-    monkeypatch.setattr(ranking.store, "meta_set", lambda key, value: None)
-    monkeypatch.setattr(ranking, "fit_calibration", lambda jobs, digest, signal_digest: (1.0, 0.0))
-    monkeypatch.setattr(ranking.taste, "scores", lambda *args: {})
-    monkeypatch.setattr(ranking, "routed", routed)
-    monkeypatch.setattr(ranking, "_remember_routes", lambda digest, decided: {})
-    ranking.rerank_all()
-    assert seen_alive == [0]
+    ranking.rerank_all({}, {}, "digest")
+    assert ranking.store.meta_get("queue_depth_digest") == "digest"
 
 
 def test_a_page_hands_its_memory_back_but_polls_and_files_do_not(client, monkeypatch):  # noqa: F811

@@ -13,7 +13,7 @@ GREEN = "Hovenier groenvoorziening snoeien tuinen plantsoenen bomen beplanting"
 DATA = "Data analist SQL dashboards Python rapportages datamodellen Power BI"
 
 
-def fake_embed(texts):
+def fake_embed(texts, *, catalogue=False):
     """Words hashed into a small space: similar texts get similar vectors."""
     vectors = np.zeros((len(texts), 64), dtype=np.float32)
     for row, text in enumerate(texts):

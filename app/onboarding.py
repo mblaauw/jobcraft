@@ -278,6 +278,25 @@ def _words(raw: object) -> list[str]:
     return split_terms(str(raw or ""))
 
 
+def save_roles(roles: list[str], changed: bool, note: str) -> None:
+    """Keep the public profile in sync when the last selected role is removed."""
+    text = ", ".join(roles) or "Staat nog open."
+    sections = profile.split_sections(profile.read_profile())
+    found = [part for part in sections if part["heading"].casefold() == ROLES_HEADING.casefold()]
+    if not found:
+        if roles or changed or not profile.profile_exists():
+            profile.merge_sections({ROLES_HEADING: text}, note=note)
+        return
+    # Replace the public choices once. Keep private subsections from every copy.
+    hidden = [profile.partition_body(part["text"])[1] for part in found]
+    body = "\n\n".join([text, *filter(None, hidden)])
+    if len(found) == 1 and found[0]["text"] == body:
+        return
+    found[0]["text"] = body
+    remaining = [part for part in sections if part is found[0] or part not in found]
+    profile.write_profile(profile.join_sections(remaining), note=note)
+
+
 def apply_choices(preferences: dict, form) -> tuple[list[str], bool]:
     """Write the choices from a form into preferences; returns the roles and whether they changed.
 

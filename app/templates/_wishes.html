@@ -43,6 +43,8 @@
   <form method="post" action="/profile/home" class="form-stack" data-pending-form>
     {% include '_csrf.html' %}
     <div class="form-grid">
+      <input type="hidden" name="original_home" value="{{ home_revision(preferences.home) }}">
+      {% if error == 'home_changed' %}<p class="banner warn span-2" role="alert">Je woonplaats is intussen gewijzigd. Controleer de gegevens en sla ze opnieuw op.</p>{% endif %}
       <div class="field"><label for="home-place">Woonplaats</label><input id="home-place" name="place" value="{{ preferences.home.label if preferences.home.label != 'Nog niet ingesteld' else '' }}" placeholder="Begin te typen, bijvoorbeeld Amersfoort" autocomplete="off" list="home-places"><datalist id="home-places">{% for place in place_labels %}<option value="{{ place }}"></option>{% endfor %}</datalist></div>
       <div class="field"><label for="home-bike-kind">Je fiets</label><select id="home-bike-kind" name="bike_kind"><option value="ebike" {% if preferences.home.bike_kind != 'fiets' %}selected{% endif %}>E-bike</option><option value="fiets" {% if preferences.home.bike_kind == 'fiets' %}selected{% endif %}>Gewone fiets</option></select></div>
       <div class="field"><label for="home-bike">Maximaal fietsen</label><input id="home-bike" name="bike_minutes" type="number" min="0" max="180" value="{{ preferences.home.bike_minutes }}" inputmode="numeric"><span class="hint">minuten</span></div>
@@ -51,8 +53,8 @@
       <details class="disclosure span-2" {% if error == 'place' %}open{% endif %}>
         <summary><span class="small">Staat je plaats er niet tussen? Vul coördinaten in</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
         <div class="form-grid">
-          <div class="field"><label for="home-lat">Breedtegraad</label><input id="home-lat" name="lat" type="number" step="0.0001" value="{{ preferences.home.lat or '' }}"></div>
-          <div class="field"><label for="home-lon">Lengtegraad</label><input id="home-lon" name="lon" type="number" step="0.0001" value="{{ preferences.home.lon or '' }}"></div>
+          <div class="field"><label for="home-lat">Breedtegraad</label><input id="home-lat" name="lat" type="number" step="any" value="{{ preferences.home.lat or '' }}"></div>
+          <div class="field"><label for="home-lon">Lengtegraad</label><input id="home-lon" name="lon" type="number" step="any" value="{{ preferences.home.lon or '' }}"></div>
         </div>
       </details>
     </div>

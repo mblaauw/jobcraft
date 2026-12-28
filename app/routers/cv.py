@@ -56,6 +56,7 @@ async def read_in(
     bestand: UploadFile | None = File(None),
     actie: str = Form("controle"),
     contact_token: str = Form(""),
+    attempt: str = Form(""),
     base: str = Form(""),
 ):
     session = request.state.auth_session_id
@@ -63,16 +64,21 @@ async def read_in(
         cv_uploads.take_contact(contact_token, session)
         return _back("inlezen")
     if actie == "delen":
-        if base != cv_model.profile_digest():
-            return _back("inlezen", probleem="Je profiel is intussen gewijzigd. Controleer je cv opnieuw.")
-        try:
-            text = cv_ai.source_text("controle", tekst)
-        except ValueError as exc:
-            return _back("inlezen", probleem=str(exc))
-        source = bron if bron in ("tekst", "bestand", "profiel") else "tekst"
-        return _back(probleem=cv_ai.request("import", text=text, source=source, contact=cv_uploads.take_contact(contact_token, session)))
-    if bron == "opnieuw" and cv_ai.text_waiting():  # after a failed reading: the same text again
-        return _back(probleem=cv_ai.request("import"))
+        with editing():
+            return _submit_import(request, base, tekst, bron, contact_token, session, attempt)
+    if bron == "opnieuw":
+        with editing():
+            waiting = cv_ai.pending_import()
+            if not waiting or waiting.get("attempt", "") != attempt:
+                return _back("inlezen", probleem="Deze poging is al afgehandeld. Controleer je cv.")
+            if waiting.get("base") and waiting["base"] != cv_model.profile_digest():
+                return templates.TemplateResponse(request, "cv_preview.html", {
+                    "text": waiting["text"], "source": waiting.get("source", "tekst"),
+                    "base": cv_model.profile_digest(), "attempt": attempt or "legacy",
+                    "contact_token": cv_uploads.stage_contact(waiting.get("contact") or {}, session),
+                    "problem": "Je profiel is intussen gewijzigd. Controleer de bewaarde tekst opnieuw.",
+                })
+            return _back(probleem=cv_ai.request("import"))
     raw = await bestand.read(cv_text.MAX_BYTES + 1) if bestand and bestand.filename else b""
     if len(raw) > cv_text.MAX_BYTES:
         return _back("inlezen", probleem="Het bestand mag maximaal 5 MB zijn.")
@@ -87,6 +93,26 @@ async def read_in(
         {"text": text, "source": choice, "base": cv_model.profile_digest(),
          "contact_token": cv_uploads.stage_contact(contact, session)},
     )
+
+
+def _submit_import(request, base, tekst, bron, contact_token, session, attempt):
+    if attempt:
+        waiting = cv_ai.pending_import()
+        if not waiting or (waiting.get("attempt") or "legacy") != attempt:
+            return _back("inlezen", probleem="Deze poging is al afgehandeld. Controleer je cv.")
+    if cv_ai.status().get("state") == "running":
+        return templates.TemplateResponse(request, "cv_preview.html", {
+            "text": tekst, "source": bron, "base": base, "contact_token": contact_token, "attempt": attempt,
+            "problem": "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw.",
+        })
+    if base != cv_model.profile_digest():
+        return _back("inlezen", probleem="Je profiel is intussen gewijzigd. Controleer je cv opnieuw.")
+    try:
+        text = cv_ai.source_text("controle", tekst)
+    except ValueError as exc:
+        return _back("inlezen", probleem=str(exc))
+    source = bron if bron in ("tekst", "bestand", "profiel") else "tekst"
+    return _back(probleem=cv_ai.request("import", text=text, source=source, contact=cv_uploads.take_contact(contact_token, session)))
 
 
 @router.post("/profile/cv/omzetting")
