@@ -1,0 +1,54 @@
+"""Publish a task and its initial status in one SQLite transaction."""
+
+import json
+from typing import Any
+
+from . import store, tenancy
+
+AGAIN = "_again"
+
+
+def enqueue(
+    kind: str,
+    *,
+    owner: str | None,
+    payload: dict[str, Any] | None = None,
+    dedupe_key: str | None = None,
+    follow: bool = False,
+    active_only: bool = False,
+    pending: dict[str, str] | None = None,
+) -> int:
+    """Deduplicate queued work. Follow a running pass if its inputs changed.
+    Fan-out callers use active_only and receive zero if the owner has since gone away."""
+    with store.connect() as con:
+        if pending or active_only:
+            con.execute("BEGIN IMMEDIATE")
+        if pending:
+            if owner is None or owner != tenancy.user_id():
+                raise ValueError("A task status must belong to the current account")
+            prior = con.execute(
+                "SELECT id,owner FROM tasks WHERE dedupe_key=? AND status IN ('queued','running')", (dedupe_key,)
+            ).fetchone()
+            if prior is not None:
+                if prior["owner"] != owner:
+                    raise ValueError("dedupe key belongs to another owner")
+                return int(prior["id"])
+        if active_only and not con.execute("SELECT 1 FROM users WHERE id=? AND active=1", (owner,)).fetchone():
+            return 0
+        row = con.execute(
+            "INSERT INTO tasks(owner, kind, payload_json, dedupe_key, created_at) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(dedupe_key) WHERE status IN ('queued','running') "
+            "DO UPDATE SET payload_json=CASE WHEN ? AND tasks.status='running' "
+            f"THEN json_set(tasks.payload_json,'$.{AGAIN}',1) ELSE tasks.payload_json END "
+            "RETURNING id, owner",
+            (owner, kind, json.dumps(payload or {}, ensure_ascii=False), dedupe_key, store.now(), follow),
+        ).fetchone()
+        if row["owner"] != owner:
+            raise ValueError("dedupe key belongs to another owner")
+        if pending:
+            con.executemany(
+                "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
+                "ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value",
+                ((owner, key, value) for key, value in pending.items()),
+            )
+        return int(row["id"])

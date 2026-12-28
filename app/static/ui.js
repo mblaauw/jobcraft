@@ -72,6 +72,16 @@
         event.preventDefault();
         return;
       }
+      const draft = form.dataset.protectDraft && document.getElementById(form.dataset.protectDraft);
+      if (draft) {
+        const dirty = [...draft.querySelectorAll("textarea, input:not([type=hidden])")]
+          .some(field => field.value !== field.defaultValue);
+        if (dirty && !window.confirm("Je tekstwijzigingen zijn nog niet opgeslagen. Wil je ze weggooien en de opmaak toepassen op de opgeslagen tekst?")) {
+          event.preventDefault();
+          draft.closest("details").open = true;
+          return;
+        }
+      }
       // Don't disable named controls: their values must still reach the server.
       form.setAttribute("aria-busy", "true");
       if (event.submitter) event.submitter.classList.add("is-saving");
@@ -99,6 +109,7 @@
   function watchSwaps() {
     document.querySelectorAll("[data-swap]:not([data-swap-watched])").forEach((part) => {
       part.setAttribute("data-swap-watched", "");
+      const detail = part.closest("[data-job-detail]");
       let tries = 0;
       // Counted from when the work was asked for, so a reload does not start the wait over.
       const asked = Date.parse(part.querySelector("[data-elapsed]")?.dataset.elapsed ?? "");
@@ -117,13 +128,17 @@
           const response = await fetch(part.querySelector("[data-swap-link]").href, { cache: "no-store" });
           if (response.ok) {
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            // The drawer can close or move to another job during either await.
+            if (!part.isConnected || (detail && !detail.contains(part))) return;
             const next = page.getElementById(part.id);
-            if (next && !next.hasAttribute("data-swap")) {
+            const assessment = part.dataset.assessmentJob;
+            const sameJob = !assessment || (assessment === detail?.dataset.jobId && assessment === next?.dataset.assessmentJob);
+            if (next && sameJob && !next.hasAttribute("data-swap")) {
               part.replaceWith(next);
-              // What changed with it elsewhere on the page, such as the score at the top.
-              page.querySelectorAll("template[data-swap-also]").forEach((extra) => {
-                extra.content.querySelectorAll("[id]").forEach((fresh) => document.getElementById(fresh.id)?.replaceWith(fresh));
-              });
+              if (assessment) {
+                const stamp = page.querySelector("template[data-swap-also]")?.content.querySelector("#detail-stamp");
+                if (stamp) detail.querySelector("#detail-stamp")?.replaceWith(stamp);
+              }
               return;
             }
           }

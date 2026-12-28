@@ -5,6 +5,7 @@ Both run in the background, so nobody stares at a page that seems to hang.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -79,6 +80,9 @@ def context(job, problem: str = "") -> dict:
     mark_seen(job["id"])
     found = {kind: load(kind, job) for kind in KINDS}
     states = {kind: ({"state": "done"} if found[kind] else status(kind, job["id"])) for kind in KINDS}
+    for kind, state in states.items():
+        if not found[kind] and state.get("state") == "done":
+            states[kind] = {"state": "stale"}
     if not problem and any(item.get("state") == "error" for item in states.values()):
         problem = "failed"
     return {**found, "insight_state": states, "insight_problem": PROBLEMS.get(problem, PROBLEMS["failed"] if problem else "")}
@@ -92,7 +96,7 @@ def mark_seen(job_id: int) -> None:
 
 
 def load(kind: str, job) -> dict | None:
-    """A saved result stays valid until the vacancy text changes."""
+    """Only reuse results generated for the current vacancy and public profile."""
     raw = store.meta_get(_key(kind, job["id"]))
     if not raw:
         return None
@@ -100,7 +104,9 @@ def load(kind: str, job) -> dict | None:
         data = json.loads(raw)
     except ValueError:
         return None
-    return data if data.get("content_hash") == job["content_hash"] else None
+    if not isinstance(data, dict) or data.get("content_hash") != job["content_hash"]:
+        return None
+    return data if data.get("input_hash") == _input_hash(_prompt(job)) else None
 
 
 def _clean(kind: str, data: dict) -> dict:
@@ -119,18 +125,26 @@ def _clean(kind: str, data: dict) -> dict:
     return {"questions": questions[:6], "ask_them": [str(i) for i in data.get("ask_them") or []][:3]}
 
 
-def generate(kind: str, job) -> dict | None:
-    """Returns None when the AI is unavailable, the budget is spent or the answer is unusable."""
-    manager = runtime.manager
-    if kind not in KINDS or manager is None or manager.client is None or _budget_reached():
-        return None
-    prompt = (
+def _prompt(job) -> str:
+    return (
         "## Profiel\n"
         f"{profile.read_public_excerpt(6000) or '(nog leeg)'}\n\n"
         "## Vacature\n"
         f"Titel: {job['title']}\nOrganisatie: {job['company'] or 'onbekend'}\n\n"
         f"{(job['description'] or '')[:8000]}\n\nAntwoord met alleen de gevraagde JSON."
     )
+
+
+def _input_hash(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode()).hexdigest()
+
+
+def generate(kind: str, job) -> dict | None:
+    """Returns None when the AI is unavailable, the budget is spent or the answer is unusable."""
+    manager = runtime.manager
+    if kind not in KINDS or manager is None or manager.client is None or _budget_reached():
+        return None
+    prompt = _prompt(job)
     try:
         text, usage = manager.generate(prompt, agent=KINDS[kind])
         record_result(usage, "insight", KINDS[kind])
@@ -138,7 +152,8 @@ def generate(kind: str, job) -> dict | None:
     except Exception:
         log.exception("insight %s failed", kind)
         return None
-    result.update(content_hash=job["content_hash"], created_at=now_iso())
+    # Hash the exact input sent, even if the user edits their profile during the call.
+    result.update(content_hash=job["content_hash"], input_hash=_input_hash(prompt), created_at=now_iso())
     store.meta_set(_key(kind, job["id"]), json.dumps(result, ensure_ascii=False))
     return result
 

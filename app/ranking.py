@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from . import feedback, memory, profile, store, systemone, tasks, taste, tenancy
+from . import feedback, job_index, memory, profile, store, systemone, tasks, taste, tenancy
 from . import geo as geo
 from .contracts import JobRow, RankDetail
 from .scoring import eligibility
@@ -33,7 +33,7 @@ from .scoring.signals import refresh_travel as refresh_travel
 from .scoring.signals import signals_of as signals_of
 from .scoring.signals import travel_of as travel_of
 from .scoring.weights import read_weights
-from .store.job_walk import save_rank_markers
+from .store.job_walk import matching_batches, ranking_inputs, save_rank_markers
 
 PARTS_KEY = "rank_parts"
 
@@ -71,6 +71,7 @@ def rank_for(
     digest: str | None = None,
     calibration: tuple[float, float] = (1.0, 0.0),
     taste_score: float | None = None,
+    weights=None,
 ) -> tuple[float, RankDetail]:
     # Hard-filter rules also read typed_signals. Discard old facts together with old fit.
     if signals is None and _row_get(job, "typed_signals"):
@@ -80,7 +81,7 @@ def rank_for(
     llm = None
     if digest is not None and verdict_is_fresh(job, digest):
         llm = float(job["match_score"])
-    rank = blend(rule, fit, llm, taste_score, int(_row_get(job, "vote") or 0))
+    rank = blend(rule, fit, llm, taste_score, int(_row_get(job, "vote") or 0), weights)
     return rank, {
         "rule": round(rule, 1),
         "fit": fit,
@@ -110,7 +111,8 @@ def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
         if not parts:
             return
     digest = _current_digest()
-    jobs = [row for row in store.light_job_states() if row["id"] in parts]
+    local = store.meta_get("rank_has_taste") == "0" and job_index.load() is None
+    jobs = [row for row in store.light_job_states(changed=job_id if local else None) if row["id"] in parts]
     prefs = profile.read_preferences()
     signal_digest = systemone.signals_digest(preferences=prefs)
     tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest))
@@ -187,64 +189,67 @@ def rerank_all(
     with memory.catalogue(), geo.remembered_home():
         if not limit:
             refresh_travel()
-        jobs = store.list_jobs_for_matching(limit)
-        if limit:
-            jobs = prepare_travel(jobs)
         signal_digest = systemone.signals_digest(preferences=prefs)
-        calibration = fit_calibration(jobs, digest, signal_digest)
+        weights = read_weights()
+        scores: dict[int, float] = {}
+        parts: dict[int, list] = {}
+        markers = {}
+        with ranking_inputs(limit) as (pairs, labels, jobs):
+            calibration = fit_calibration(pairs, digest, signal_digest)
+            tastes = taste.scores(labels, prefs, lambda job: verdict_is_fresh(job, digest))
+            if limit:
+                jobs = prepare_travel(list(jobs))
+            for job in jobs:
+                signals = current_signals(job, signal_digest)
+                rank, detail = rank_for(
+                    job, prefs, data, signals, digest, calibration, tastes.get(job["id"]), weights
+                )
+                if (job["typed_signals"] and signals is None) or (job["match_score"] is not None and detail["llm"] is None):
+                    markers[job["id"]] = rank_marker(job, rank, digest, signal_digest)
+                scores[job["id"]] = rank
+                parts[job["id"]] = [detail["rule"], detail["fit"], detail["llm"]]
         store.meta_set(
             "fit_calibration",
             json.dumps({"slope": calibration[0], "intercept": calibration[1]}),
         )
-        tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest))
-        scores: dict[int, float] = {}
-        parts: dict[int, list] = {}
-        markers = {}
-        for job in jobs:
-            signals = current_signals(job, signal_digest)
-            rank, detail = rank_for(
-                job, prefs, data, signals, digest, calibration, tastes.get(job["id"])
-            )
-            if (job["typed_signals"] and signals is None) or (job["match_score"] is not None and detail["llm"] is None):
-                markers[job["id"]] = rank_marker(job, rank, digest, signal_digest)
-            scores[job["id"]] = rank
-            parts[job["id"]] = [detail["rule"], detail["fit"], detail["llm"]]
         store.set_rank_scores(scores)
         save_rank_markers(markers)
         store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
+        store.meta_set("rank_has_taste", "1" if tastes else "0")
         store.meta_set("queue_depth_digest", "")
-        # The routed pass reads every vacancy again with its new rank; without this the
-        # two copies of the catalogue are alive together and the pass needs twice the memory.
-        del jobs, tastes
+        count = len(scores)
+        del jobs, tastes, parts, markers, scores
         # Queue after publishing the partial cache. Even a very fast worker must have the last write.
-        if limit and len(scores) >= limit:
+        if limit and count >= limit:
             owner = tenancy.user_id()
             tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
         if limit or not route:  # a partial pass in a request: the worker's full pass routes everything
-            return len(scores)
-        decided = routed(digest, prefs, data)
-        _remember_routes(digest, decided)
-        del decided  # inside the turn, so the next pass starts with this memory given back
-    return len(scores)
+            return count
+        _remember_routes(digest, routed(digest, prefs, data))
+    return count
 
 
 TOP_OF_LIST = 200  # the vacancies a person actually scrolls through
 
 
-def _remember_routes(digest: str, decided: list) -> dict[str, int]:
+def _remember_routes(digest: str, decided) -> dict[str, int]:
     """Queue depth and route counts from one routed pass, cached until the digest changes."""
     counts = dict.fromkeys(OUTCOMES, 0)
-    for decision, _, _ in decided:
+    history, eligible = {}, []
+    for decision, rank, job in decided:
         counts[decision.outcome] += 1
+        history[job["id"]] = f"{decision.outcome}:{decision.code}"
+        if decision.outcome != "excluded":
+            eligible.append((rank, decision))
     # How much of the top still waits for Jev: new vacancies land there with an optimistic
     # rank, so an administrator should see when the quick assessment is not keeping up.
-    top = _by_rank([(rank, decision) for decision, rank, _ in decided if decision.outcome != "excluded"])[:TOP_OF_LIST]
+    top = _by_rank(eligible)[:TOP_OF_LIST]
     store.meta_set(
         "top_wait",
         json.dumps({"waiting": sum(1 for decision in top if decision.outcome == "wait"), "of": len(top)}),
     )
     # Only changes are stored, so the history says when and why a vacancy moved route.
-    store.record_routes({job["id"]: f"{decision.outcome}:{decision.code}" for decision, _, job in decided})
+    store.record_routes(history)
     store.meta_set("queue_depth", str(counts["escalate"]))
     store.meta_set("route_counts", json.dumps(counts))
     store.meta_set("queue_depth_digest", digest)
@@ -301,17 +306,18 @@ def route_of(
 
 def routed(
     digest: str, preferences: dict | None = None, feedback_data: dict | None = None
-) -> list:
+):
     """(route, rank, job) for every vacancy in matching: one pass that every caller shares."""
     thresholds = read_thresholds()
     quick = systemone.enabled()
     preferences = preferences if preferences is not None else profile.read_preferences()
     signal_digest = systemone.signals_digest(preferences=preferences)
     with memory.catalogue(), geo.remembered_home():  # the home address once, not per vacancy
-        return [
-            (*_decide(job, digest, preferences, feedback_data, thresholds, quick, signal_digest=signal_digest), job)
-            for job in store.list_jobs_for_matching()
-        ]
+        for batch in matching_batches():
+            for job in batch:
+                decision, rank = _decide(job, digest, preferences, feedback_data, thresholds, quick,
+                                         signal_digest=signal_digest)
+                yield decision, rank, job
 
 
 def _by_rank(rows) -> list:
@@ -338,11 +344,7 @@ def calibration_sample(
     decided: list | None = None,
     size: int | None = None,
 ) -> list:
-    """A few sure fits judged anyway, so the calibration also sees jobs Jev was sure about.
-
-    Without them every paired verdict would come from the unsure band and the map from
-    Jev's scale to the matcher's would bend toward it.
-    """
+    """Include sure fits so calibration covers more than the uncertain band."""
     size = read_thresholds().sample if size is None else size
     if size <= 0:
         return []

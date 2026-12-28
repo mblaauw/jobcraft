@@ -1,4 +1,4 @@
-{# Notities: what is only for you, and the profile's history. Nothing here is sent to the AI, apart from Open vragen for the conversations. #}
+{# Private notes, hidden sections, consolidation proposals and profile history. #}
 <section class="notes-part" id="notities" aria-labelledby="notes-title">
   <h2 id="notes-title">{{ ui.icon('lock') }}Je notities</h2>
   <p class="small muted">Alleen voor jou. Deze tekst staat los van je profiel en gaat nooit naar de AI: handig voor bronnen, wat je nog moet nakijken, of iets wat je liever niet in je cv ziet.</p>
@@ -14,7 +14,7 @@
 {% if kept %}
 <section class="notes-part" id="prive" aria-labelledby="private-title">
   <h2 id="private-title">Voor de gesprekken</h2>
-  <p class="small muted">Deze delen van je profiel gaan niet in je cv of brieven. Open vragen gebruikt Jobcraft om in een volgend gesprek op door te vragen.</p>
+  <p class="small muted">Deze delen blijven buiten matching, cv en brieven. Kopjes die je hier plakt blijven binnen dit onderdeel.</p>
   {% for section in kept %}
   <details class="profile-card{% if section.heading.startswith('Privé') %} private{% endif %}">
     <summary><span class="profile-card-head"><span class="profile-card-title">{% if section.heading.startswith('Privé') %}{{ ui.icon('lock') }}Privé{% else %}{{ ui.icon('message-circle') }}Nog open{% endif %}</span><span class="profile-card-teaser">{{ section.text | teaser }}</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
@@ -34,22 +34,29 @@
 </section>
 {% endif %}
 
-{% if legacy or draft %}
+{% if legacy or draft or new_answer_chars %}
 <section class="section" id="bijwerken" aria-labelledby="bijwerken-title">
   <div class="panel-head"><h2 id="bijwerken-title">Uit je gesprekken</h2></div>
   <div class="panel">
   {% if draft %}
+    {% if draft.stale %}
+    <p role="alert">Dit voorstel is verouderd. Verwerp het en maak een nieuw voorstel met je huidige gegevens.</p>
+    {% else %}
     <p><strong>Er ligt een voorstel klaar.</strong> Hieronder zie je wat er verandert. Groen komt erbij, rood verdwijnt.</p>
+    {% endif %}
     <pre class="diff" tabindex="0" aria-label="Wijzigingen in je profiel">{% for line in (draft_diff or '').splitlines() %}{% if line.startswith('+++') or line.startswith('---') %}{% elif line.startswith('@@') %}<span class="hunk">…</span>{{ "\n" }}{% elif line.startswith('+') %}<span class="add">{{ line[1:] }}</span>{{ "\n" }}{% elif line.startswith('-') %}<span class="del">{{ line[1:] }}</span>{{ "\n" }}{% else %}{{ line[1:] }}{{ "\n" }}{% endif %}{% else %}Geen tekstuele verschillen.{% endfor %}</pre>
     <div class="btn-row">
-      <form method="post" action="/profile/consolidate/accept">{% include '_csrf.html' %}<button class="button primary" type="submit">{{ ui.icon('check') }}Overnemen</button></form>
-      <form method="post" action="/profile/consolidate/discard">{% include '_csrf.html' %}<button class="button" type="submit">{{ ui.icon('x') }}Verwerpen</button></form>
+      {% if not draft.stale %}
+      <form method="post" action="/profile/consolidate/accept"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">{% include '_csrf.html' %}<button class="button primary" type="submit">{{ ui.icon('check') }}Overnemen</button></form>
+      {% endif %}
+      <form method="post" action="/profile/consolidate/discard"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">{% include '_csrf.html' %}<button class="button" type="submit">{{ ui.icon('x') }}Verwerpen</button></form>
     </div>
+    {% if not draft.stale %}
     <p class="small subtle">Overnemen maakt het voorstel je nieuwe profiel; de huidige versie blijft bewaard bij Versies.</p>
 
     <details class="disclosure" {% if draft_error %}open{% endif %}>
       <summary><span>Voorstel eerst aanpassen</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
-      <form method="post" action="/profile/consolidate/save-draft">
+      <form method="post" action="/profile/consolidate/save-draft"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">
         {% include '_csrf.html' %}
         <div class="field"><label for="draft_profile">Profieltekst</label><textarea id="draft_profile" class="prose-edit" name="profile_md" data-autogrow>{{ draft_profile_text }}</textarea></div>
         <details class="disclosure">
@@ -61,6 +68,7 @@
         <div class="btn-row"><button class="button" type="submit">Aanpassingen bewaren</button></div>
       </form>
     </details>
+    {% endif %}
   {% else %}
     <p>{% if new_answer_chars %}Je hebt sinds de laatste keer nieuwe antwoorden gegeven. Maak een voorstel om ze in je profiel te verwerken.{% else %}Er zijn geen nieuwe antwoorden sinds de laatste keer. Nieuwe antwoorden komen uit de <a href="/start/vragen">drie korte vragen</a> van de snelle start.{% endif %}</p>
     <div class="btn-row">
@@ -114,7 +122,7 @@
     <summary><h2 id="bewerken-title">Je hele profiel in één keer bewerken</h2>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <form method="post" action="/profile/save">
       {% include '_csrf.html' %}
-      <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een stuk begint met een kop als <code>## Werkvoorkeuren</code>. Alles onder <code>## Privé</code> blijft van jou en wordt nooit gebruikt voor matching of documenten.</p>
+      <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een kop met <code>#</code> of <code>##</code> begint een nieuw onderdeel. Tekst onder <code>## Privé</code> of <code>## Open vragen</code> blijft privé tot het volgende onderdeel. Gebruik <code>###</code> voor tussenkopjes die privé moeten blijven.</p>
       <textarea class="prose-edit prose-edit-full" id="profile-editor" name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text or profile_md }}</textarea>
       <div class="btn-row"><button class="button primary" type="submit">Opslaan als nieuwe versie</button><span class="small subtle" id="editor-stats">{{ editor_chars }} tekens · {{ editor_lines }} regels</span></div>
     </form>

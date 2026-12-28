@@ -135,12 +135,15 @@ def test_claimed_task_cv_and_ranking_return_declared_fields():
     assert contracts.CvPoint.__required_keys__ <= data["roles"][0]["points"][0].keys()
 
 
-def test_benchmark_is_standalone_offline_and_leaves_no_workspace(tmp_path):
+@pytest.mark.parametrize("route", [False, True])
+def test_benchmark_is_standalone_offline_and_leaves_no_workspace(tmp_path, route):
     root = Path(__file__).resolve().parents[1]
-    test = subprocess.run([sys.executable, str(root / "scripts/bench_vote.py"), "--jobs", "8", "--repeat", "1"],
+    args = [sys.executable, str(root / "scripts/bench_vote.py"), "--jobs", "8", "--repeat", "1"]
+    test = subprocess.run(args + (["--route"] if route else []),
                           cwd=tmp_path, env={"TMPDIR": str(tmp_path)}, check=True, capture_output=True, timeout=30)
     report = json.loads(test.stdout)
     assert report["jobs"] == report["travel_rows"] == report["web_rank_rows"] == report["full_rank_rows"] == 8
+    assert report.get("routed_rows") == (8 if route else None)
     assert report["peak_mib"] > 0 and report["list_ms"] > 0 and report["vote_ms"] > 0
     assert not list(tmp_path.glob("jobcraft-bench-*"))
 

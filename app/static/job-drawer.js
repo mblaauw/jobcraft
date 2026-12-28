@@ -146,7 +146,7 @@
         target.focus({ preventScroll: true });
       }
     }
-    if (detail.dataset.documentState === "running") {
+    if (detail.dataset.documentState === "running" || detail.querySelector("#inzicht [data-auto-refresh]")) {
       pollTimer = window.setTimeout(() => loadDetail(true), 4000);
     }
     // Parts still being made (assessment, tidy text) swap themselves in, as on the full page.

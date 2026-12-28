@@ -11,7 +11,9 @@ def test_real_scan_handler_persists_result_and_enqueues_profile_owners(monkeypat
     calls = []
     monkeypatch.setattr(main.sources, "scan", lambda: calls.append(tenancy.current()) or summary)
     monkeypatch.setattr(main.feedback, "refresh_document_frequency", lambda: None)
-    monkeypatch.setattr(store, "active_owners_with_profile", lambda: ["a", "b"])
+    main.auth.init_auth()
+    member = main.auth._get_user_by_username("test-user")["id"]
+    monkeypatch.setattr(store, "active_owners_with_profile", lambda: [tenancy.LEGACY_ID, member, "gone"])
     monkeypatch.setenv("MATCH_AFTER_SCAN", "1")
     task_id = tasks.enqueue("scan", owner=None, dedupe_key="scan")
     assert tasks.run_one()
@@ -19,8 +21,9 @@ def test_real_scan_handler_persists_result_and_enqueues_profile_owners(monkeypat
     assert task["status"] == "done", task["error"]
     assert json.loads(task["result_json"]) == summary
     assert calls == [None]
-    assert tasks.latest("match", owner="a")["status"] == "queued"
-    assert tasks.latest("match", owner="b")["status"] == "queued"
+    assert tasks.latest("match", owner=tenancy.LEGACY_ID)["status"] == "queued"
+    assert tasks.latest("match", owner=member)["status"] == "queued"
+    assert tasks.latest("match", owner="gone") is None
 
 
 def test_scan_failure_is_durable_and_manual_retry_ignores_stale_meta(monkeypatch):
@@ -88,7 +91,7 @@ def test_new_vacancies_are_ranked_during_a_scan_not_only_after_it(monkeypatch):
     ])
     monkeypatch.setattr(store, "active_owners_with_profile", lambda: ["a", "b"])
     enqueued = []
-    monkeypatch.setattr(sources.tasks, "enqueue", lambda kind, owner, dedupe_key, follow=False: enqueued.append((kind, owner)))
+    monkeypatch.setattr(sources.tasks, "enqueue", lambda kind, owner, **kw: enqueued.append((kind, owner)))
     sources.scan()
     assert enqueued == [("rerank", "a"), ("rerank", "b")] * 2
 

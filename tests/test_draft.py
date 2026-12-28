@@ -24,7 +24,7 @@ def test_draft_accept_writes_canon_and_cursor(tmp_path, monkeypatch):
     pair = profile.pending_draft()
     assert pair is not None and pair[0] == path
 
-    profile.accept_draft(path)
+    profile.accept_draft(pair[1]["draft_key"])
     assert (profile_dir / "profile.md").read_text().startswith("# Nieuw profiel")
     written = json.loads((profile_dir / "preferences.json").read_text())
     assert written["tracks"] == []
@@ -33,7 +33,9 @@ def test_draft_accept_writes_canon_and_cursor(tmp_path, monkeypatch):
     assert store.meta_get("answer_log_offset") == "0"
 
     second = profile.save_draft("# Tweede", preferences, {})
-    profile.discard_draft(second)
+    pair = profile.pending_draft()
+    assert pair is not None and pair[0] == second
+    profile.discard_draft(pair[1]["draft_key"])
     assert profile.pending_draft() is None
     assert store.meta_get("bootstrap_status") == "idle"
     assert (profile_dir / "profile.md").read_text().startswith("# Nieuw profiel")

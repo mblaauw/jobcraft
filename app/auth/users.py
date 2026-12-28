@@ -57,19 +57,26 @@ def _set_active(user_id: str, active: bool) -> None:
 
 
 
+def deactivation_problem(con, user_id: str) -> str | None:
+    """Check inside the same immediate transaction as deactivation or removal."""
+    target = con.execute("SELECT role, active FROM users WHERE id=?", (user_id,)).fetchone()
+    if target is None:
+        return "missing"
+    if target["role"] == ROLE_ADMIN and target["active"]:
+        another = con.execute(
+            "SELECT 1 FROM users WHERE role=? AND active=1 AND id<>? LIMIT 1", (ROLE_ADMIN, user_id)
+        ).fetchone()
+        if not another:
+            return "last_admin"
+    return None
+
+
 def _deactivate_without_losing_last_admin(user_id: str) -> str | None:
     """Deactivate atomically; returns ``last_admin`` when that would leave none."""
     with closing(store.connect()) as con, con:
         con.execute("BEGIN IMMEDIATE")
-        target = con.execute("SELECT role, active FROM users WHERE id=?", (user_id,)).fetchone()
-        if target is None:
-            return "missing"
-        if target["role"] == ROLE_ADMIN and target["active"]:
-            active_admins = con.execute(
-                "SELECT COUNT(*) AS total FROM users WHERE role=? AND active=1", (ROLE_ADMIN,)
-            ).fetchone()["total"]
-            if active_admins <= 1:
-                return "last_admin"
+        if problem := deactivation_problem(con, user_id):
+            return problem
         con.execute("UPDATE users SET active=0 WHERE id=?", (user_id,))
     return None
 

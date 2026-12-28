@@ -214,9 +214,8 @@ def person_source(plan: dict | None = None) -> str:
     told = _story_lines()
     if told:
         parts.append("## Aanvullingen van de gebruiker\n" + "\n".join(told))
-    # Answers still in the plan count as the person's own words too: the writer gets them.
-    asked = {item["id"]: item["question"] for item in ((plan or {}).get("strategy") or {}).get("questions", [])}
-    answered = [f"- {asked.get(key, key)}: {value}" for key, value in ((plan or {}).get("answers") or {}).items()]
+    # Generated questions may name achievements the applicant explicitly denied.
+    answered = [f"- {value}" for value in ((plan or {}).get("answers") or {}).values()]
     if fresh := [line for line in answered if line not in told]:
         parts.append("## Antwoorden van de gebruiker voor deze sollicitatie\n" + "\n".join(fresh))
     if plan and plan.get("note"):
@@ -333,8 +332,7 @@ def writing_brief(plan: dict) -> str:
     angle = next(
         (item for item in strategy.get("angles", []) if item["id"] == plan.get("angle")), None
     )
-    questions = {item["id"]: item["question"] for item in strategy.get("questions", [])}
-    answers = [f"- {questions.get(key, key)}: {value}" for key, value in (plan.get("answers") or {}).items()]
+    answers = [f"- {value}" for value in (plan.get("answers") or {}).values()]
     return cv_text.strip_contact("\n".join(
         part
         for part in (

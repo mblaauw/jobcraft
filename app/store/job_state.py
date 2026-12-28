@@ -8,7 +8,7 @@ from collections.abc import Callable
 from .. import tenancy
 from .connection import connect, now
 from .job_events import _add as _add_event
-from .jobs import _job_select
+from .jobs import _job_select, import_source
 
 
 def _set_job_state(con, job_id, **fields):
@@ -78,8 +78,12 @@ def set_job_travels(entries: dict[int, tuple[str, str]]) -> None:
     if not entries:
         return
     with connect() as con:
-        for job_id, (key, payload) in entries.items():
-            _set_job_state(con, job_id, travel_key=key, travel_json=payload)
+        owner = tenancy.user_id()
+        con.executemany(
+            "INSERT INTO job_states(owner,job_id,travel_key,travel_json) VALUES(?,?,?,?) "
+            "ON CONFLICT(owner,job_id) DO UPDATE SET travel_key=excluded.travel_key,travel_json=excluded.travel_json",
+            ((owner, job_id, key, payload) for job_id, (key, payload) in entries.items()),
+        )
 
 
 def set_rank_scores(scores: dict[int, float]) -> None:
@@ -87,18 +91,31 @@ def set_rank_scores(scores: dict[int, float]) -> None:
     if not scores:
         return
     with connect() as con:
-        for job_id, score in scores.items():
-            _set_job_state(con, job_id, rank_score=score)
+        owner = tenancy.user_id()
+        con.executemany(
+            "INSERT INTO job_states(owner,job_id,rank_score) VALUES(?,?,?) "
+            "ON CONFLICT(owner,job_id) DO UPDATE SET rank_score=excluded.rank_score "
+            "WHERE rank_score IS NOT excluded.rank_score",
+            ((owner, job_id, score) for job_id, score in scores.items()),
+        )
 
 
-def light_job_states() -> list:
+def light_job_states(*, changed: int | None = None) -> list:
     """Only what a vote re-rank needs, without the long texts, for every vacancy."""
+    sql = (
+        "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
+        "status, vote, match_score, profile_hash, rank_score, signals_key FROM (" + _job_select() + ") "
+        "WHERE (source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)"
+    )
+    params = [tenancy.user_id(), import_source()]
+    if changed is not None:
+        # Without semantic neighbours a plain, unvoted rule score cannot change.
+        # Keep stale assessments, cleared votes and every affected rank in the pass.
+        sql += (" AND (id=? OR vote!=0 OR signals_key IS NOT NULL OR match_score IS NOT NULL"
+                " OR rank_score IS NULL OR rank_score<=10 OR rank_score>=80)")
+        params.append(changed)
     with connect() as con:
-        return con.execute(
-            "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
-            "status, vote, match_score, profile_hash, rank_score, signals_key FROM (" + _job_select() + ")",
-            (tenancy.user_id(),),
-        ).fetchall()
+        return con.execute(sql, params).fetchall()
 
 
 def set_job_vote(job_id: int, vote: int) -> None:

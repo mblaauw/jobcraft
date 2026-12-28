@@ -9,7 +9,8 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
-from . import config, store, tenancy
+from . import account_lifecycle, config, store, tenancy
+from .auth.users import deactivation_problem
 
 # Sign-in data is never part of an export.
 _NOT_EXPORTED = {"auth_sessions", "users"}
@@ -97,7 +98,24 @@ def delete_account() -> None:
     if owner == tenancy.LEGACY_ID:
         raise ValueError("Het oorspronkelijke account kan hier niet worden verwijderd.")
     workspace = _workspace()
+    with account_lifecycle.access(owner, delete=True):
+        _delete_rows(owner)
+        if workspace.exists():
+            shutil.rmtree(workspace)
+
+
+def _delete_rows(owner: str) -> None:
     with store.connect() as con:
+        # Serialize the active-work check with claim_next and the last-admin check
+        # with other administrative changes. Queued work is removed in this transaction.
+        con.execute("BEGIN IMMEDIATE")
+        problem = deactivation_problem(con, owner)
+        if problem == "last_admin":
+            raise account_lifecycle.AccountBusy("De laatste beheerder kan niet worden verwijderd.")
+        if problem:
+            raise account_lifecycle.AccountBusy("Dit account kan hier niet worden verwijderd.")
+        if con.execute("SELECT 1 FROM tasks WHERE owner=? AND status='running' LIMIT 1", (owner,)).fetchone():
+            raise account_lifecycle.AccountBusy("Er loopt nog een taak. Wacht tot die klaar is en probeer het opnieuw.")
         con.execute("PRAGMA defer_foreign_keys=ON")
         for table, column in _owned_tables(con):
             if table not in _SHARED:
@@ -115,5 +133,3 @@ def delete_account() -> None:
         )
         con.execute("DELETE FROM jobs WHERE source_id=?", (store.import_source(owner),))
         con.execute("DELETE FROM users WHERE id=?", (owner,))
-    if workspace.exists():
-        shutil.rmtree(workspace)

@@ -687,12 +687,13 @@ def test_a_new_plan_hears_the_answers_and_keeps_a_reworded_story_line(monkeypatc
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Ja"}, "", remember=False)
     application_plan.add_story("Andere vraag", "Jaarlijks")
-    assert "- Welk resultaat?: Ja" in application_plan.person_source(application_plan.load(job_id))
+    source = application_plan.person_source(application_plan.load(job_id))
+    assert "- Ja" in source and "Welk resultaat?" not in source
     monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
     reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
     manager = _manager([RESEARCH, reworded])
     plan = application_plan.make(manager, dict(store.get_job(job_id)))
-    assert "Welk resultaat?: Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
+    assert "- Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
     assert plan["angle"] == "eerder" and plan["strategy"]["angles"][-1]["title"] == "Brug"
 
 

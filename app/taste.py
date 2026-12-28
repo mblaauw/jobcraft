@@ -20,6 +20,7 @@ from . import feedback, job_index, store
 NEIGHBOURS = 7
 MIN_LABELS = 3
 ROWS_AT_ONCE = 2048
+MAX_SIMILARITIES = 524288  # cap the temporary float scores and argpartition indices together
 WISH_KEY = "taste_wish"
 POSITIVE_STATUSES = ("saved", "applied", "interview", "offer", "accepted")
 
@@ -45,7 +46,7 @@ def wish_vector(preferences: dict) -> np.ndarray | None:
     if stored.get("digest") == digest and stored.get("vector"):
         return np.asarray(stored["vector"], dtype=np.float32)
     if not job_index.model_available():
-        return np.asarray(stored["vector"], dtype=np.float32) if stored.get("vector") else None
+        return None  # The worker must embed the new wish before it can affect scores.
     vector = job_index.embed([text])[0]
     store.meta_set(WISH_KEY, json.dumps({"digest": digest, "vector": [round(float(x), 5) for x in vector]}))
     return vector
@@ -72,8 +73,10 @@ def label(job, fresh_verdict: bool, reason: str | None = None) -> tuple[float, f
 def _percentile(values: np.ndarray) -> np.ndarray:
     if len(values) < 2:
         return np.full(len(values), 50.0)
-    order = values.argsort().argsort()
-    return order / (len(values) - 1) * 100.0
+    # Tied vectors carry identical evidence, regardless of vacancy insertion order.
+    _, inverse, counts = np.unique(values, return_inverse=True, return_counts=True)
+    midpoints = counts.cumsum() - (counts + 1) / 2
+    return midpoints[inverse] / (len(values) - 1) * 100.0
 
 
 def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
@@ -86,12 +89,16 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
     present = [job for job in jobs if job["id"] in row_of]
     if not present:
         return {}
-    vectors = matrix[[row_of[job["id"]] for job in present]]
+    indices = np.asarray([row_of[job["id"]] for job in present])
     parts: list[tuple[float, np.ndarray]] = []
 
     wish = wish_vector(preferences)
-    if wish is not None and wish.shape[0] == vectors.shape[1]:
-        parts.append((0.4, _percentile(vectors @ wish)))
+    if wish is not None and wish.shape[0] == matrix.shape[1]:
+        affinity = np.empty(len(present), dtype=np.float32)
+        for start in range(0, len(present), ROWS_AT_ONCE):
+            part = slice(start, start + ROWS_AT_ONCE)
+            affinity[part] = matrix[indices[part]] @ wish
+        parts.append((0.4, _percentile(affinity)))
 
     reasons = feedback.negative_reasons()
     labelled = [
@@ -103,17 +110,18 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
         values = np.asarray([found[0] for _, found in labelled], dtype=np.float32)
         weights = np.asarray([found[1] for _, found in labelled], dtype=np.float32)
         k = min(NEIGHBOURS, len(positions) - 1)
-        judged = vectors[positions]
+        judged = matrix[indices[positions]]
         neighbours = np.empty(len(present), dtype=np.float32)
         # In pieces: every vacancy against every judgement at once is a table of catalogue x
         # judgements, 580 MB and four seconds at 1,500 judgements, inside the web process
         # that handles the vote. The answer is the same.
-        for start in range(0, len(present), ROWS_AT_ONCE):
-            stop = min(start + ROWS_AT_ONCE, len(present))
-            similarity = vectors[start:stop] @ judged.T
+        batch = min(ROWS_AT_ONCE, max(1, MAX_SIMILARITIES // len(positions)))
+        for start in range(0, len(present), batch):
+            stop = min(start + batch, len(present))
+            similarity = matrix[indices[start:stop]] @ judged.T
             own = np.nonzero((positions >= start) & (positions < stop))[0]
             similarity[positions[own] - start, own] = -np.inf  # nobody is their own neighbour
-            nearest = np.argpartition(-similarity, k - 1, axis=1)[:, :k]
+            nearest = np.argpartition(-similarity, k - 1, axis=1)[:, :k].copy()
             closeness = np.clip(np.take_along_axis(similarity, nearest, axis=1), 0.01, None) * weights[nearest]
             neighbours[start:stop] = (closeness * values[nearest]).sum(axis=1) / closeness.sum(axis=1)
         parts.append((0.6, neighbours))

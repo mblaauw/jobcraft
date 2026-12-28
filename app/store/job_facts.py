@@ -12,12 +12,16 @@ from .connection import connect
 _PREFIX = "job_facts:"
 
 
-def load_job_facts() -> dict[int, dict]:
-    """All stored facts by job id; one read per matching round."""
+def load_job_facts(ids: list[int] | None = None) -> dict[int, dict]:
+    """Limit matching reads to the current batch, including for private imports."""
     with connect() as con:
-        rows = con.execute(
-            "SELECT key, value FROM meta WHERE key LIKE ?", (_PREFIX + "%",)
-        ).fetchall()
+        if ids is None:
+            rows = con.execute("SELECT key, value FROM meta WHERE key LIKE ?", (_PREFIX + "%",)).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT key, value FROM meta WHERE key IN (SELECT ? || value FROM json_each(?))",
+                (_PREFIX, json.dumps(ids)),
+            ).fetchall()
     facts: dict[int, dict] = {}
     for row in rows:
         try:

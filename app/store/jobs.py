@@ -340,13 +340,13 @@ def list_scored_jobs(owner: str | None = None) -> list:
 
 def count_jobs() -> dict:
     with connect() as con:
-        total = con.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()["n"]
-        # One pass over the owner's view instead of one per count: 70 ms became 24 ms at 25,000.
         row = con.execute(
-            "SELECT SUM(status='new') AS fresh, SUM(match_score IS NOT NULL) AS matched,"
-            " SUM(typed_signals IS NOT NULL) AS signaled FROM (" + _job_select() + ")",
-            (tenancy.user_id(),),
+            "SELECT COUNT(*) AS total, SUM(status='new') AS fresh, SUM(match_score IS NOT NULL) AS matched,"
+            " SUM(typed_signals IS NOT NULL) AS signaled FROM (" + _job_select() + ") "
+            "WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?",
+            (tenancy.user_id(), import_source()),
         ).fetchone()
+    total = row["total"]
     matched = row["matched"] or 0
     return {"total": total, "new": row["fresh"] or 0, "matched": matched,
             "signaled": row["signaled"] or 0, "unmatched": total - matched}
@@ -364,6 +364,7 @@ def has_jobs() -> bool:
 def count_jobs_by_source() -> dict[str, int]:
     with connect() as con:
         rows = con.execute(
-            "SELECT COALESCE(source_id, '?') AS source_id, COUNT(*) AS n FROM jobs GROUP BY source_id"
+            "SELECT COALESCE(source_id, '?') AS source_id, COUNT(*) AS n FROM jobs "
+            "WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' GROUP BY source_id"
         ).fetchall()
     return {row["source_id"]: row["n"] for row in rows}

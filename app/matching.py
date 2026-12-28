@@ -14,11 +14,13 @@ from .scoring import digests, eligibility
 # not survive a prompt change even when preferences and vacancy text are equal.
 from .scoring.digests import VERDICT_PROMPT_VERSION as VERDICT_PROMPT_VERSION
 from .scoring.digests import job_match_digest
+from .scoring.route import shortlist
 from .scoring.rules import (
     _row_get,
     rule_score,
 )
 from .scoring.rules import hard_filter_keywords as hard_filter_keywords
+from .store.job_walk import matching_batches
 from .util import now_local, parse_json_object
 
 PROFILE_PROMPT_LIMIT = 4000
@@ -49,6 +51,8 @@ def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
         ("vacature-analyse",), heading="## Vacature-analyse (verplichte velden)"
     )
     standards_part = f"{vacancy_standards}\n\n" if vacancy_standards else ""
+    origin = ("Bron: Zelf toegevoegd" if (job["source_id"] or "").startswith("import:") else
+              f"Bron: {job['source_id']}\nURL: {job['url']}")
     distance = f" · afstand ~{travel['distance_km']} km" if travel.get("distance_km") is not None else ""
     return (
         "Beoordeel deze vacature voor deze gebruiker.\n\n"
@@ -64,8 +68,7 @@ def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
         f"Organisatie: {job['company'] or 'onbekend'}\n"
         f"Locatie: {_row_get(job, 'location') or 'onbekend'}\n"
         f"Uren: {_row_get(job, 'hours') or 'onbekend'}\n"
-        f"Bron: {job['source_id']}\n"
-        f"URL: {job['url']}\n\n"
+        f"{origin}\n\n"
         f"{job['description'][:8000]}\n\n"
         "Antwoord met alleen de gevraagde JSON."
     )
@@ -109,6 +112,13 @@ def can_afford_system_one() -> bool:
     return systemone.enabled() and _systemone_calls_left() > 0 and not budget_reached(jev=True)
 
 
+def _ranked_with_facts():
+    for batch in matching_batches(ranked=True):
+        shared = store.load_job_facts([row["id"] for row in batch])
+        for job in batch:
+            yield job, shared.get(job["id"])
+
+
 def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
     """Spend one batch of the daily calls on the most promising jobs first.
 
@@ -125,21 +135,15 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
     top_waiting = False
 
     ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
-    jobs = sorted(
-        store.list_jobs_for_matching(),
-        key=lambda job: job["rank_score"] if job["rank_score"] is not None else -1,
-        reverse=True,
-    )
-    shared = store.load_job_facts()
+    signal_digest = systemone.signals_digest(excerpt, preferences=preferences, questions=questions)
     consecutive_failures = 0
     position = 0
-    for job in jobs:
+    for job, known in _ranked_with_facts():
         if eligibility.conflicts(job, preferences) or ranking.excluded_from_matching(job):
             continue
         position += 1
-        key = systemone.signals_key(job, excerpt, preferences=preferences, questions=questions)
+        key = systemone.job_signals_key(job, signal_digest)
         fact_key = systemone.facts_key(job)
-        known = shared.get(job["id"])
         facts = known["answers"] if known and known.get("key") == fact_key else None
         if job["signals_key"] == key:
             if facts is None:  # A combined answer from before facts were shared.
@@ -317,18 +321,20 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
             if outcome != "spent" or summary["signals"] == before or _systemone_calls_left() <= 0:
                 break  # covered, failed, a batch that answered nothing, or the day's calls are spent
 
-    # Stage 2 — free deterministic rerank: votes and fresh signals apply instantly.
-    # Stage 3 and the closing pass route on these ranks themselves, so this one does not.
-    ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
-
-    # Stage 3 — LLM only where the route says so: promising and uncertain jobs, plus a
+    # Stages 2 and 3 — deterministic ranking, then LLM only where the route says so: promising and uncertain jobs, plus a
     # small sample of sure fits inside the same batch, so the calibration stays honest.
     # Without a configured model the verdicts simply wait; nothing has failed.
     available = mgr is not None and getattr(mgr, "client", True) is not None
     candidates, sample = [], []
     failed_today = _failed_today()
     if available and not summary.get("budget_reached"):
-        decided = ranking.routed(digest_base, preferences, feedback_data)
+        # Only the paid lane needs an intermediate rank. The closing pass always
+        # publishes the full deterministic scores and route counts.
+        ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
+        decided = shortlist(
+            ranking.routed(digest_base, preferences, feedback_data), limit + len(failed_today),
+            ranking.read_thresholds().sample,
+        )
         sample = [
             job
             for job in ranking.calibration_sample(digest_base, preferences, feedback_data, decided)

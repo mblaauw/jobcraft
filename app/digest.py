@@ -26,11 +26,9 @@ def settings() -> dict:
 def top_jobs(limit: int = 5) -> list[dict]:
     """Best new vacancies since the last email, with no AI call."""
     since = store.meta_get("digest_last_sent") or ""
-    rows = store.list_jobs_page(
-        50, 0, "new", sort="rank", within_travel=True, only_unvoted=True
+    return store.list_jobs_page(
+        limit, 0, "new", sort="rank", within_travel=True, only_unvoted=True, list_filters={"seen_after": since}
     )
-    fresh = [row for row in rows if (row["first_seen"] or "") > since]
-    return fresh[:limit]
 
 
 def compose(jobs: list[dict], to_address: str) -> EmailMessage:

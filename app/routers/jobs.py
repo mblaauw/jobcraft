@@ -45,7 +45,7 @@ from ..store import catalogue
 from ..util import LOCAL_TZ
 from ..web import ai_available, templates
 from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
-from ..workflows import _doc_status, _document_lock
+from ..workflows import _doc_status, _document_lock, enqueue_document
 from . import job_list
 
 log = logging.getLogger("jobcraft")
@@ -271,7 +271,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         {
             "job": item,
             "missing_fields": missing,
-            "original": catalogue.web_link(item.get("url")),
+            "original": catalogue.web_link(item.get("url"), item.get("source_id")),
             "alternatives": catalogue.alternate_postings(item),
             **job_verdict.context(item),
             "signals": signals,
@@ -309,21 +309,7 @@ def job_document(job_id: int, kind: str = Form(...), url: str = Form("", alias="
     with _document_lock:
         if _doc_status(job_id).get("state") == "running":
             return RedirectResponse(url=target, status_code=303)
-        store.meta_set(
-            f"doc_status:{job_id}",
-            json.dumps(
-                {"state": "running", "kind": kind, "started_at": datetime.now(UTC).isoformat(),
-                 "updated_at": datetime.now(UTC).isoformat()}
-            ),
-        )
-    store.count_event("documents_requested")
-    owner = tenancy.user_id()
-    tasks.enqueue(
-        "document",
-        owner=owner,
-        payload={"job_id": job_id, "kind": kind},
-        dedupe_key=f"document:{owner}:{job_id}:{kind}",
-    )
+        enqueue_document(job_id, kind)
     return RedirectResponse(url=target, status_code=303)
 
 

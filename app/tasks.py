@@ -10,10 +10,11 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
-from . import memory, store, tenancy
+from . import account_lifecycle, memory, store, tenancy
 from .contracts import ClaimedTask
+from .task_submission import AGAIN
+from .task_submission import enqueue as enqueue
 
 LLM_KINDS = ("match", "consolidate", "document")
 # Whole rounds that are safe to start over, so a restart puts them back in the queue once.
@@ -21,9 +22,6 @@ RESUMABLE_KINDS = ("scan", "match")
 INTERRUPTED = "Onderbroken door een herstart."
 HEARTBEAT_INTERVAL = 30.0
 log = logging.getLogger("jobcraft.tasks")
-
-
-AGAIN = "_again"  # in a running task's payload: run this once more when it ends
 
 
 class Interrupted(RuntimeError):
@@ -35,34 +33,6 @@ class Failed:
     """A handled failure, with safe details for the owner when part of the task succeeded."""
     message: str
     result: dict | None = None
-
-
-def enqueue(
-    kind: str,
-    *,
-    owner: str | None,
-    payload: dict[str, Any] | None = None,
-    dedupe_key: str | None = None,
-    follow: bool = False,
-) -> int:
-    """Queue work. A key keeps one task per subject: asking again while it waits changes nothing.
-
-    ``follow`` is for a caller that just changed what the pass reads (a vote, a profile edit,
-    new vacancies): a pass that already runs read its list before that, so it is marked to
-    run once more. Not for a caller that only wants a fresh number: a page view is no change."""
-    with store.connect() as con:
-        row = con.execute(
-            "INSERT INTO tasks(owner, kind, payload_json, dedupe_key, created_at) "
-            "VALUES (?,?,?,?,?) "
-            "ON CONFLICT(dedupe_key) WHERE status IN ('queued','running') "
-            "DO UPDATE SET payload_json=CASE WHEN ? AND tasks.status='running' "
-            f"THEN json_set(tasks.payload_json,'$.{AGAIN}',1) ELSE tasks.payload_json END "
-            "RETURNING id, owner",
-            (owner, kind, json.dumps(payload or {}, ensure_ascii=False), dedupe_key, store.now(), 1 if follow else 0),
-        ).fetchone()
-        if row["owner"] != owner:
-            raise ValueError("dedupe key belongs to another owner")
-        return int(row["id"])
 
 
 def _follow_up(con: sqlite3.Connection, task_id: int) -> None:
@@ -268,13 +238,14 @@ def run_one(*, resolve_owner: Callable[[str], dict | None] | None = None) -> boo
     with _RUNNING_GUARD:
         _RUNNING.add(task["id"])
     try:
-        principal = None
-        if task["owner"] is not None:
-            principal = resolve_owner(task["owner"]) if resolve_owner else None
-            if principal is None or principal.get("id") != task["owner"]:
-                raise RuntimeError("Taakeigenaar bestaat niet of is niet actief.")
-        with tenancy.scope(principal):
-            result = function(task)
+        with account_lifecycle.access(task["owner"], wait=True):
+            principal = None
+            if task["owner"] is not None:
+                principal = resolve_owner(task["owner"]) if resolve_owner else None
+                if principal is None or principal.get("id") != task["owner"]:
+                    raise RuntimeError("Taakeigenaar bestaat niet of is niet actief.")
+            with tenancy.scope(principal):
+                result = function(task)
         if isinstance(result, Failed):
             fail(task["id"], result.message, result.result)
         else:

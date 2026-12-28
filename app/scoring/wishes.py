@@ -69,9 +69,9 @@ def is_pay_context(text: str, start: int, end: int) -> bool:
     return not (_NOT_PAY_BEFORE.search(text[max(0, start - 60) : start]) or _NOT_PAY_AFTER.match(text, end))
 
 
-def monthly_salary(text: str, *, include_starting: bool = False) -> float | None:
+def monthly_salary(text: str, *, include_starting: bool = False, normalized: bool = False) -> float | None:
     """Top monthly pay. A starting figure alone doesn't establish an upper limit."""
-    text = (text or "").lower()
+    text = (text or "") if normalized else (text or "").lower()
     if "€" not in text and "eur" not in text:
         return None
     best = None

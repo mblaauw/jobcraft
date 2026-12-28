@@ -6,7 +6,6 @@ import json
 import logging
 import shutil
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -27,15 +26,13 @@ from .. import (
     profile,
     ranking,
     store,
-    tasks,
-    tenancy,
     vacancy_reader,
 )
 from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..document_content import SAVE_PROBLEM, CvContent, LetterContent, edited_cv
 from ..web import ai_available, templates
-from ..workflows import AI_LIMIT, _doc_status, _document_lock
+from ..workflows import AI_LIMIT, _doc_status, _document_lock, enqueue_document
 
 log = logging.getLogger("jobcraft")
 
@@ -107,26 +104,7 @@ def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
                 return problem
         if kind == "both" and before.get("retry") in KINDS.values():
             kind = before["retry"]  # the other one was written last time
-        store.meta_set(
-            f"doc_status:{job_id}",
-            json.dumps(
-                {
-                    "state": "running",
-                    "kind": kind,
-                    "stage": "queued",
-                    "started_at": datetime.now(UTC).isoformat(),
-                    "updated_at": datetime.now(UTC).isoformat(),
-                }
-            ),
-        )
-    owner = tenancy.user_id()
-    store.count_event("documents_requested")
-    tasks.enqueue(
-        "document",
-        owner=owner,
-        payload={"job_id": job_id, "kind": kind},
-        dedupe_key=f"document:{owner}:{job_id}:{kind}",
-    )
+        enqueue_document(job_id, kind)
     return ""
 
 

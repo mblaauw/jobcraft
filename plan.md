@@ -1,6 +1,83 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint · audit remediation
+## Active delivery checkpoint · performance and re-audit
+
+The follow-up to `9adc918` addresses the full-ranking memory regression first.
+Keep the same local feature branch and synthetic-only acceptance process. The
+audit covers the web and worker entry points, SQLite, catalogue and ranking,
+account boundaries, imported data, documents, profile editing, application
+states, interface and operational scripts. Live sources, real provider billing,
+production restore and applicant outcomes require separate verification.
+
+### Measurements on 25,000 vacancies
+
+Run `uv run python scripts/bench_vote.py --jobs 25000 --repeat 4` in a fresh
+process per revision. Repeat with `--route` to include worker routing and writing
+route history. Use the same updated harness on both revisions. Each preview returned
+7,500 matches and both routed passes recorded 25,000 decisions. The list, preview
+and local vote measurements are medians. Travel and ranking are single passes.
+
+| Operation | 9adc918 | Re-audit |
+| --- | ---: | ---: |
+| Peak RSS through the web pass | 256 MiB | 137 MiB |
+| Peak RSS including full rank | 405 MiB | 146 MiB |
+| Full rank, all 25,000 | 1,183 ms | 899 ms |
+| Separate run with routing, peak RSS | 414 MiB | 145 MiB |
+| Full rank with routing | 2,482 ms | 1,639 ms |
+| Interactive rank, same 400 jobs | 132 ms | 53 ms |
+| List | 601 ms | 503 ms |
+| Proposed preferences | 792 ms | 762 ms |
+| Local vote reblend | 87 ms | 23 ms |
+| Travel refresh | 584 ms | 579 ms |
+
+The earlier pre-regression comparison measured 386 MiB through full rank.
+RSS includes setup, synthetic text, SQLite, the test client and all preceding
+operations. Results vary between runs. The benchmark disables embeddings,
+network access and paid AI. The indexed path has separate numerical and batch
+size tests. A vote here measures reblending after persistence, excluding HTTP,
+feedback rebuild and the queued full pass. Do not extrapolate to production.
+
+### Findings and regression coverage
+
+| Priority and location | Observed failure | Implemented correction and check |
+| --- | --- | --- |
+| P0 · `app/ranking.py:175`, `app/store/job_walk.py:81` | Full copies of all vacancy texts, then another copy for routing | Sort IDs, stream score inputs from a consistent snapshot, batch route bodies and shared facts, keep only the best paid candidates. `test_ranking_reaudit.py` checks traced allocations, snapshot, calibration, order and limits. |
+| P0 · `app/profile_sections.py:37`, `app/application_plan.py:211` | Pasted headings escaped private sections. Generated questions established experience never claimed. | Keep headings nested in section edits and use answer text alone as evidence. Test private POSTs, outbound inputs, current and remembered answers for letters and CVs. |
+| P0 · `app/feedback.py:226`, `app/job_index.py:151`, `app/vacancy_reader.py:66` | Private text influenced public statistics or another account's cached reading. | Stream public-only statistics and index inputs, retire earlier cache keys, isolate private readings by workspace and employer. Verify deletion and counts across accounts. |
+| P0 · `app/account_data.py:95`, `app/auth/security.py:213` | Live requests or workers could recreate an erased workspace. | Coordinate deletion across processes, recheck sessions and active task owners, and return 409 while busy. Exercise paused workers, stale sessions and late scan dispatch. |
+| P1 · `app/store/recovery.py:9` | Restart incorrectly marked queued work interrupted, permitting duplicate generation. | Keep pending work by owner, job and task kind. Repair abandoned status separately. See `test_lifecycle_reaudit.py` and `test_scan_tasks.py`. |
+| P1 · `app/profile_drafts.py:16` | A stale tab could accept an unseen proposal, overwrite preferences or consume newer answers. | Check proposal and source revisions under the edit lock, capture the answer boundary, retain invalid editor input. See `test_profile_reaudit.py`. |
+| P1 · `app/job_import.py:142` | Fragment links and boilerplate could merge distinct applications. Reimport could reset progress. | Preserve source links and original stages, disambiguate pasted jobs and refuse cross-owner updates. See `test_import_and_evidence_reaudit.py`. |
+| P1 · `app/static/ui.js:135`, `app/templates/_studio_document.html:91` | A delayed assessment could replace another job's score. Applying a style could discard edits. | Verify attached job identity and require explicit confirmation before dropping unsaved edits. Chromium exercises cancellation and successful updates. |
+| P1 · `app/insights.py:98`, `app/static/job-drawer.js:149` | Comparisons remained current after profile edits. Drawer progress could stall. | Fingerprint the actual public prompt, offer an explicit refresh and monitor the active drawer. See `test_interface_reaudit.py` and the browser suite. |
+| P2 · `app/taste.py`, `app/matching.py:114` | Tied vectors received different scores. Stale wishes affected ranking and memory rose with labels. Offline matching ranked twice. | Average ties, skip stale wish vectors, bound vector batches and skip redundant work. Test score parity, vote changes and offline route publication. |
+| P2 · `app/digest.py:26` | Older listings could crowd all new arrivals out of the email. | Filter before the result limit and test fifty higher-ranked older jobs. |
+
+### Review corrections and additional regression gates
+
+- `app/task_submission.py` publishes initial status and queued work atomically.
+  `test_lifecycle_reaudit.py` restarts recovery at the enqueue boundary and forces
+  a status failure to verify rollback. It also deletes an account during password
+  verification and checks that login creates neither a session nor activity.
+- `app/vacancy_reader.py` deduplicates syndicated copies by owner, cache location
+  and employer-specific content. Private sources and their local link identifiers
+  stay out of `app/matching.py` prompts. See `test_import_and_evidence_reaudit.py`.
+- `app/profile_sections.py` uses the same visibility rules for public output
+  and local preservation. `test_profile_reaudit.py` covers nested and flattened
+  notes through proposal creation and acceptance.
+
+### Upgrade considerations
+
+- Review existing profiles for unintended headings. Old documents and historical
+  inputs are unchanged. Earlier proposals lacking source snapshots are viewable
+  and discardable. Generate a new proposal before accepting changes.
+- Old insight comparisons lack verifiable inputs. Request fresh results only
+  when needed. The public embedding index rebuilds locally. Legacy derived files
+  are ignored in place. Check them and historical backups separately.
+- Local acceptance uses the same gates below. No release, live data cleanup,
+  schema change, external write or new provider spend is included.
+
+## Previous delivery · audit remediation
 
 The original audit covered `cb036fd`. The first remediation pass landed locally at
 `5364216` with 1,139 tests. The follow-up on `fix/audit-trust-and-usability` starts

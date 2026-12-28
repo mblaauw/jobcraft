@@ -68,12 +68,16 @@ renormalized and an all-unavailable configured blend falls back to rules. Feedba
 never enters paid verdict keys. Your own vote wins: a thumbs down caps that vacancy
 at 10, a thumbs up lifts it to at least 80.
 
-The taste part comes from a local meaning index (`job_index.py`): after each scan the
-worker turns every new vacancy into a vector with a static model2vec model on the CPU
+The taste score uses a local meaning index (`job_index.py`). After each scan the
+worker turns new public vacancies into vectors with a static model2vec model on the CPU
 (`EMBED_MODEL`, baked into the image as float16 by `docker/fetch_model.py`), using only
 the words that set it apart. `taste.py` scores each vacancy by closeness to the
 functions sought and to the vacancies the account voted on, saved, ignored or had
 judged by the AI. Votes trigger a local rerank without a new provider judgement.
+Private imports stay out of shared token statistics and embeddings. On upgrade,
+the worker rebuilds the public index when a local model is available. The old
+index and old vacancy reading files are ignored. They can still contain material
+derived from earlier imports, so include them in your local privacy review.
 
 `store/` groups persistence by tables. Connection contexts commit/rollback **and
 close**; each enables foreign keys, WAL and a 5000 ms busy timeout. Migration 6
@@ -121,7 +125,10 @@ also ignores databases, generated documents and common secret files.
 Matching can send the public profile excerpt, search preferences, approximate
 travel information and vacancy details to configured providers. Writing can also
 send employer research, answers, saved stories and existing draft text. Keep
-sensitive notes under `Privé` or `Open vragen`. These sections are excluded from
+sensitive notes under `Privé` or `Open vragen`. When editing a single section,
+pasted headings stay inside it. In the full Markdown editor, a new top-level
+section can make subsequent text public. Check older profiles and documents
+separately. The private sections are excluded from
 the public excerpt. Review the text shown before you send a CV. Automatic
 redaction can miss identifiers in prose. Provider retention is separate from
 the local log. An original Word layout retains its original work history. Review that content before sending.
@@ -195,7 +202,8 @@ Run `uv run python scripts/bench_vote.py --jobs 10000 --repeat 4` for a disposab
 offline catalogue. Run each size in a fresh process. The web pass ranks up to 400
 jobs and queues the rest. The full pass measures all rows separately. Peak RSS
 includes fixture creation, the test client and prior operations in the process.
-See [the implementation plan](plan.md) for the comparison and regression checks.
+Add `--route` to include the worker's route decisions and event history.
+See [the implementation plan](plan.md) for before-and-after measurements and tests.
 
 ### Evaluating usefulness
 

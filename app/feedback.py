@@ -225,16 +225,15 @@ def _tokens(row) -> set[str]:
 
 def _compute_document_frequency() -> tuple[Counter, int]:
     corpus: Counter = Counter()
-    with store.connect() as con:
-        rows = con.execute("SELECT title, description FROM jobs").fetchall()
     total = 0
-    for row in rows:
-        tokens = _tokens(row)
-        if not tokens:
-            continue
-        total += 1
-        for token in tokens:
-            corpus[token] += 1
+    with store.connect() as con:
+        for row in con.execute(
+            "SELECT title, description FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%'"
+        ):
+            tokens = _tokens(row)
+            if tokens:
+                total += 1
+                corpus.update(tokens)
     return corpus, total
 
 

@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import (
     account_data,
+    account_lifecycle,
     applications,
     auth,
     document_edits,
@@ -26,7 +27,7 @@ from .. import (
 )
 from ..auth import require_user
 from ..auth.credentials import verify_password
-from ..auth.users import _deactivate_without_losing_last_admin, _get_user_by_id
+from ..auth.users import _get_user_by_id
 from ..scoring import reasons
 from ..web import templates
 from ..web_helpers import _jobs_return_target
@@ -310,10 +311,10 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
         raise HTTPException(
             status_code=400, detail="Vul je wachtwoord in en typ VERWIJDER om te bevestigen."
         )
-    problem = _deactivate_without_losing_last_admin(user["id"])
-    if problem:
-        raise HTTPException(status_code=409, detail="De laatste beheerder kan niet worden verwijderd.")
-    account_data.delete_account()
+    try:
+        account_data.delete_account()
+    except account_lifecycle.AccountBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     response = RedirectResponse(url="/login", status_code=303)
     response.delete_cookie(auth.COOKIE_NAME)
     return response

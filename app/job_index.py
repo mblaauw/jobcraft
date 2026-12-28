@@ -1,4 +1,4 @@
-"""A local, CPU-only meaning index of every vacancy: one shared file, no tokens, no API.
+"""A local, CPU-only meaning index of public vacancies: one shared file, no tokens, no API.
 
 Each vacancy is reduced to the words that say something (no stop words, nothing that
 appears in more than one in five vacancies) and turned into a vector by a static
@@ -54,7 +54,7 @@ def model_available() -> bool:
 
 
 def _index_file() -> Path:
-    return config.DATA_DIR / "index" / "vacancies.npz"
+    return config.DATA_DIR / "index" / "public-vacancies.npz"
 
 
 def embed(texts: list[str]) -> np.ndarray:
@@ -96,10 +96,10 @@ def load() -> tuple[np.ndarray, np.ndarray] | None:
         stamp = path.stat().st_mtime_ns
     except OSError:
         return None
-    if _cache.get("stamp") != stamp:
+    if _cache.get("stamp") != (path, stamp):
         with np.load(path, allow_pickle=False) as data:
             _cache.update(
-                stamp=stamp,
+                stamp=(path, stamp),
                 ids=data["ids"].astype(np.int64),
                 hashes=data["hashes"],
                 vectors=data["vectors"].astype(np.float32),
@@ -141,24 +141,35 @@ def _refresh() -> int:
             np.asarray([merged[job_id][0] for job_id in order]),
             np.stack([merged[job_id][1] for job_id in order]),
         )
+    else:
+        _index_file().unlink(missing_ok=True)
+        _cache.clear()
     log.info("vacancy index: %d embedded, %d in total", len(todo), len(merged))
     return len(todo)
 
 
 def _plan() -> tuple[dict, set, list[tuple[int, str]], list[str]] | None:
     """(known vectors, present ids, (id, hash) to embed, their key texts), or None when current."""
-    with store.connect() as con:
-        rows = con.execute("SELECT id, title, description, content_hash FROM jobs").fetchall()
     known: dict[int, tuple[str, np.ndarray]] = {}
     if load() is not None:
         known = {
             int(job_id): (str(digest), vector)
             for job_id, digest, vector in zip(_cache["ids"], _cache["hashes"], _cache["vectors"], strict=True)
         }
-    changed = [row for row in rows if known.get(row["id"], ("",))[0] != (row["content_hash"] or "")]
-    present = {row["id"] for row in rows}
-    if not changed and set(known) == present:
+    present, todo, texts = set(), [], []
+    counts = None
+    with store.connect() as con:
+        for row in con.execute(
+            "SELECT id, title, description, content_hash FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%'"
+        ):
+            job_id, digest = row["id"], row["content_hash"] or ""
+            present.add(job_id)
+            if job_id in known and known[job_id][0] == digest:
+                continue
+            if counts is None:
+                counts = feedback._document_frequency()
+            texts.append(key_text(row["title"], row["description"], *counts))
+            todo.append((job_id, digest))
+    if not todo and set(known) == present:
         return None
-    df, total = feedback._document_frequency()
-    texts = [key_text(row["title"], row["description"], df, total) for row in changed]
-    return known, present, [(row["id"], row["content_hash"] or "") for row in changed], texts
+    return known, present, todo, texts

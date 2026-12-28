@@ -66,7 +66,7 @@ def _run_scan() -> dict | tasks.Failed:
             store.meta_set("scan_status", "done")
         if os.environ.get("MATCH_AFTER_SCAN", "1") != "0":
             for owner in store.active_owners_with_profile():
-                tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}", follow=True)
+                tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}", follow=True, active_only=True)
         return result
     except tasks.Interrupted:  # not a failure: the round goes back in the queue once
         store.meta_set("scan_status", "interrupted")
@@ -94,7 +94,7 @@ def _task_index(task):
     # A scan can tolerate an unavailable index. Here rebuilding it is the entire task.
     if job_index.refresh():
         for owner in store.active_owners_with_profile():
-            tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
+            tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True, active_only=True)
     return {}
 
 
@@ -154,6 +154,19 @@ def _run_match() -> tasks.Failed | None:
 
 DOC_STALE_SECONDS = 15 * 60
 AI_LIMIT = "Je daglimiet voor AI is bereikt. Morgen kan het weer."
+
+
+def enqueue_document(job_id: int, kind: str) -> None:
+    """The worker must never see a queued status without the task that owns it."""
+    owner = tenancy.user_id()
+    now = datetime.now(UTC).isoformat()
+    status = {"state": "running", "kind": kind, "stage": "queued", "started_at": now, "updated_at": now}
+    tasks.enqueue(
+        "document", owner=owner, payload={"job_id": job_id, "kind": kind},
+        dedupe_key=f"document:{owner}:{job_id}:{kind}",
+        pending={f"doc_status:{job_id}": json.dumps(status)},
+    )
+    store.count_event("documents_requested")
 
 
 def _doc_status(job_id: int) -> dict:
@@ -255,17 +268,25 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
 
 
 def _run_bootstrap() -> tasks.Failed | None:
+    from . import profile_drafts
+    from .workspace_edits import editing
+
     try:
         if _budget_reached():
             store.meta_set("bootstrap_status", f"error: {AI_LIMIT}")
             return tasks.Failed(AI_LIMIT)
         mgr = get_manager()
-        full = store.meta_get("consolidation_full", "0") == "1"
-        incremental_ready = (
-            profile.profile_exists() and store.meta_get("answer_log_offset") is not None
-        )
-        effective_full = full or not incremental_ready
-        prompt = profile.build_consolidation_prompt(full=effective_full)
+        with editing():
+            if profile.pending_draft():
+                store.meta_set("bootstrap_status", "ready")
+                return None
+            source = profile_drafts.source()
+            full = store.meta_get("consolidation_full", "0") == "1"
+            incremental_ready = (
+                profile.profile_exists() and store.meta_get("answer_log_offset") is not None
+            )
+            effective_full = full or not incremental_ready
+            prompt = profile.build_consolidation_prompt(full=effective_full)
         text, usage = mgr.generate(prompt, agent=config.AGENT_WRITER)
         record_result(usage, "consolidation", "writer")
         try:
@@ -273,14 +294,20 @@ def _run_bootstrap() -> tasks.Failed | None:
         except Exception as exc:
             saved = profile.save_raw_consolidation(text)
             raise RuntimeError(f"{exc}; raw reply kept at {saved}") from exc
-        draft = profile.save_draft(
-            data["profile_md"],
-            data["preferences"],
-            {"mode": "full" if effective_full else "incremental", "usage": usage},
-        )
-        store.meta_set("consolidation_draft", str(draft))
-        store.meta_set("bootstrap_status", "ready")
-        log.info("consolidation draft ready: %s", draft)
+        with editing():
+            if not profile.pending_draft():
+                profile.save_draft(
+                    data["profile_md"],
+                    data["preferences"],
+                    {"mode": "full" if effective_full else "incremental", "usage": usage},
+                    source=source,
+                )
+            store.meta_set("bootstrap_status", "ready")
+        log.info("consolidation draft ready")
+    except profile_drafts.StaleDraft:
+        message = "Je profiel, voorkeuren of antwoorden zijn gewijzigd. Maak een nieuw voorstel."
+        store.meta_set("bootstrap_status", f"error: {message}")
+        return tasks.Failed(message)
     except Exception as exc:
         log.exception("consolidation failed")
         message = "Het profielvoorstel kon niet worden gemaakt. Probeer het opnieuw."

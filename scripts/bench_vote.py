@@ -29,7 +29,7 @@ def fixtures(size: int):
                text, stamp, stamp, stamp, str(i), _search_text(title, company, text))
 
 
-def measure(size: int, repeat: int) -> dict:
+def measure(size: int, repeat: int, *, route: bool = False) -> dict:
     from bs4 import BeautifulSoup
     from fastapi.testclient import TestClient
 
@@ -77,7 +77,9 @@ def measure(size: int, repeat: int) -> dict:
         report["web_rank_rows"] = timed("web_rank", lambda: ranking.rerank_all(limit=store.WEB_WALK_LIMIT), 1)
         scale = 1024**2 if sys.platform == "darwin" else 1024
         report["web_peak_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 1)
-        report["full_rank_rows"] = timed("full_rank", lambda: ranking.rerank_all(route=False), 1)
+        report["full_rank_rows"] = timed("full_rank", lambda: ranking.rerank_all(route=route), 1)
+        if route:
+            report["routed_rows"] = sum(json.loads(store.meta_get("route_counts")).values())
         store.set_job_vote(1, 1)
         timed("vote", lambda: ranking.after_vote(1))
         client.close()
@@ -89,6 +91,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=1000)
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--route", action="store_true", help="Include the worker routing pass and route history")
     args = parser.parse_args()
     if args.jobs < 1 or args.repeat < 1:
         parser.error("Use positive counts")
@@ -97,7 +100,7 @@ def main() -> None:
                           APP_USER="fixture", APP_PASSWORD=secrets.token_urlsafe(24), APP_SKIP_LLM="1",
                           RUNWARE_API_KEY="", SYSTEMONE_API_KEY="", LLM_API_KEY="", LLM_BASE_URL="",
                           EMBED_MODEL="0", SCAN_TIMES="", SMTP_HOST="")
-        print(json.dumps(measure(args.jobs, args.repeat)))
+        print(json.dumps(measure(args.jobs, args.repeat, route=args.route)))
 
 
 if __name__ == "__main__":

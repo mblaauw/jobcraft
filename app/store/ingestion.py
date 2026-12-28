@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -129,8 +130,21 @@ def upsert_job(job: dict) -> tuple[int, bool]:
     search_text = _search_text(job.get("title"), job.get("company"), job.get("description"))
     read_lately = fetched_within(job["url"], STUB_GUARD_SECONDS)
     with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
         existing = con.execute("SELECT * FROM jobs WHERE url=?", (job["url"],)).fetchone()
+        # Older pasted vacancies used the description alone. Preserve the first
+        # identity and disambiguate later postings that reuse a template.
+        if (existing and (job.get("source_id") or "").startswith("import:")
+                and job["url"].startswith("https://import.jobcraft.invalid/")):
+            identity = ("title", "company", "location")
+            if any((existing[k] or "") != (job.get(k) or "") for k in identity):
+                variant = json.dumps([job.get(k) or "" for k in identity])
+                job["url"] += "/" + hashlib.sha256(variant.encode()).hexdigest()[:20]
+                existing = con.execute("SELECT * FROM jobs WHERE url=?", (job["url"],)).fetchone()
         if existing:
+            before, after = existing["source_id"] or "", job.get("source_id") or ""
+            if before != after and (before.startswith("import:") or after.startswith("import:")):
+                raise ValueError("A private vacancy cannot change ownership")
             merged_content = False
             for key in (
                 "source_id",

@@ -78,7 +78,7 @@ def _story_lines() -> list[str]:
     """The newest whole stories that fit, oldest first."""
     lines, size = [], 0
     for item in reversed(stories()):
-        line = f"- {item['question']}: {item['answer']}"[:2000]  # one long one must not crowd out the rest
+        line = f"- {item['answer']}"[:2000]  # one long one must not crowd out the rest
         size += len(line) + 1
         if size > 5000:
             break

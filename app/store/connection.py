@@ -40,9 +40,9 @@ def connect() -> sqlite3.Connection:
     try:
         con.row_factory = sqlite3.Row
         con.create_function("hours_overlap", 4, eligibility.overlapping_hours, deterministic=True)
-        con.create_function("monthly_salary", 1, lambda text: wishes.monthly_salary(text, include_starting=True), deterministic=True)
+        con.create_function("monthly_salary", 1, lambda text: wishes.monthly_salary(text, include_starting=True, normalized=True), deterministic=True)
         con.create_function("remote_kind", 1, lambda text: wishes.remote_kind(text or ""), deterministic=True)
-        con.create_function("meets_limits", 5, lambda *args: not eligibility.reasons(*args), deterministic=True)
+        con.create_function("meets_limits", 5, lambda *args: not eligibility.reasons(*args, normalized=True), deterministic=True)
         # Keep the window sort key small, even for long vacancy bodies.
         con.create_function("body_id", 1, lambda text: hashlib.sha256((text or "").encode()).digest(), deterministic=True)
         con.execute("PRAGMA busy_timeout=5000")

@@ -34,6 +34,11 @@ def split_sections(markdown: str) -> list[dict]:
     return sections
 
 
+def section_body(text: str) -> str:
+    """Keep pasted headings inside the section whose visibility the editor promised."""
+    return "\n".join(re.sub(r"^\s*#{1,2}\s+", "### ", line) for line in text.splitlines())
+
+
 def join_sections(sections: list[dict]) -> str:
     """The reverse of split_sections, keeping each heading's level."""
     return "\n\n".join(
@@ -57,24 +62,20 @@ def is_hidden_heading(heading: str) -> bool:
 _SUBHEADING = re.compile(r"^(#{3,6})\s+(.*)$")
 
 
-def _without_hidden_parts(body: str) -> str:
-    """A "### Privé" inside a public section is as private as a section of that name."""
-    kept: list[str] = []
+def partition_body(body: str) -> tuple[str, str]:
+    """Project public text and retain the excluded lines locally for consolidation."""
+    kept, private = [], []
     hidden_level = 0
     for line in body.splitlines():
         found = _SUBHEADING.match(line)
-        # Without a heading level we cannot infer where a private block ends.
-        # Resume at the next explicit section, using the same normalized labels
-        # for flattened Word/PDF text and for Markdown.
         if not found and not hidden_level and is_hidden_heading(line):
-            break
+            hidden_level = 1  # A flattened label hides the rest of the section.
         if found and hidden_level and len(found.group(1)) <= hidden_level:
             hidden_level = 0
         if found and not hidden_level and is_hidden_heading(found.group(2)):
             hidden_level = len(found.group(1))
-        if not hidden_level:
-            kept.append(line)
-    return "\n".join(kept).strip()
+        (private if hidden_level else kept).append(line)
+    return "\n".join(kept).strip(), "\n".join(private).strip()
 
 
 def _shortened(chunk: str, room: int) -> str:
@@ -100,7 +101,7 @@ def public_excerpt(markdown: str, max_chars: int = 6000, skip: tuple[str, ...] =
         heading = section["heading"]
         if is_hidden_heading(heading) or heading in skip:
             continue
-        body = _without_hidden_parts(section["text"])
+        body, _ = partition_body(section["text"])
         if not body and not heading:
             continue
         chunks.append(f"## {heading}\n{body}".rstrip() if heading else body)

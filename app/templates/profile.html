@@ -37,12 +37,14 @@
 {% endif %}
 {% if error == "seed" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het bronmateriaal voor een eerste profiel ontbreekt. Begin met een gesprek.</span></div>
+{% elif error == "stale" %}
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>
 {% elif error == "draft" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is geen open voorstel meer. Maak een nieuw voorstel bij Bijwerken.</span></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
 {% endif %}
 {% if profile_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>{{ profile_error }}</span></div>{% endif %}
 {% if pref_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Voorkeuren niet opgeslagen: {{ pref_error }}</span></div>{% endif %}
-{% if draft and not saved %}
+{% if draft and not saved and not error and not draft.stale %}
   <div class="banner ok">{{ ui.icon('sparkles') }}<span>Er ligt een voorstel klaar om je profiel bij te werken. <a href="?tab=notities#bijwerken">Bekijk wat er verandert</a></span></div>
 {% endif %}
 {% if bootstrap_status == "running" %}

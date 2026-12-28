@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -106,12 +107,12 @@ class Selection:
             row["id"]: [i for i in json.loads(row["copy_ids"]) if i != row["id"]]
             for row in picked if self.copies and row["dup_count"] > 1
         }
-        urls = self._rows([i for group in copies.values() for i in group], "id,url")
+        urls = self._rows([i for group in copies.values() for i in group], "id,url,source_id")
         result = []
         for row in picked:
             item = dict(by_id[row["id"]], dup_count=row["dup_count"])
             if self.copies:
-                item["alternatives"] = _links(urls[i]["url"] for i in copies.get(row["id"], ()))
+                item["alternatives"] = _links(urls[i] for i in copies.get(row["id"], ()))
             result.append(item)
         return result
 
@@ -123,10 +124,13 @@ class Selection:
         return {row["id"]: row for row in rows}
 
 
-def web_link(url: str | None) -> dict | None:
+def web_link(url: str | None, source_id: str | None = None) -> dict | None:
     """Only show web addresses that name a real destination, never a pasted-text placeholder."""
     if not url or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url):
         return None
+    if source_id and source_id.startswith("import:"):
+        owner = hashlib.sha256(source_id.removeprefix("import:").encode()).hexdigest()[:12]
+        url = url.removesuffix(f"#jobcraft-{owner}")
     try:
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None:
@@ -138,8 +142,8 @@ def web_link(url: str | None) -> dict | None:
     return {"url": url, "host": parts.hostname}
 
 
-def _links(urls):
-    return [link for url in urls if (link := web_link(url))]
+def _links(rows):
+    return [link for row in rows if (link := web_link(row["url"], row["source_id"]))]
 
 
 def alternate_postings(job: JobRow) -> list[dict]:
@@ -150,12 +154,12 @@ def alternate_postings(job: JobRow) -> list[dict]:
     # Restrict the expensive text comparison to matching titles and employers.
     clauses[:0] = ["LOWER(TRIM(title))=LOWER(TRIM(?))", "LOWER(TRIM(company))=LOWER(TRIM(?))"]
     sql = f"""WITH candidates AS MATERIALIZED (
-        SELECT id,url,{_DUP_KEY} AS duplicate FROM ({_job_select(check_travel=True)})
+        SELECT id,url,source_id,{_DUP_KEY} AS duplicate FROM ({_job_select(check_travel=True)})
         WHERE {" AND ".join(clauses)})
-        SELECT url FROM candidates WHERE id<>? AND duplicate=(SELECT duplicate FROM candidates WHERE id=?)
+        SELECT url,source_id FROM candidates WHERE id<>? AND duplicate=(SELECT duplicate FROM candidates WHERE id=?)
         ORDER BY id"""
     with connect() as con:
         rows = con.execute(sql, (
             _travel_home_key(), tenancy.user_id(), job["title"], job["company"], *params, job["id"], job["id"],
         ))
-        return _links(row["url"] for row in rows)
+        return _links(rows)

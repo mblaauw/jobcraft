@@ -56,7 +56,7 @@ def full_text_share_by_source(minimum: int = 500) -> dict[str, int]:
         rows = con.execute(
             "SELECT COALESCE(source_id,'?') AS source_id, "
             "ROUND(100.0 * SUM(LENGTH(COALESCE(description,'')) >= ?) / COUNT(*)) AS share "
-            "FROM jobs GROUP BY source_id",
+            "FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' GROUP BY source_id",
             (minimum,),
         ).fetchall()
     return {row["source_id"]: int(row["share"]) for row in rows}

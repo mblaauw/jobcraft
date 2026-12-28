@@ -88,7 +88,7 @@ def run_digest_due(now: datetime | None = None) -> bool:
     if store.meta_get("digest_last_tick") == today:
         return False
     for owner in store.active_owners_with_profile():
-        tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}")
+        tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}", active_only=True)
     # Marked only once everyone is queued: an error halfway is retried at the next tick, and a
     # digest task never sends twice on one day.
     store.meta_set("digest_last_tick", today)

@@ -6,8 +6,9 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
-from . import config, store, tenancy
+from . import config, profile_drafts, store, tenancy
 from .preference_models import (  # noqa: F401
     HardFilters,
     HomeBase,
@@ -20,7 +21,14 @@ from .preference_models import (  # noqa: F401
     _validate_preferences,
     public_preferences,
 )
-from .profile_sections import is_hidden_heading, join_sections, public_excerpt, split_sections
+from .profile_sections import (
+    is_hidden_heading,
+    join_sections,
+    partition_body,
+    public_excerpt,
+    section_body,
+    split_sections,
+)
 from .util import now_iso, now_local, parse_json_object
 from .workspace_edits import editing
 
@@ -152,6 +160,8 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
     """Replace or add named profile sections, leaving every other section as it is."""
     sections = split_sections(read_profile())
     for heading, text in updates.items():
+        if is_hidden_heading(heading) or heading == ANSWERS_HEADING:
+            text = section_body(text)
         existing = next((item for item in sections if item["heading"] == heading), None)
         if existing:
             existing["text"] = text
@@ -160,6 +170,7 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
     write_profile(join_sections(sections), note=note)
 
 
+@editing()
 def append_answer(question: str, answer: str) -> None:
     """Deterministically record one interview exchange in the answer log."""
     ensure_dirs()
@@ -198,10 +209,7 @@ def new_answer_log() -> str:
         return handle.read().decode("utf-8", "replace")
 
 
-def mark_answer_log_consolidated() -> None:
-    store.meta_set("answer_log_offset", str(answer_log_size()))
-
-
+@editing()
 def write_preferences(data: dict) -> dict:
     ensure_dirs()
     model = _validate_preferences(data)
@@ -250,11 +258,18 @@ def save_raw_consolidation(text: str) -> Path:
     return path
 
 
-def save_draft(profile_md: str, preferences: dict, meta: dict | None = None) -> Path:
+@editing()
+def save_draft(
+    profile_md: str, preferences: dict, meta: dict | None = None, *, source: dict | None = None,
+) -> Path:
     """Persist a consolidation proposal; nothing becomes canon until accepted."""
     ensure_dirs()
+    if source is None:
+        source = profile_drafts.source()
+    elif not profile_drafts.current(source):
+        raise profile_drafts.StaleDraft
     stamp = now_local().strftime("%Y%m%dT%H%M%S")
-    path = config.user_path(DRAFTS_DIR) / f"consolidation-{stamp}.json"
+    path = config.user_path(DRAFTS_DIR) / f"consolidation-{stamp}-{uuid4().hex}.json"
     existing = read_preferences()
     preferences = {
         **preferences,
@@ -274,62 +289,46 @@ def save_draft(profile_md: str, preferences: dict, meta: dict | None = None) -> 
         ]
     sections = split_sections(profile_md)
     for local in split_sections(read_profile()):
-        if is_hidden_heading(local["heading"]):
-            matching_section = next(
-                (section for section in sections if section["heading"] == local["heading"]), None
-            )
-            if matching_section is None:
-                sections.append(local)
-            elif local["text"] and local["text"] not in matching_section["text"]:
-                matching_section["text"] += "\n\n" + local["text"]
+        if not is_hidden_heading(local["heading"]):
+            _, private = partition_body(local["text"])
+            if not private:
+                continue
+            local = {"heading": "Privé", "text": private}
+        matching_section = next(
+            (section for section in sections if section["heading"] == local["heading"]), None
+        )
+        if matching_section is None:
+            sections.append(local)
+        elif local["text"] and local["text"] not in matching_section["text"]:
+            matching_section["text"] += "\n\n" + local["text"]
     profile_md = "\n\n".join(
         (f"## {section['heading']}\n" if section["heading"] else "") + section["text"]
         for section in sections
     )
     payload = {
+        **(meta or {}),
+        "source": source,
         "status": "pending",
         "created_at": now_iso(),
         "profile_md": profile_md.rstrip() + "\n",
         "preferences": _validate_preferences(preferences).model_dump(),
-        **(meta or {}),
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     store.meta_set("consolidation_draft", str(path))
     return path
 
 
+@editing()
 def pending_draft() -> tuple[Path, dict] | None:
-    raw = store.meta_get("consolidation_draft")
-    candidates: list[Path] = []
-    if raw:
-        candidates.append(Path(raw))
-    if config.user_path(DRAFTS_DIR).exists():
-        candidates.extend(
-            sorted(config.user_path(DRAFTS_DIR).glob("consolidation-*.json"), reverse=True)
-        )
-    seen: set[Path] = set()
-    for path in candidates:
-        if (
-            not path.exists()
-            or path in seen
-            or not path.resolve().is_relative_to(config.user_path(DRAFTS_DIR).resolve())
-        ):
-            continue
-        seen.add(path)
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if data.get("status") == "pending":
-            store.meta_set("consolidation_draft", str(path))
-            return path, data
-    return None
+    return profile_drafts.pending(config.user_path(DRAFTS_DIR))
 
 
-def update_draft(path: Path, profile_md: str, preferences: dict) -> dict:
-    data = json.loads(path.read_text())
-    if data.get("status") != "pending":
-        raise ValueError("dit voorstel is niet meer open")
+@editing()
+def update_draft(draft_key: str, profile_md: str, preferences: dict) -> dict:
+    path, data = profile_drafts.checked(draft_key)
+    if not isinstance(preferences, dict):
+        raise ValueError("Gebruik een JSON-object voor de voorkeuren.")
+    data["revision"] = uuid4().hex
     data["profile_md"] = profile_md.rstrip() + "\n"
     data["preferences"] = _validate_preferences(preferences).model_dump()
     data["edited_at"] = now_iso()
@@ -337,13 +336,13 @@ def update_draft(path: Path, profile_md: str, preferences: dict) -> dict:
     return data
 
 
-def accept_draft(path: Path) -> dict:
-    data = json.loads(path.read_text())
-    if data.get("status") != "pending":
-        raise ValueError("dit voorstel is niet meer open")
+@editing()
+def accept_draft(draft_key: str) -> dict:
+    path, data = profile_drafts.checked(draft_key)
+    _validate_preferences(data["preferences"])
     write_profile(data["profile_md"], note="consolidation accepted")
     write_preferences(data["preferences"])
-    mark_answer_log_consolidated()
+    store.meta_set("answer_log_offset", str(data["source"]["through"]))
     data.update(status="accepted", accepted_at=now_iso())
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
     store.meta_set("bootstrap_status", "done")
@@ -352,12 +351,12 @@ def accept_draft(path: Path) -> dict:
     return data
 
 
-def discard_draft(path: Path) -> None:
-    data = json.loads(path.read_text())
+@editing()
+def discard_draft(draft_key: str) -> None:
+    path, data = profile_drafts.checked(draft_key, discard=True)
     data.update(status="discarded", discarded_at=now_iso())
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    if store.meta_get("consolidation_draft") == str(path):
-        store.meta_set("consolidation_draft", "")
+    store.meta_set("consolidation_draft", "")
     store.meta_set("bootstrap_status", "idle")
 
 

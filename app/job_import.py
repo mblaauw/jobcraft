@@ -143,7 +143,8 @@ def _private_url(url: str, description: str) -> str:
     """Own URL per account: the shared table keeps one row per URL."""
     owner = hashlib.sha256(tenancy.user_id().encode()).hexdigest()[:12]
     if url:
-        return f"{url.split('#')[0]}#jobcraft-{owner}"
+        # A hash router may put the vacancy identity in the fragment itself.
+        return f"{url}#jobcraft-{owner}"
     return f"https://import.jobcraft.invalid/{owner}/{hashlib.sha256(description.encode()).hexdigest()[:20]}"
 
 
@@ -176,6 +177,7 @@ def add(fields: dict, url: str = "") -> int:
         lat=fields.get("lat"),
         lon=fields.get("lon"),
     )
-    job_id, _created = store.upsert_job(job)
-    store.update_job_status(job_id, "saved")
+    job_id, created = store.upsert_job(job)
+    if created:
+        store.update_job_status(job_id, "saved")
     return job_id

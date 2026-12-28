@@ -12,7 +12,7 @@ const axe = require("axe-core");
 
 const seed = `
 import socket, uvicorn
-from app import applications, profile, store, tenancy
+from app import application_plan, applications, docs, document_pipeline, profile, store, tenancy
 from app.util import now_local
 
 with tenancy.legacy_scope():
@@ -30,6 +30,11 @@ with tenancy.legacy_scope():
             store.update_job_status(job, status)
         if status == "saved":
             applications.save_details(job, now_local().date().isoformat(), "", status)
+    docs.convert_pdf = lambda path: None
+    application_plan.save(7, {"research": {"language": "nl"}, "strategy": {}, "angle": "",
+                              "answers": {}, "note": "", "pages": []})
+    document_pipeline.save_version(dict(store.get_job(7)), "motivatie",
+        {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config("app.main:app", log_level="error"))
@@ -40,6 +45,92 @@ with socket.socket() as sock:
     server.startup = ready
     server.run(sockets=[sock])
 `;
+
+async function checkDraft(page, visit) {
+  await visit("/jobs/7/sollicitatie?tab=brief");
+  await page.click(".rail-edit summary");
+  const draft = page.locator("#e-text");
+  const saved = await draft.inputValue();
+  await draft.fill("Onopgeslagen wijziging");
+  let posts = 0;
+  await page.route("**/opmaak", route => {
+    posts++;
+    return route.fulfill({ status: 204 });
+  });
+  const warnings = [];
+  const dismiss = dialog => {
+    warnings.push(dialog.message());
+    return dialog.dismiss();
+  };
+  page.on("dialog", dismiss);
+  await page.locator(".look-option:has(input:not(:checked))").first().click();
+  assert.deepEqual(warnings, []);
+  const apply = page.locator(".look-form button[type=submit]");
+  await apply.click();
+  assert.equal(warnings.length, 1);
+  assert.equal(posts, 0);
+  assert.equal(await draft.inputValue(), "Onopgeslagen wijziging");
+  await draft.fill(saved);
+  await Promise.all([page.waitForResponse("**/opmaak"), apply.click()]);
+  assert.equal(posts, 1);
+  assert.equal(warnings.length, 1, "reverted edits should not prompt");
+  page.off("dialog", dismiss);
+  await page.unroute("**/opmaak");
+}
+
+async function holdAssessment(page) {
+  await page.evaluate(() => {
+    const part = document.querySelector("#detail-assessment");
+    const id = part.dataset.assessmentJob;
+    const path = "/jobs/" + id + "/oordeel";
+    part.setAttribute("data-swap", "");
+    part.insertAdjacentHTML("afterbegin", '<a hidden data-swap-link href="' + path + '"></a>');
+    window.finishAssessment = null;
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith(path)) return fetch(url, options);
+      window.fetch = fetch;
+      return new Promise(resolve => {
+        window.finishAssessment = () => resolve(new Response(
+          '<section id="detail-assessment" data-assessment-job="' + id + '">Result ' + id + '</section>' +
+          '<template data-swap-also><div id="detail-stamp">Score ' + id + '</div></template>'));
+      });
+    };
+    window.jobcraftWatchSwaps();
+  });
+  await page.waitForFunction(() => !!window.finishAssessment);
+}
+
+async function checkDrawer(page, visit) {
+  await visit("/jobs?status=new");
+  let visits = 0;
+  const second = /\/jobs\/2\?return_to=/;
+  await page.route(second, async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const progress = ++visits === 1 ? '<div data-auto-refresh="4000">Bezig</div>' : '<div id="ready">Klaar</div>';
+    const heading = '<h2 id="inzicht-title">';
+    await route.fulfill({ response, body: html.replace(heading, progress + heading) });
+  });
+  await page.click("#job-1 h3 a");
+  await page.locator('#job-drawer [data-assessment-job="1"]').waitFor();
+  await holdAssessment(page);
+  await page.keyboard.press("Escape");
+  await page.click("#job-2 h3 a");
+  await page.locator("#job-drawer #inzicht [data-auto-refresh]").waitFor();
+  const stamp = page.locator("#job-drawer #detail-stamp");
+  const score = await stamp.innerText();
+  await page.evaluate(() => window.finishAssessment());
+  assert.equal(await stamp.innerText(), score);
+  await page.locator("#job-drawer #inzicht #ready").waitFor({ timeout: 7000 });
+  assert.equal(visits, 2);
+  await holdAssessment(page);
+  await page.evaluate(() => window.finishAssessment());
+  await stamp.filter({ hasText: "Score 2" }).waitFor();
+  assert.equal(await page.innerText("#detail-assessment"), "Result 2");
+  await page.keyboard.press("Escape");
+  await page.unroute(second);
+}
 
 async function check(browser, baseURL, password) {
   const page = await browser.newPage({ baseURL, viewport: { width: 1440, height: 900 } });
@@ -60,6 +151,8 @@ async function check(browser, baseURL, password) {
   await page.fill("#username", "fixture");
   await page.fill("#password", password);
   await Promise.all([page.waitForURL(url => url.pathname !== "/login"), page.press("#password", "Enter")]);
+  await checkDraft(page, visit);
+  await checkDrawer(page, visit);
   await visit("/jobs?status=new");
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");

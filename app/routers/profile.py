@@ -24,6 +24,7 @@ from .. import (
     private_notes,
     profile,
     profile_check,
+    profile_drafts,
     profile_versions,
     reach,
     store,
@@ -35,6 +36,7 @@ from ..auth import require_user
 from ..runtime import get_manager
 from ..web import templates
 from ..web_helpers import _jobs_return_target, _profile_context
+from ..workspace_edits import editing
 
 log = logging.getLogger("jobcraft")
 
@@ -56,10 +58,14 @@ def _assess_soon(kind: str = "match") -> None:
 
 @router.get("/profile", response_class=HTMLResponse)
 def profile_page(request: Request):
+    return _render_profile(request)
+
+
+def _render_profile(request: Request, **edits):
     query = request.query_params
     saved, error = query.get("saved", ""), query.get("error", "")
     tab = query.get("tab") or ("notities" if saved or error else "cv")
-    tab = OLD_TABS.get(tab, tab)
+    tab = "notities" if edits else OLD_TABS.get(tab, tab)
     tab = tab if tab in TABS else "cv"
     data = cv_model.load()
     current = profile.read_profile()
@@ -87,6 +93,7 @@ def profile_page(request: Request):
             error=error,
             tab=tab,
             **wishes,
+            **edits,
             elsewhere=(*cv_model.SECTIONS, *WISH_HEADINGS, onboarding.ROLES_HEADING, *profile.HIDDEN_HEADINGS),
             cv=data,
             cv_base=cv_model.digest(data),
@@ -122,57 +129,60 @@ def profile_consolidate(full: str = Form("0")):
         return RedirectResponse(url="/profile?error=draft", status_code=303)
     if store.meta_get("bootstrap_status") == "running":
         return RedirectResponse(url="/profile", status_code=303)
-    store.meta_set("consolidation_full", "1" if full == "1" else "0")
-    store.meta_set("bootstrap_status", "running")
     owner = tenancy.user_id()
-    tasks.enqueue("consolidate", owner=owner, dedupe_key=f"consolidate:{owner}")
+    tasks.enqueue(
+        "consolidate", owner=owner, dedupe_key=f"consolidate:{owner}",
+        pending={"bootstrap_status": "running", "consolidation_full": "1" if full == "1" else "0"},
+    )
     return RedirectResponse(url="/profile", status_code=303)
 
 
 
+def _stale_proposal():
+    return RedirectResponse(url="/profile?tab=notities&error=stale", status_code=303)
+
+
 @router.post("/profile/consolidate/accept")
-def profile_accept():
-    pair = profile.pending_draft()
-    if pair is None:
-        return RedirectResponse(url="/profile?error=draft", status_code=303)
-    profile.accept_draft(pair[0])
+def profile_accept(draft_key: str = Form("")):
+    try:
+        profile.accept_draft(draft_key)
+    except profile_drafts.StaleDraft:
+        return _stale_proposal()
     _assess_soon()
     return RedirectResponse(url="/profile?saved=accepted", status_code=303)
 
 
-
 @router.post("/profile/consolidate/discard")
-def profile_discard():
-    pair = profile.pending_draft()
-    if pair is not None:
-        profile.discard_draft(pair[0])
+def profile_discard(draft_key: str = Form("")):
+    try:
+        profile.discard_draft(draft_key)
+    except profile_drafts.StaleDraft:
+        return _stale_proposal()
     return RedirectResponse(url="/profile?saved=discarded", status_code=303)
 
 
-
 @router.post("/profile/consolidate/save-draft")
-def profile_save_draft(request: Request, profile_md: str = Form(...), preferences: str = Form(...)):
-    pair = profile.pending_draft()
-    if pair is None:
-        return RedirectResponse(url="/profile?error=draft", status_code=303)
+@editing()
+def profile_save_draft(
+    request: Request, profile_md: str = Form(...), preferences: str = Form(...), draft_key: str = Form(""),
+):
     try:
-        data = json.loads(preferences)
-        profile.update_draft(pair[0], profile_md, data)
-    except Exception as exc:
-        return templates.TemplateResponse(
+        profile_drafts.checked(draft_key)
+        profile.update_draft(draft_key, profile_md, json.loads(preferences))
+    except profile_drafts.StaleDraft:
+        return _stale_proposal()
+    except (ValueError, TypeError):
+        return _render_profile(
             request,
-            "profile.html",
-            _profile_context(
-                draft_error=str(exc)[:400],
-                draft_profile_text=profile_md,
-                draft_preferences_text=preferences,
-            ),
+            draft_error="Controleer de voorkeuren. Gebruik geldige JSON met de juiste velden.",
+            draft_profile_text=profile_md,
+            draft_preferences_text=preferences,
         )
     return RedirectResponse(url="/profile?saved=draft", status_code=303)
 
 
-
 @router.post("/profile/home")
+@editing()
 def profile_home(
     place: str = Form(""),
     bike_minutes: int = Form(30),
@@ -222,9 +232,10 @@ async def jobs_reach_save(request: Request):
     minutes = int(raw) if raw.isdigit() else reach.longest(geo.home()) or 30
     picked = {part for value in form.getlist("met") for part in str(value).split(",")}
     modes = [value for value, _, _ in reach.MODES if value in picked]
-    preferences = profile.read_preferences()
-    preferences["home"] |= reach.budgets(geo.budget(minutes, 180), modes)
-    profile.write_preferences(preferences)
+    with editing():
+        preferences = profile.read_preferences()
+        preferences["home"] |= reach.budgets(geo.budget(minutes, 180), modes)
+        profile.write_preferences(preferences)
     _assess_soon("rerank")
     target = urlsplit(_jobs_return_target(str(form.get("next") or "/jobs")))
     kept = [(key, value) for key, value in parse_qsl(target.query) if key not in reach.LIST_PARAMS]
@@ -235,11 +246,12 @@ async def jobs_reach_save(request: Request):
 async def profile_wishes(request: Request):
     """Wat ik zoek: the choices that steer matching, saved together and ranked again soon."""
     form = await request.form()
-    preferences = profile.read_preferences()
-    roles, tracks_changed = onboarding.apply_choices(preferences, form)
-    profile.write_preferences(preferences)
-    if roles:
-        profile.merge_sections({onboarding.ROLES_HEADING: ", ".join(roles)}, note="wat ik zoek")
+    with editing():
+        preferences = profile.read_preferences()
+        roles, tracks_changed = onboarding.apply_choices(preferences, form)
+        profile.write_preferences(preferences)
+        if roles:
+            profile.merge_sections({onboarding.ROLES_HEADING: ", ".join(roles)}, note="wat ik zoek")
     _assess_soon("match" if tracks_changed else "rerank")
     return RedirectResponse(url="/profile?tab=zoek&saved=zoek", status_code=303)
 
@@ -248,14 +260,7 @@ async def profile_wishes(request: Request):
 @router.post("/profile/save")
 def profile_save(request: Request, content: str = Form(...)):
     if len(content.strip()) < 50:
-        return templates.TemplateResponse(
-            request,
-            "profile.html",
-            _profile_context(
-                profile_error="Het profiel is leeg of te kort.",
-                profile_text=content,
-            ),
-        )
+        return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
     profile.write_profile(content, note=profile_check.MANUAL_NOTE)
     _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=profile#bewerken", status_code=303)
@@ -263,6 +268,7 @@ def profile_save(request: Request, content: str = Form(...)):
 
 
 @router.post("/profile/sectie")
+@editing()
 def profile_section(heading: str = Form(...), text: str = Form(""), terug: str = Form("")):
     """One part of the profile at a time; the rest stays exactly as it was."""
     known = {item["heading"] for item in profile.split_sections(profile.read_profile())}

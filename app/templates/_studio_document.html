@@ -88,7 +88,7 @@
     {% endif %}
     <section aria-labelledby="look-title">
       <h2 id="look-title">Opmaak</h2>
-      <form method="post" action="{{ base }}/opmaak" class="look-form" data-autosubmit data-pending-form>
+      <form method="post" action="{{ base }}/opmaak" class="look-form" data-protect-draft="studio-edits" data-pending-form>
         {% include '_csrf.html' %}
         <fieldset class="look-designs"><legend class="visually-hidden">Ontwerp</legend>
           {% for id, label in designs.items() %}
@@ -103,13 +103,14 @@
           <label class="swatch" title="{{ colour[0] }}" style="--swatch:#{{ colour[1] }}"><input type="radio" name="colour" value="{{ id }}"{% if meta.colour == id %} checked{% endif %}><span class="visually-hidden">{{ colour[0] }}</span></label>
           {% endfor %}
         </fieldset>
-        <noscript><button class="button small" type="submit">Toepassen</button></noscript>
+        <p class="small muted">De opmaak geldt voor de opgeslagen tekst. Sla je tekstwijzigingen eerst op.</p>
+        <button class="button small" type="submit">Opmaak toepassen</button>
       </form>
     </section>
 
     <details class="rail-edit">
       <summary><h2>Tekst aanpassen</h2></summary>
-      <form method="post" action="{{ base }}/tekst" class="edit-form" data-pending-form>
+      <form method="post" action="{{ base }}/tekst" class="edit-form" id="studio-edits" data-pending-form>
         {% include '_csrf.html' %}
         {% if is_cv %}
           <div class="field"><label for="e-head">Kop onder je naam</label><input id="e-head" name="kop" required pattern=".*\S.*\S.*" title="Minstens twee tekens" minlength="2" maxlength="110" value="{{ content.headline }}"></div>

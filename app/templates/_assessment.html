@@ -1,7 +1,7 @@
 {# Why a vacancy does (not) fit. Also served on its own, so the page can swap it in once ready. #}
 {% import "_ui.html" as ui %}
 {% set n = (signals.get('noul') if signals else none) or {} %}
-<section class="panel job-assessment" id="detail-assessment" data-detail-section="assessment" aria-labelledby="detail-assessment-title"{% if verdict.pending %} data-swap{% endif %}>
+<section class="panel job-assessment" id="detail-assessment" data-assessment-job="{{ job.id }}" data-detail-section="assessment" aria-labelledby="detail-assessment-title"{% if verdict.pending %} data-swap{% endif %}>
     <h2 id="detail-assessment-title">Waarom dit (niet) past</h2>
     {% if job['vote'] %}<p class="small">Je stem bepaalt mede de volgorde. {% if job['vote'] > 0 %}Je positieve stem tilt de score naar minstens 80.{% else %}Je negatieve stem begrenst de score op 10.{% endif %}</p>{% endif %}
     {% if job["match_score"] is not none and reason %}
