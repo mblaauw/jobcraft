@@ -134,7 +134,7 @@ def upsert_job(job: dict) -> tuple[int, bool]:
         existing = con.execute("SELECT * FROM jobs WHERE url=?", (job["url"],)).fetchone()
         # Older pasted vacancies used the description alone. Preserve the first
         # identity and disambiguate later postings that reuse a template.
-        if (existing and (job.get("source_id") or "").startswith("import:")
+        if (existing and (job.get("source_id") or "").lower().startswith("import:")
                 and job["url"].startswith("https://import.jobcraft.invalid/")):
             identity = ("title", "company", "location")
             if any((existing[k] or "") != (job.get(k) or "") for k in identity):
@@ -143,7 +143,7 @@ def upsert_job(job: dict) -> tuple[int, bool]:
                 existing = con.execute("SELECT * FROM jobs WHERE url=?", (job["url"],)).fetchone()
         if existing:
             before, after = existing["source_id"] or "", job.get("source_id") or ""
-            if before != after and (before.startswith("import:") or after.startswith("import:")):
+            if before != after and (before.lower().startswith("import:") or after.lower().startswith("import:")):
                 raise ValueError("A private vacancy cannot change ownership")
             merged_content = False
             for key in (

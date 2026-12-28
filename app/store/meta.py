@@ -38,9 +38,11 @@ def common_tokens(words: set[str], share: float) -> set[str]:
 
 
 
-def save_token_df(counter: dict[str, int], total: int) -> None:
+def save_token_df(counter: dict[str, int], total: int, stamp: str) -> None:
     with connect() as con:
         con.execute("DELETE FROM token_df")
+        con.execute("INSERT OR REPLACE INTO meta VALUES('token_df_catalogue',?)", (stamp,))
+        con.execute("DELETE FROM meta WHERE key='token_df_total'")
         con.executemany(
             "INSERT INTO token_df(token, n) VALUES (?, ?)",
             [(token, int(count)) for token, count in counter.items()],
@@ -71,6 +73,7 @@ def meta_get(key: str, default: str | None = None) -> str | None:
             "ownership_v1",
             "token_df_total",
             "token_df_public_total",
+            "token_df_catalogue",
             "scheduler_last_fire",
             "source_health",
             "digest_last_tick",
@@ -97,6 +100,7 @@ def meta_set(key: str, value: str) -> None:
             "ownership_v1",
             "token_df_total",
             "token_df_public_total",
+            "token_df_catalogue",
             "scheduler_last_fire",
             "source_health",
             "digest_last_tick",

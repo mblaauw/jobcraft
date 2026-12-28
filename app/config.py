@@ -17,7 +17,7 @@ def _env_path(name: str, default: Path) -> Path:
 
 DATA_DIR = _env_path("APP_DATA_DIR", BASE_DIR / "data")
 RUNTIME_DIR = _env_path("APP_RUNTIME_DIR", BASE_DIR / ".runtime")
-SEED_DIR = _env_path("APP_SEED_DIR", BASE_DIR / "seed")
+SEED_DIR = Path(os.environ.get("APP_SEED_DIR") or BASE_DIR / "seed").expanduser().absolute()
 
 PROFILE_DIR = DATA_DIR / "profile"
 JOBS_DIR = DATA_DIR / "jobs"
@@ -84,10 +84,23 @@ def seed_files() -> dict:
     return SEED_FILES if tenancy.user_id() == tenancy.LEGACY_ID else {"cv": "cv.docx"}
 
 
+def seed_file(name: str) -> Path:
+    from .workspace_paths import regular
+
+    path = seed_dir() / name
+    root = SEED_DIR if tenancy.user_id() == tenancy.LEGACY_ID else DATA_DIR
+    if name not in seed_files().values() or not regular(path, missing_ok=True, root=root):
+        raise ValueError("Invalid seed file")
+    return path
+
+
 def user_path(legacy_path: Path, section: str = "profile") -> Path:
     """Keep legacy artifacts in place; resolve new-user artifacts per operation."""
-    return (
-        legacy_path
-        if tenancy.user_id() == tenancy.LEGACY_ID
-        else workspace_dir() / section / legacy_path.name
-    )
+    from .workspace_paths import regular
+
+    path = (legacy_path if tenancy.user_id() == tenancy.LEGACY_ID else workspace_dir() / section / legacy_path.name)
+    # The named files here are profile, interview, and template inputs. Directory
+    # callers perform their own checks before creating children or walking history.
+    if path.suffix and not regular(path, missing_ok=True):
+        raise ValueError("Invalid workspace file")
+    return path

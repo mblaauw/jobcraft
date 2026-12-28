@@ -289,11 +289,8 @@ def _run_bootstrap() -> tasks.Failed | None:
             prompt = profile.build_consolidation_prompt(full=effective_full)
         text, usage = mgr.generate(prompt, agent=config.AGENT_WRITER)
         record_result(usage, "consolidation", "writer")
-        try:
-            data = profile.parse_consolidation(text)
-        except Exception as exc:
-            saved = profile.save_raw_consolidation(text)
-            raise RuntimeError(f"{exc}; raw reply kept at {saved}") from exc
+        # Provider diagnostics follow ai_log's opt-in and retention policy.
+        data = profile.parse_consolidation(text)
         with editing():
             if not profile.pending_draft():
                 profile.save_draft(
@@ -309,7 +306,8 @@ def _run_bootstrap() -> tasks.Failed | None:
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
     except Exception as exc:
-        log.exception("consolidation failed")
+        # Validation errors can include the applicant's entire reply.
+        log.error("consolidation failed (%s)", type(exc).__name__)
         message = "Het profielvoorstel kon niet worden gemaakt. Probeer het opnieuw."
         if isinstance(exc, LLMAuthError):
             message = "API-key verlopen of ongeldig. Werk LLM_API_KEY bij en herstart de app."

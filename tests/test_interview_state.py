@@ -1,16 +1,9 @@
 from __future__ import annotations
 
-from app import interview_state
+from app import config, interview_state
 
 
-def _patch(monkeypatch, tmp_path):
-    monkeypatch.setattr(interview_state, "STATE_FILE", tmp_path / "state.json")
-    monkeypatch.setattr(interview_state, "PLAN_FILE", tmp_path / "plan.md")
-    monkeypatch.setattr(interview_state, "ANSWER_LOG_FILE", tmp_path / "answer-log.md")
-
-
-def test_record_answer_marks_topic_after_three_signals(tmp_path, monkeypatch):
-    _patch(monkeypatch, tmp_path)
+def test_record_answer_marks_topic_after_three_signals():
     state = interview_state.ensure_state(seed_from_log=False)
     assert len(state["topics"]) == len(interview_state.TOPIC_SPECS)
 
@@ -29,11 +22,10 @@ def test_record_answer_marks_topic_after_three_signals(tmp_path, monkeypatch):
     )
     assert uren["status"] == "covered"
     assert "Uren, ritme en voorspelbaarheid" not in interview_state.open_topics()
-    assert not (tmp_path / "plan.md").exists()
+    assert not (config.PROFILE_DIR / "interview-plan.md").exists()
 
 
-def test_manual_toggle_wins_over_heuristic(tmp_path, monkeypatch):
-    _patch(monkeypatch, tmp_path)
+def test_manual_toggle_wins_over_heuristic():
     interview_state.ensure_state(seed_from_log=False)
     interview_state.toggle("reistijd", "covered")
     summary = interview_state.summary()
@@ -43,11 +35,10 @@ def test_manual_toggle_wins_over_heuristic(tmp_path, monkeypatch):
 
     interview_state.toggle("reistijd", "open")
     assert "Reistijd, fiets/OV, bedrijfsauto" in interview_state.open_topics()
-    assert not (tmp_path / "plan.md").exists()
+    assert not (config.PROFILE_DIR / "interview-plan.md").exists()
 
 
-def test_unknown_topic_is_rejected(tmp_path, monkeypatch):
-    _patch(monkeypatch, tmp_path)
+def test_unknown_topic_is_rejected():
     interview_state.ensure_state(seed_from_log=False)
     try:
         interview_state.toggle("does-not-exist", "covered")

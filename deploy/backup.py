@@ -26,8 +26,14 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.publication import published
+
 # Personal files have two layouts. The original account lives directly under data/.
-KEEP = ("users", "profile", "jobs", "templates", "vacancy-readings", "sources.yaml")
+KEEP = ("users", "profile", "jobs", "templates", "sources.yaml")
+READABLE = (*KEEP, "vacancy-readings")  # verify older archives without republishing their caches
 COUNTED = ("users", "jobs", "job_states", "user_meta", "documents")
 MANIFEST = "document-sha256.json"
 
@@ -69,7 +75,7 @@ def _manifest(database: Path, data: Path) -> bytes:
     root = data.resolve()
     for name in paths:
         path = root / name
-        if path.resolve() != path or not path.is_file() or not path.stat().st_size:
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1 or not path.stat().st_size:
             raise ValueError("document ontbreekt of is geen geldig bestand")
         with path.open("rb") as source:
             hashes[name] = hashlib.file_digest(source, "sha256").hexdigest()
@@ -80,20 +86,58 @@ def _published(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
     # Never follow links or include staged uploads with temporary session metadata.
     if not (member.isfile() or member.isdir()):
         return None
-    if any(part.startswith(".") for part in PurePosixPath(member.name).parts):
+    parts = PurePosixPath(member.name).parts
+    if any(part.startswith(".") for part in parts):
         return None
+    if parts[0] == "users" and len(parts) <= 2:
+        return _private_metadata(member) if member.isdir() else None
+    local = parts[2:] if parts[0] == "users" else parts
+    if parts == ("sources.yaml",):
+        return _private_metadata(member) if member.isfile() else None
+    if not published(local, directory=member.isdir()):
+        return None
+    return _private_metadata(member)
+
+
+def _private_metadata(member: tarfile.TarInfo) -> tarfile.TarInfo:
+    member.mode = 0o700 if member.isdir() else 0o600
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
     return member
 
 
-def _copy_database(source: Path, target: Path) -> None:
-    with closing(sqlite3.connect(source, timeout=30)) as live, closing(sqlite3.connect(target)) as copy:
+def _copy_database(source: Path, target: Path, prepare=None) -> None:
+    if source.is_symlink() or not source.is_file() or source.stat().st_nlink != 1:
+        raise ValueError("invalid database file")
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as live, closing(sqlite3.connect(target)) as copy:
         live.backup(copy)
+        copy.execute("PRAGMA trusted_schema=OFF")
+        copy.execute("PRAGMA journal_mode=DELETE")
+        copy.execute("PRAGMA foreign_keys=ON")
+        with copy:
+            copy.execute("BEGIN IMMEDIATE")
+            if prepare:
+                prepare(copy)
+            # Restoring a backup must never reactivate a session or an invitation.
+            tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "tasks" in tables:
+                # The live worker may have finished these calls after the snapshot.
+                copy.execute("UPDATE tasks SET status='interrupted', finished_at=?, "
+                             "error='Onderbroken bij herstel. Controleer het resultaat voor een nieuwe poging.' "
+                             "WHERE status IN ('queued','running')", (datetime.now(UTC).isoformat(),))
+            if "auth_sessions" in tables:
+                copy.execute("DELETE FROM auth_sessions")
+            if "meta" in tables:
+                copy.execute("DELETE FROM meta WHERE key GLOB 'invite:*' OR key IN ('token_df_total','token_df_public_total','token_df_catalogue')")
+            if "token_df" in tables:
+                copy.execute("DELETE FROM token_df")
+        copy.execute("VACUUM")  # omit deleted payloads in the copy's free pages
         result = copy.execute("PRAGMA integrity_check").fetchone()[0]
     if result != "ok":
         raise RuntimeError(f"de kopie van de database is niet in orde: {result}")
 
 
-def backup(data: Path, dest: Path, label: str, keep: int) -> Path:
+def backup(data: Path, dest: Path, label: str, keep: int, *, prepare=None) -> Path:
     database = data / "app.db"
     if not database.exists():
         raise FileNotFoundError(f"geen database in {data}")
@@ -103,18 +147,31 @@ def backup(data: Path, dest: Path, label: str, keep: int) -> Path:
     final = dest / f"jobcraft-{label}-{stamp}.tgz"
     with tempfile.TemporaryDirectory(dir=dest, prefix=".backup-") as work:
         copy = Path(work) / "app.db"
-        _copy_database(database, copy)
+        _copy_database(database, copy, prepare)
         manifest = _manifest(copy, data)
+        # Clean recovery uses only the document registry. Unassigned job snapshots
+        # and JSON sidecars duplicate sensitive material and can predate tenancy.
+        registered = set(json.loads(manifest))
+        folders = {str(parent) for name in registered for parent in PurePosixPath(name).parents}
         partial = Path(work) / final.name
         with tarfile.open(partial, "w:gz") as archive:
-            archive.add(copy, arcname="app.db")
+            archive.add(copy, arcname="app.db", filter=_private_metadata)
             info = tarfile.TarInfo(MANIFEST)
             info.size = len(manifest)
             info.mode = 0o600
             archive.addfile(info, io.BytesIO(manifest))
+            def include(entry):
+                parts = PurePosixPath(entry.name).parts
+                local = parts[2:] if parts[0] == "users" else parts
+                if prepare and local[:1] == ("jobs",) and entry.name not in registered and entry.name not in folders:
+                    return None
+                if entry.isfile() and (data / entry.name).lstat().st_nlink != 1:
+                    return None
+                return _published(entry)
+
             for name in KEEP:
                 if (data / name).exists():
-                    archive.add(data / name, arcname=name, filter=_published)
+                    archive.add(data / name, arcname=name, filter=include)
         verify(partial)
         os.chmod(partial, 0o600)
         os.replace(partial, final)
@@ -132,7 +189,7 @@ def verify(path: Path) -> dict:
             for entry in archive:
                 name = entry.name
                 member_path = _safe_path(name)
-                if name not in ("app.db", MANIFEST) and member_path.parts[0] not in KEEP:
+                if name not in ("app.db", MANIFEST) and member_path.parts[0] not in READABLE:
                     raise ValueError("onverwacht pad in de reservekopie")
                 if name in names or not (entry.isfile() or entry.isdir()):
                     raise ValueError("dubbel pad of ongeldig bestand in de reservekopie")
@@ -179,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         made = backup(args.data, args.dest, args.label, args.keep)
     except Exception as error:  # cron mails/logs this line; a half backup is never left behind
-        print(f"{datetime.now(UTC).isoformat()} backup mislukt: {error}", file=sys.stderr)
+        print(f"{datetime.now(UTC).isoformat()} backup mislukt: {type(error).__name__}", file=sys.stderr)
         return 1
     print(f"{datetime.now(UTC).isoformat()} backup ok: {made.name} ({made.stat().st_size // 1024} KB)")
     return 0

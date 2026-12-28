@@ -17,7 +17,6 @@ from fastapi.responses import (
 from .. import (
     application_plan,
     applications,
-    config,
     document_contact,
     document_edits,
     feedback,
@@ -46,6 +45,7 @@ from ..util import LOCAL_TZ
 from ..web import ai_available, templates
 from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
 from ..workflows import _doc_status, _document_lock, enqueue_document
+from ..workspace_paths import document_file
 from . import job_list
 
 log = logging.getLogger("jobcraft")
@@ -323,8 +323,8 @@ def download_document(request: Request, job_id: int, document_id: int, fmt: str,
     relative = document["pdf_path"] if fmt == "pdf" else document["docx_path"]
     if not relative:
         raise HTTPException(status_code=404, detail="format not available")
-    path = (config.DATA_DIR / relative).resolve()
-    if not path.is_file() or not path.is_relative_to(config.jobs_dir().resolve()):
+    path = document_file(relative, fmt)
+    if path is None:
         raise HTTPException(status_code=404, detail="file missing")
     if not inline and checked != str(document_id):
         return templates.TemplateResponse(

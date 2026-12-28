@@ -145,7 +145,7 @@ def create_generated(sections: dict[str, str]) -> bool:
     replace it with their own Word file later.
     """
     with docs.template_lock():
-        source = config.seed_dir() / config.seed_files()["cv"]
+        source = config.seed_file(config.seed_files()["cv"])
         target = config.user_path(docs.CV_TEMPLATE, "templates")
         identity_path = config.user_path(docs.IDENTITY_FILE, "templates")
         if any(path.exists() for path in (source, target, identity_path)):
@@ -197,7 +197,7 @@ def confirm(token: str, session: str) -> dict:
     with docs.template_lock():
         meta, raw = _load(token, session)
         template, identity = docs.prepare_template(raw)
-        source = config.seed_dir() / config.seed_files()["cv"]
+        source = config.seed_file(config.seed_files()["cv"])
         target = config.user_path(docs.CV_TEMPLATE, "templates")
         identity_path = config.user_path(docs.IDENTITY_FILE, "templates")
         if is_generated():  # The person's own CV replaces the plain one we made for them.

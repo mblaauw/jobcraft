@@ -14,7 +14,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import activity, config, tenancy
+from . import activity, config, tenancy, workspace_paths
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -75,8 +75,10 @@ def record(
     try:
         now = datetime.now(UTC)
         directory = _directory()
-        directory.mkdir(parents=True, exist_ok=True)
+        workspace_paths.ensure_directory(directory)
         path = directory / f"{now:%Y-%m-%d}.jsonl"
+        if not workspace_paths.regular(path, missing_ok=True):
+            return
         new_day = not path.exists()
         row = {
             "at": now.isoformat(),
@@ -101,7 +103,7 @@ def record(
             )
         line = json.dumps(row, ensure_ascii=False)
         # One write on an append-only file: the web and worker processes cannot interleave.
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             os.write(descriptor, (line + "\n").encode())
         finally:
@@ -115,8 +117,8 @@ def record(
 def _owners() -> list[str]:
     owners = [tenancy.LEGACY_ID]
     root = config.DATA_DIR / "users"
-    if root.is_dir():
-        owners += sorted(path.name for path in root.iterdir() if (path / "ai-log").is_dir())
+    if not root.is_symlink() and root.is_dir():
+        owners += sorted(path.name for path in root.iterdir() if not path.is_symlink() and (path / "ai-log").is_dir())
     return owners
 
 
@@ -125,7 +127,9 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
     files = [
         (path.stem, name, path)
         for name in ([owner] if owner else _owners())
+        if _OWNER.fullmatch(name) and workspace_paths.unlinked(_directory(name))
         for path in _directory(name).glob("*.jsonl")
+        if _DAY.fullmatch(path.stem) and workspace_paths.regular(path)
     ]
     found: list[dict] = []
     for day in sorted({item[0] for item in files}, reverse=True):
@@ -138,12 +142,15 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
                         row = json.loads(raw)
                     except ValueError:
                         continue
+                    if not isinstance(row, dict):
+                        continue
                     if (agent and row.get("agent") != agent) or (model and row.get("model") != model):
                         continue
-                    input_chars = sum(len(item.get("content") or "") for item in row.get("input") or [])
-                    output_chars = len(row.get("output") or "")
-                    row.pop("input", None)
-                    row.pop("output", None)
+                    messages = row.get("input")
+                    input_chars = sum(len(str(item.get("content") or "")) for item in messages
+                                      if isinstance(item, dict)) if isinstance(messages, list) else 0
+                    output_chars = len(str(row.get("output") or ""))
+                    row = _metadata(row, name)
                     found.append(
                         {**row, "owner": name, "day": day, "offset": start,
                          "input_chars": input_chars, "output_chars": output_chars}
@@ -154,15 +161,38 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
     return found[:limit]
 
 
+def _metadata(row: dict, owner: str) -> dict:
+    kept = {key: row[key] if isinstance(row.get(key), str) else "" for key in ("at", "agent", "model")}
+    for key in ("input_tokens", "output_tokens", "cost_usd", "duration_ms"):
+        kept[key] = row[key] if isinstance(row.get(key), (int, float)) else 0
+    kept["error"] = "De aanroep is mislukt." if row.get("error") else ""
+    if content_enabled() and tenancy.current() and tenancy.user_id() == owner and "ref" in row:
+        kept["ref"] = row["ref"]
+    return kept
+
+
 def read(owner: str, day: str, offset: int) -> dict | None:
     """One complete call. The path is built only from validated parts."""
     if not _OWNER.fullmatch(owner) or not _DAY.fullmatch(day) or offset < 0:
         return None
     path = _directory(owner) / f"{day}.jsonl"
+    if not workspace_paths.regular(path):
+        return None
     try:
         with path.open("rb") as handle:
             handle.seek(offset)
             row = json.loads(handle.readline())
     except (OSError, ValueError):
         return None
-    return {**row, "owner": owner, "day": day, "offset": offset}
+    if not isinstance(row, dict):
+        return None
+    visible = _metadata(row, owner)
+    if content_enabled() and tenancy.current() and tenancy.user_id() == owner:
+        if isinstance(row.get("input"), list):
+            visible["input"] = [item for item in row["input"] if isinstance(item, dict)]
+        for key in ("output", "error"):
+            if isinstance(row.get(key), str):
+                visible[key] = row[key]
+    else:
+        visible["content_hidden"] = "input" in row or "output" in row
+    return {**visible, "owner": owner, "day": day, "offset": offset}

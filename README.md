@@ -139,9 +139,14 @@ and saved versions separately. Deleting a story invalidates plans and blocks
 AI rewrites of older studio documents. Historical files remain available.
 
 AI logs under `ai-log/` keep call metadata by default. `AI_LOG_CONTENT=1` also
-records prompt, response and diagnostic text. Switching it off leaves older
-entries until deletion or expiry. The scheduler sweeps inactive accounts too.
+records prompt, response and diagnostic text. Switching it off hides earlier
+diagnostic text from the admin interface. The entries remain on disk until
+deletion or expiry. The scheduler sweeps inactive accounts too.
 `AI_LOG_DAYS` defaults to 30. Account exports and backups are sensitive.
+Run `uv run python -m deploy.privacy --data data` for a read-only inventory.
+See the [privacy cleanup and migration guide](docs/privacy-migration.md) for
+optional text checks, a verified clean copy and rollback. Treat the archive as
+personal data. A clean copy retains private profiles and historical documents.
 Before upgrading, follow the [backup and restore drill](docs/backup-restore.md)
 and open restored documents from both account layouts in a disposable copy.
 
@@ -203,6 +208,11 @@ offline catalogue. Run each size in a fresh process. The web pass ranks up to 40
 jobs and queues the rest. The full pass measures all rows separately. Peak RSS
 includes fixture creation, the test client and prior operations in the process.
 Add `--route` to include the worker's route decisions and event history.
+Use `--labels 1500` for a mixed catalogue with historical votes. Run once with
+and once without `--model /path/to/potion-multilingual-128M`. This requires a
+local model2vec directory. The script reports cold index and wish builds,
+unchanged refresh, peak child RSS and a median HTTP vote including feedback.
+The CLI will fail if the requested model or embeddings are unavailable.
 See [the implementation plan](plan.md) for before-and-after measurements and tests.
 
 ### Evaluating usefulness
@@ -265,8 +275,14 @@ The app listens on `127.0.0.1:18080` and keeps data in `./data`, seed material i
 
 ## Deploying
 
-`scripts/deploy_vps.sh` uploads code (or data with `SYNC_DATA=1`) to a Docker
-host. Environment files are never uploaded; the remote `.env.local` is required
+`scripts/deploy_vps.sh` uploads committed runtime files from local HEAD to a
+Docker host. Uncommitted edits stay local. For a first installation only,
+`SYNC_DATA=1` prepares an offline clean archive and includes the five recognized
+seed filenames. Both remote data and seed directories must be absent.
+The host backup runs as the deployment account. With the default image and
+bind mounts it needs UID 1000 or root to read owner-only files. A root first
+installation assigns the new read-only seed directory to the app UID.
+Environment files are excluded. The remote `.env.local` is required
 and stays `0600`. A failed image build aborts before the container is recreated.
 
 For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and

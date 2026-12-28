@@ -16,3 +16,22 @@ tests
 
 # Project skills ship with the app; the *.md rule above must not drop them.
 !.opencode/skills/*/SKILL.md
+
+# Recovery workspaces, database snapshots and migration archives
+/data.*
+/seed.*
+/.runtime.*
+/backups/
+/jobcraft-backups/
+*.tgz
+*.tar.gz
+*.npz
+docs/private
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.docx
+**/*.pdf
+**/*.log
+**/bootstrap-accounts.json
+**/.env*

@@ -24,6 +24,14 @@ TRAVEL_KEY_SQL = (
 )
 
 
+JOB_FIELDS = (
+    "id", "source_id", "url", "title", "company", "location", "hours", "description",
+    "posted_at", "first_seen", "last_seen", "content_hash", "lat", "lon", "search_text",
+)
+PUBLIC_SOURCE = "(source_id IS NULL OR source_id NOT LIKE 'import:%')"
+VISIBLE_SOURCE = f"({PUBLIC_SOURCE} OR source_id=?)"
+
+
 TRAVEL_FIELDS = ("content_hash", "location", "lat", "lon")
 
 
@@ -40,10 +48,6 @@ def travel_key(home_key: str, job: JobRow | dict) -> str:
 
 def _job_select(owner: str | None = None, *, check_travel: bool = False) -> str:
     owner = owner or tenancy.user_id()
-    public = (
-        "id", "source_id", "url", "title", "company", "location", "hours", "description",
-        "posted_at", "first_seen", "last_seen", "content_hash", "lat", "lon", "search_text",
-    )
     defaults = {
         "status": "'new'",
         "vote": "0",
@@ -55,7 +59,7 @@ def _job_select(owner: str | None = None, *, check_travel: bool = False) -> str:
         "signals_key": "NULL",
         "signal_confidence": "NULL",
     }
-    fields = ["j." + name for name in public]
+    fields = ["j." + name for name in JOB_FIELDS]
     for name, default in defaults.items():
         fallback = "j." + name if owner == tenancy.LEGACY_ID else default
         fields.append(f"COALESCE(s.{name},{fallback}) AS {name}")
@@ -145,7 +149,7 @@ def _job_filters(
     preferences: dict | None = None,
 ) -> tuple[list[str], list]:
     preferences = preferences if preferences is not None else _preferences()
-    clauses = ["(source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)"]
+    clauses = [VISIBLE_SOURCE]
     params = [import_source()]
     if status:
         clauses.append("status=?")
@@ -318,7 +322,7 @@ def get_job(job_id: int) -> sqlite3.Row | None:
         return con.execute(
             "SELECT * FROM ("
             + _job_select()
-            + ") WHERE id=? AND (source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)",
+            + f") WHERE id=? AND {VISIBLE_SOURCE}",
             (tenancy.user_id(), job_id, import_source()),
         ).fetchone()
 
@@ -334,8 +338,9 @@ def list_scored_jobs(owner: str | None = None) -> list:
     """Owner-scoped rows for offline quality checks, not for request handlers."""
     owner = owner or tenancy.user_id()
     with connect() as con:
-        sql = f"SELECT {ASSESSMENT_COLUMNS} FROM ({_job_select(owner)}) WHERE match_score IS NOT NULL"
-        return con.execute(sql, (owner,)).fetchall()
+        sql = (f"SELECT {ASSESSMENT_COLUMNS} FROM ({_job_select(owner)}) "
+               f"WHERE match_score IS NOT NULL AND {VISIBLE_SOURCE}")
+        return con.execute(sql, (owner, import_source(owner))).fetchall()
 
 
 def count_jobs() -> dict:

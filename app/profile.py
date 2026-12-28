@@ -31,6 +31,7 @@ from .profile_sections import (
 )
 from .util import now_iso, now_local, parse_json_object
 from .workspace_edits import editing
+from .workspace_paths import ensure_directory
 
 PROFILE_FILE = config.PROFILE_DIR / "profile.md"
 PREFERENCES_FILE = config.PROFILE_DIR / "preferences.json"
@@ -64,9 +65,8 @@ this file is a human-readable map, not a script.
 
 
 def ensure_dirs() -> None:
-    config.profile_dir().mkdir(parents=True, exist_ok=True)
-    config.user_path(HISTORY_DIR).mkdir(parents=True, exist_ok=True)
-    config.user_path(DRAFTS_DIR).mkdir(parents=True, exist_ok=True)
+    ensure_directory(config.user_path(HISTORY_DIR))
+    ensure_directory(config.user_path(DRAFTS_DIR))
 
 
 def seeker(user: dict) -> bool:
@@ -116,14 +116,14 @@ def read_preferences() -> dict:
 
 
 def seed_available() -> bool:
-    return all((config.seed_dir() / name).exists() for name in config.seed_files().values())
+    return all(config.seed_file(name).exists() for name in config.seed_files().values())
 
 
 def read_seed(key: str) -> str:
     name = config.seed_files().get(key)
     if not name:
         return ""
-    path = config.seed_dir() / name
+    path = config.seed_file(name)
     if not path.exists():
         return ""
     if path.suffix.lower() == ".docx":
@@ -133,7 +133,7 @@ def read_seed(key: str) -> str:
 
 def seed_status() -> dict:
     missing = [
-        name for name in config.seed_files().values() if not (config.seed_dir() / name).exists()
+        name for name in config.seed_files().values() if not config.seed_file(name).exists()
     ]
     return {"dir": str(config.seed_dir()), "missing": missing, "ready": not missing}
 
@@ -142,14 +142,15 @@ def seed_status() -> dict:
 def write_profile(markdown: str, note: str) -> Path:
     """Archive the previous version, then write the new canon."""
     ensure_dirs()
+    path = config.user_path(PROFILE_FILE)
     previous = read_profile()
     if previous:
         digest = hashlib.sha256(previous.encode()).hexdigest()[:10]
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        archive = config.user_path(HISTORY_DIR) / f"{stamp}-{digest}.md"
-        archive.write_text(previous)
-        store.add_profile_version(str(archive), note)
-    path = config.user_path(PROFILE_FILE)
+        archive = config.user_path(HISTORY_DIR) / f"{stamp}-{digest}-{uuid4().hex}.md"
+        with archive.open("x") as output:
+            output.write(previous)
+        store.add_profile_version(archive.relative_to(config.profile_dir().parent).as_posix(), note)
     path.write_text(markdown.rstrip() + "\n")
     store.set_profile(markdown.rstrip() + "\n")
     return path
@@ -249,15 +250,6 @@ def build_consolidation_prompt(full: bool = False) -> str:
     )
 
 
-def save_raw_consolidation(text: str) -> Path:
-    """Keep a failed consolidation reply for diagnosis/recovery."""
-    ensure_dirs()
-    stamp = now_local().strftime("%Y%m%dT%H%M%SZ")
-    path = config.user_path(DRAFTS_DIR) / f"consolidation-{stamp}.txt"
-    path.write_text(text)
-    return path
-
-
 @editing()
 def save_draft(
     profile_md: str, preferences: dict, meta: dict | None = None, *, source: dict | None = None,
@@ -314,7 +306,7 @@ def save_draft(
         "preferences": _validate_preferences(preferences).model_dump(),
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
-    store.meta_set("consolidation_draft", str(path))
+    store.meta_set("consolidation_draft", path.relative_to(config.profile_dir().parent).as_posix())
     return path
 
 

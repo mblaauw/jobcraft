@@ -239,8 +239,9 @@ def _compute_document_frequency() -> tuple[Counter, int]:
 
 def refresh_document_frequency() -> None:
     with memory.catalogue():
+        stamp = store.catalogue_stamp()
         corpus, total = _compute_document_frequency()
-    store.save_token_df(dict(corpus), total)
+    store.save_token_df(dict(corpus), total, stamp)
 
 
 def _document_frequency() -> tuple[Counter, int]:
@@ -249,8 +250,9 @@ def _document_frequency() -> tuple[Counter, int]:
     if cached is not None:
         return Counter(cached[0]), cached[1]
     with memory.catalogue():
+        stamp = store.catalogue_stamp()
         corpus, total = _compute_document_frequency()
-    store.save_token_df(dict(corpus), total)
+    store.save_token_df(dict(corpus), total, stamp)
     return corpus, total
 
 
@@ -308,6 +310,7 @@ def rebuild() -> dict:
     disliked_sources: Counter = Counter(row["source_id"] or "?" for row in generic)
     payload = {
         "reason_aware": True,
+        "public_corpus": True,
         "updated_at": now_iso(),
         "counts": {"up": len(votes["up"]), "down": len(votes["down"])},
         "liked_keywords": _contrast(liked, disliked, corpus, total),
@@ -319,20 +322,14 @@ def rebuild() -> dict:
         "liked_sources": dict(liked_sources.most_common(8)),
         "disliked_sources": dict(disliked_sources.most_common(8)),
     }
-    config.user_path(FEEDBACK_FILE).parent.mkdir(parents=True, exist_ok=True)
-    config.user_path(FEEDBACK_FILE).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     store.set_feedback_profile(payload)
     return payload
 
 
 def load() -> dict:
     stored = store.get_feedback_profile()
-    if stored is None:
-        try:
-            stored = json.loads(config.user_path(FEEDBACK_FILE).read_text())
-        except (FileNotFoundError, ValueError):
-            return rebuild()
-    if not isinstance(stored, dict):
+    # Old disk copies may contain other accounts' imported keywords. Votes are authoritative.
+    if not isinstance(stored, dict) or stored.get("public_corpus") is not True:
         return rebuild()
     if not stored.get("reason_aware") and negative_reasons():
         return rebuild()

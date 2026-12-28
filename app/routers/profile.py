@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -15,7 +14,6 @@ from fastapi.responses import (
 
 from .. import (
     career_position,
-    config,
     cv_ai,
     cv_model,
     document_contact,
@@ -37,6 +35,7 @@ from ..runtime import get_manager
 from ..web import templates
 from ..web_helpers import _jobs_return_target, _profile_context
 from ..workspace_edits import editing
+from ..workspace_paths import profile_file
 
 log = logging.getLogger("jobcraft")
 
@@ -335,8 +334,8 @@ def profile_restore(version_id: int):
     row = next((item for item in versions if item["id"] == version_id), None)
     if row is None:
         raise HTTPException(status_code=404, detail="unknown version")
-    path = Path(row["path"]).resolve()
-    if not path.is_relative_to(config.user_path(profile.HISTORY_DIR).resolve()):
+    path = profile_file(row["path"], "history")
+    if path is None:
         raise HTTPException(status_code=400, detail="invalid archive path")
     profile.write_profile(path.read_text(), note=f"restored {path.name}")
     _assess_soon()

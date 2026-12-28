@@ -46,6 +46,7 @@ from .cv_templates import (  # noqa: F401
 )
 from .document_conversion import _soffice, convert_pdf  # noqa: F401
 from .util import now_iso, now_local, parse_json_object
+from .workspace_paths import ensure_directory
 
 DOC_TEMPLATES_DIR = config.DATA_DIR / "templates"
 CV_TEMPLATE = DOC_TEMPLATES_DIR / "cv-template.docx"
@@ -104,7 +105,7 @@ def ensure_templates() -> None:
                 "template_hash": hashlib.sha256(raw).hexdigest(),
             }
         else:
-            source = config.seed_dir() / config.seed_files()["cv"]
+            source = config.seed_file(config.seed_files()["cv"])
             raw, identity = prepare_template(source.read_bytes())
             _atomic_write(target, raw)
         identity_path = config.user_path(IDENTITY_FILE, "templates")
@@ -212,7 +213,7 @@ def _job_dir(job) -> Path:
     stamp = now_local().strftime("%Y-%m-%d")
     name = f"{stamp}-{slugify(company, 24)}-{slugify(title, 40)}-{job['id']}"
     directory = config.jobs_dir() / name
-    directory.mkdir(parents=True, exist_ok=True)
+    ensure_directory(directory)
     return directory
 
 

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from . import config, store, tenancy
+from .workspace_paths import profile_file, unlinked
 
 
 class StaleDraft(ValueError):
@@ -45,9 +46,12 @@ def pending(directory: Path) -> tuple[Path, dict] | None:
     raw = store.meta_get("consolidation_draft")
     if raw == "":  # explicitly closed, never resurrect an older proposal
         return None
-    candidates = [Path(raw)] if raw else sorted(directory.glob("consolidation-*.json"), reverse=True)
-    for path in candidates:
-        if not path.resolve().is_relative_to(directory.resolve()):
+    if not unlinked(directory):
+        return None
+    candidates = [raw] if raw else sorted(map(str, directory.glob("consolidation-*.json")), reverse=True)
+    for candidate in candidates:
+        path = profile_file(candidate, "drafts")
+        if path is None:
             continue
         try:
             content = path.read_bytes()

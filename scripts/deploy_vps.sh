@@ -18,26 +18,42 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 SYNC_DATA="${SYNC_DATA:-0}"
-EXCLUDES=(
-  --include '.env.example' --exclude '.env*'
-  --exclude '.git/' --exclude '.venv/' --exclude '.runtime/'
-  --exclude '/data/runtime/' --exclude '__pycache__/' --exclude '.pytest_cache/'
-  --exclude '.ruff_cache/' --exclude '.DS_Store' --exclude '*.pyc'
+case "$DIR" in /*|*..*|*[!a-zA-Z0-9_./-]*) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
+case "$SYNC_DATA" in 0|1) ;; *) echo "Invalid SYNC_DATA" >&2; exit 2 ;; esac
+
+# Never walk the working tree. In particular ignored recovery copies may sit beside data/.
+umask 077
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+(
+  # The source tree will be read by the unprivileged user in the image.
+  umask 022
+  mkdir "$stage/source"
+  git archive HEAD -- .dockerignore Dockerfile compose.yaml pyproject.toml uv.lock \
+    app docker deploy prompts seeds .opencode/skills | tar -xf - -C "$stage/source"
 )
 if [ "$SYNC_DATA" = "1" ]; then
-  echo "== checkpoint sqlite before copying data =="
-  if command -v sqlite3 >/dev/null 2>&1 && [ -f data/app.db ]; then
-    sqlite3 data/app.db "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null || true
-  fi
-else
-  # Anchored: app/data/ holds files the app needs and must always be uploaded.
-  EXCLUDES+=(--exclude '/data/' --exclude '/seed/')
-  echo "== data/ and seed/ are NOT synced (SYNC_DATA=1 to include them) =="
+  # First installation only. No raw database copy or unchecked checkpoint.
+  (cd "$stage/source" && python3 -B -m deploy.privacy --data "$ROOT/data" --clean-copy "$stage/initial.tgz")
+  mkdir "$stage/seed"
+  for name in dossier.md profile-sketch.md strategy.md cv.docx photo.jpg; do
+    if [ -f "seed/$name" ]; then
+      test ! -L seed && test ! -L "seed/$name" || exit 1
+      cp "seed/$name" "$stage/seed/"
+    fi
+  done
 fi
-
-echo "== rsync to $HOST:~/$DIR =="
+echo "== sync committed source =="
+# The containers own private files as UID 1000. The host backup must retain access.
+ssh -o BatchMode=yes "$HOST" 'case "$(id -u)" in 0|1000) exit 0 ;; *) echo "Use a deployment account with access to UID 1000 files" >&2; exit 1 ;; esac'
 ssh -o BatchMode=yes "$HOST" "mkdir -p ~/$DIR"
-rsync -az --stats "${EXCLUDES[@]}" ./ "$HOST:$DIR/"
+rsync -az --stats "$stage/source/" "$HOST:$DIR/"
+if [ "$SYNC_DATA" = "1" ]; then
+  # mkdir provides a no-replace guard even if another deployment races us.
+  ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && umask 077 && test ! -e seed && mkdir data && mkdir seed && tar -xzf - -C data" < "$stage/initial.tgz"
+  rsync -az "$stage/seed/" "$HOST:$DIR/seed/"
+  ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && if [ \"\$(id -u)\" = 0 ]; then chown -R 1000:1000 seed; fi"
+fi
 
 echo "== backup before restart =="
 # Same script as the daily backup; a failed backup stops the deploy.

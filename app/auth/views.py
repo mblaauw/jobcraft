@@ -90,7 +90,7 @@ def _account_response(request: Request, *, user: dict, error: str = "", status_c
             "seeker": profile.seeker(user),
             "devices": _session_count(user["id"]),
             "error": error,
-            "has_cv": (config.seed_dir() / config.seed_files()["cv"]).is_file(),
+            "has_cv": config.seed_file(config.seed_files()["cv"]).is_file(),
             "cv_generated": _cv_generated(),
             "digest": _digest_view(),
             "log_content": ai_log.content_enabled(),

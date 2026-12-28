@@ -1,6 +1,60 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint · performance and re-audit
+## Active delivery checkpoint · historical privacy and indexed ranking
+
+This pass follows `ea14f40`. See [the offline migration guide](docs/privacy-migration.md)
+for inventory, rehearsal, cutover and rollback. The audit never needs real
+provider requests. Keep private inventory results out of source control.
+
+| Priority | Finding and change | Regression coverage |
+| --- | --- | --- |
+| P0 | A shared fact lookup could read a private import, and historical foreign overlays contributed to derived scores. Match by exact job and owner and filter exports. | `test_store_privacy.py` |
+| P0 | Restored pointers depended on the old directory. PDF previews trusted arbitrary data-root files and reused stale PNGs. Bind history, downloads and previews to owner-relative, unlinked files. Render previews in memory. | `test_history_privacy.py` |
+| P0 | Unverified shared readings, diagnostics and session records survived in backups. Build a verified, compacted copy under both process locks. Migrate legacy fields and facts transactionally, invalidate derived artifacts and reject ambiguous or busy inputs. | `test_privacy_migration.py`, restore and repeat at schema 8 and 9 |
+| P0 | Recursive deployment could upload an old restore alongside code. Use a committed source archive and require a new destination for first-install data. | `test_historical_caches.py`, isolated Git repository and inert transports |
+| P1 | Failed proposals left raw replies on disk. Historical log links and old diagnostic text remained readable. Restrict reads, stop saving failed replies and default new runtime files to owner-only. | `test_history_privacy.py`, `test_historical_caches.py`, `test_privacy_migration.py` |
+| P1 | Mixed models, changes in word frequency, corrupt vectors and stale wishes could break ranking or reuse unrelated inputs. Validate the index, recheck content and publish atomically. | `test_embedding_privacy.py`, including a tiny offline model2vec end-to-end run |
+| P2 | Vector normalization duplicated a full matrix. Normalize in chunks of at most 2,048 rows. | Bounded allocation and score tests in `test_embedding_privacy.py` |
+
+### Review corrections
+
+- Verify original and member accounts before migrating. Refuse foreign plans
+  and linked profile inputs. Keep archived databases, credentials and nested
+  archives out of individual exports and recovery copies.
+- Interrupt active tasks only in regular backup copies. Clean migrations
+  still require an idle queue. Run first-install cleanup from the same
+  committed source as the deployment and check host file ownership.
+- Restrict exported job files to registered versions. Reject unassigned
+  profile rows and linked seed CVs before importing or replacing a template.
+- Reject mixed-case private source changes and incompatible vector widths.
+  Tests exercise these cases alongside the privacy and restore checks above.
+
+### Offline benchmark with a local model
+
+Use a fresh process for each row. Run `uv run python scripts/bench_vote.py --jobs
+25000 --labels 1500 --repeat 4 --route` with and without `--model` pointing to
+the pinned 256-dimensional multilingual model from the image. Repeat at 60,000.
+Both sizes use ten synthetic job families, one wish and 1,500 historical votes.
+The preview counts were 7,050 and 17,550 respectively with either setting.
+All jobs were ranked and routed. Cold and full passes are single observations.
+Votes are medians of four alternating HTTP submissions including persistence,
+feedback, reblending and queueing. The queued work does not run inside the request.
+
+| Jobs | Embeddings | Cold index | Unchanged refresh | Full rank and route | HTTP vote | Parent peak RSS | Model child peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | Off | — | — | 2.76 s | 89 ms | 149 MiB | — |
+| 25,000 | On | 3.93 s | 60 ms | 3.06 s | 380 ms | 280 MiB | 1,795 MiB |
+| 60,000 | Off | — | — | 7.10 s | 132 ms | 148 MiB | — |
+| 60,000 | On | 6.15 s | 177 ms | 7.98 s | 788 ms | 408 MiB | 1,805 MiB |
+
+A cold wish took another 2.07 s and 2.15 s respectively. Parent peak RSS
+includes setup, indexing and earlier operations in the same process. Child
+peaks are measured separately. Neither gives simultaneous container usage.
+Before bounded normalization the equivalent 60,000-job run peaked at 467 MiB
+in the parent. Warm vote latency still rises with the number of labelled rows.
+Timing varies with host load. These measurements do not measure ranking quality.
+
+## Previous delivery · performance and re-audit
 
 The follow-up to `9adc918` addresses the full-ranking memory regression first.
 Keep the same local feature branch and synthetic-only acceptance process. The

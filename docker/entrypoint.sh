@@ -2,6 +2,7 @@
 # Start as root only long enough to hand the data folder to the app user, then drop
 # privileges for good. Checked per file so a root-owned leftover cannot block the app.
 set -eu
+umask 077
 if [ "$(id -u)" = "0" ]; then
   data="${APP_DATA_DIR:-/data}"
   mkdir -p "$data"

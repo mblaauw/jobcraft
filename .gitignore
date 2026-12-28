@@ -38,3 +38,13 @@ docs/private/
 .DS_Store
 .idea/
 .vscode/
+
+# Recovery workspaces, database snapshots and migration archives
+/data.*
+/seed.*
+/.runtime.*
+/backups/
+/jobcraft-backups/
+*.tgz
+*.tar.gz
+*.npz

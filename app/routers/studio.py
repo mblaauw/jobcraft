@@ -6,19 +6,17 @@ import json
 import logging
 import shutil
 import subprocess
-from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from starlette.datastructures import FormData
 
 from .. import (
     application_plan,
     background_work,
-    config,
     document_contact,
     document_design,
     document_pipeline,
@@ -33,6 +31,7 @@ from ..auth import require_user
 from ..document_content import SAVE_PROBLEM, CvContent, LetterContent, edited_cv
 from ..web import ai_available, templates
 from ..workflows import AI_LIMIT, _doc_status, _document_lock, enqueue_document
+from ..workspace_paths import document_file
 
 log = logging.getLogger("jobcraft")
 
@@ -347,19 +346,19 @@ def preview(job_id: int, document_id: int, page: int):
     row, _meta_data = _document(job_id, document_id)
     if not row["pdf_path"] or not 1 <= page <= 4 or not shutil.which("pdftoppm"):
         raise HTTPException(status_code=404, detail="no preview")
-    pdf = (config.DATA_DIR / row["pdf_path"]).resolve()
-    if not pdf.is_relative_to(config.DATA_DIR.resolve()) or not pdf.exists():
+    pdf = document_file(row["pdf_path"], "pdf")
+    if pdf is None:
         raise HTTPException(status_code=404, detail="no preview")
-    stem = pdf.with_suffix("")
-    image = Path(f"{stem}-p{page}.png")
-    if not image.exists():
-        try:
-            subprocess.run(
-                ["pdftoppm", "-png", "-r", PREVIEW_DPI, "-f", str(page), "-l", str(page), "-singlefile", str(pdf), str(image.with_suffix(""))],
-                check=True,
-                timeout=30,
-                capture_output=True,
-            )
-        except (subprocess.SubprocessError, OSError):
-            raise HTTPException(status_code=404, detail="no preview") from None
-    return FileResponse(image, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+    # Render to stdout. Old PNGs have no proof of origin and contain personal details.
+    try:
+        image = subprocess.run(
+            ["pdftoppm", "-png", "-r", PREVIEW_DPI, "-f", str(page), "-l", str(page), "-singlefile", str(pdf)],
+            check=True,
+            timeout=30,
+            capture_output=True,
+        ).stdout
+    except (subprocess.SubprocessError, OSError):
+        raise HTTPException(status_code=404, detail="no preview") from None
+    if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=404, detail="no preview")
+    return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})

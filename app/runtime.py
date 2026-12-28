@@ -43,11 +43,21 @@ def app_role() -> str:
 
 
 @contextmanager
+def _private_files():
+    # Both processes enter before any startup writes. Keep owner-only defaults for their lifetime.
+    previous = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+@contextmanager
 def services(role: str) -> Iterator[None]:
     """Start what this role owns. Only a role with the worker runs or resets background work."""
     global manager
     background = role != "web"
-    with tenancy.scope(None), runtime_lock.exclusive_data_dir(config.DATA_DIR, role):
+    with _private_files(), tenancy.scope(None), runtime_lock.exclusive_data_dir(config.DATA_DIR, role):
         manager = None
         try:
             source_http.STOPPING.clear()

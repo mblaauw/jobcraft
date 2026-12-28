@@ -51,7 +51,7 @@ def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
         ("vacature-analyse",), heading="## Vacature-analyse (verplichte velden)"
     )
     standards_part = f"{vacancy_standards}\n\n" if vacancy_standards else ""
-    origin = ("Bron: Zelf toegevoegd" if (job["source_id"] or "").startswith("import:") else
+    origin = ("Bron: Zelf toegevoegd" if (job["source_id"] or "").lower().startswith("import:") else
               f"Bron: {job['source_id']}\nURL: {job['url']}")
     distance = f" · afstand ~{travel['distance_km']} km" if travel.get("distance_km") is not None else ""
     return (

@@ -97,7 +97,7 @@ async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
         return _page(request, "start_cv.html", step, update=update, error=str(exc))
     token = ""
     can_store = tenancy.user_id() != tenancy.LEGACY_ID and filename.lower().endswith(".docx")
-    if can_store and (cv_uploads.is_generated() or not (config.seed_dir() / "cv.docx").exists()):
+    if can_store and (cv_uploads.is_generated() or not config.seed_file("cv.docx").exists()):
         try:  # Only a DOCX with recognisable sections can serve as document template.
             token = cv_uploads.stage(raw, filename, request.state.auth_session_id)["token"]
         except Exception as exc:

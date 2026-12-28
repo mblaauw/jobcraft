@@ -17,10 +17,12 @@
     {% if call.get('ref') %}<div><dt>Hoort bij</dt><dd><code>{{ call.ref }}</code></dd></div>{% endif %}
   </dl>
 </section>
-{% if not has_content %}
+{% if call.get("content_hidden") and own %}
+<p class="banner">{{ ui.icon('lock') }}<span>Dit logbestand bevat privétekst. Alleen het eigen account kan die zien als diagnose aanstaat.</span></p>
+{% elif not has_content and not call.get("content_hidden") %}
 <p class="banner">{{ ui.icon('lock') }}<span>Voor deze aanroep zijn alleen gebruiksgegevens bewaard.</span></p>
 {% elif not own %}
-<p class="banner">{{ ui.icon('lock') }}<span>De inhoud is privé. Die staat in het bestand van {{ ui.nl_date(day) }} op de server en is hier alleen zichtbaar voor het eigen account.</span></p>
+<p class="banner">{{ ui.icon('lock') }}<span>De inhoud is privé. Die staat in het bestand van {{ ui.nl_date(day) }} op de server en is hier alleen zichtbaar voor het eigen account als diagnose aanstaat.</span></p>
 {% else %}
 {% for message in call.input %}
 <section class="panel"><h2>Invoer: {{ {'system': 'instructies', 'user': 'opdracht', 'assistant': 'eerder antwoord'}.get(message.role, message.role) }}</h2><pre class="doc log-text" tabindex="0">{{ message.content }}</pre></section>

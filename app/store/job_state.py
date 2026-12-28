@@ -8,7 +8,7 @@ from collections.abc import Callable
 from .. import tenancy
 from .connection import connect, now
 from .job_events import _add as _add_event
-from .jobs import _job_select, import_source
+from .jobs import VISIBLE_SOURCE, _job_select, import_source
 
 
 def _set_job_state(con, job_id, **fields):
@@ -60,8 +60,9 @@ def update_job_signals(
 def get_job_travel(job_id: int, key: str) -> str | None:
     with connect() as con:
         row = con.execute(
-            "SELECT travel_json FROM job_states WHERE owner=? AND job_id=? AND travel_key=?",
-            (tenancy.user_id(), job_id, key),
+            "SELECT travel_json FROM job_states JOIN jobs ON jobs.id=job_id "
+            f"WHERE owner=? AND job_id=? AND travel_key=? AND {VISIBLE_SOURCE}",
+            (tenancy.user_id(), job_id, key, import_source()),
         ).fetchone()
     return row["travel_json"] if row else None
 
@@ -105,7 +106,7 @@ def light_job_states(*, changed: int | None = None) -> list:
     sql = (
         "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
         "status, vote, match_score, profile_hash, rank_score, signals_key FROM (" + _job_select() + ") "
-        "WHERE (source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)"
+        f"WHERE {VISIBLE_SOURCE}"
     )
     params = [tenancy.user_id(), import_source()]
     if changed is not None:
@@ -141,8 +142,8 @@ def list_votes() -> dict:
         rows = con.execute(
             "SELECT id,title,company,source_id,description,vote FROM ("
             + _job_select()
-            + ") WHERE vote IS NOT NULL AND vote != 0 ORDER BY id DESC",
-            (tenancy.user_id(),),
+            + f") WHERE vote != 0 AND {VISIBLE_SOURCE} ORDER BY id DESC",
+            (tenancy.user_id(), import_source()),
         ).fetchall()
     return {
         "up": [row for row in rows if row["vote"] > 0],
@@ -175,8 +176,8 @@ def restamp_verdicts(old_key: Callable[[sqlite3.Row], str], new_key: Callable[[s
     with connect() as con:
         rows = con.execute(
             "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
-            "profile_hash FROM (" + _job_select() + ") WHERE match_score IS NOT NULL",
-            (tenancy.user_id(),),
+            "profile_hash FROM (" + _job_select() + f") WHERE match_score IS NOT NULL AND {VISIBLE_SOURCE}",
+            (tenancy.user_id(), import_source()),
         ).fetchall()
         changed = [row for row in rows if row["profile_hash"] == old_key(row)]
         for row in changed:

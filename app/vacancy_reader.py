@@ -14,7 +14,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from . import application_plan, config, profile, runtime, store, tasks, tenancy, vacancy_text
+from . import (
+    application_plan,
+    config,
+    profile,
+    runtime,
+    store,
+    tasks,
+    tenancy,
+    vacancy_text,
+    workspace_paths,
+)
 from .ai_budget import budget_reached, display_limits
 from .document_content import _numbers
 from .runtime import get_manager
@@ -69,13 +79,16 @@ def _cache(job) -> Path:
     except (KeyError, IndexError):
         source = ""
     root = config.DATA_DIR
-    if source.startswith("import:"):
+    if source.lower().startswith("import:"):
         if source != store.import_source():
             raise ValueError("Reading belongs to another account")
         root = config.workspace_dir() / "jobs"
     inputs = [job["content_hash"], job["title"], job["company"]]
     digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
-    return root / "vacancy-readings" / f"{digest}.json"
+    path = root / "vacancy-readings" / f"{digest}.json"
+    if not workspace_paths.regular(path, missing_ok=True):
+        raise ValueError("Invalid cache path")
+    return path
 
 
 def load(job) -> dict | None:
@@ -83,7 +96,8 @@ def load(job) -> dict | None:
     if not content_hash.isalnum():
         return None
     try:
-        return json.loads(_cache(job).read_text())
+        data = json.loads(_cache(job).read_text())
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -97,8 +111,12 @@ def _save(job, reading: dict) -> None:
     path = _cache(job)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as output:
-        json.dump(reading, output, ensure_ascii=False)
-    os.replace(output.name, path)
+        try:
+            json.dump(reading, output, ensure_ascii=False)
+            output.close()
+            os.replace(output.name, path)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
 
 
 def _room_left() -> bool:
@@ -108,6 +126,10 @@ def _room_left() -> bool:
 
 
 def worth_reading(job) -> bool:
+    try:
+        _cache(job)
+    except ValueError:
+        return False
     return bool(
         getattr(runtime.manager, "client", None) is not None
         and (job["content_hash"] or "").isalnum()

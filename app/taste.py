@@ -27,7 +27,7 @@ POSITIVE_STATUSES = ("saved", "applied", "interview", "offer", "accepted")
 
 def wish_text(preferences: dict) -> str:
     tracks = preferences.get("tracks") or []
-    names = [str(track.get("label") or track.get("id") or "") for track in tracks]
+    names = [str(track.get("label") or track.get("name") or track.get("id") or "") for track in tracks]
     words = [str(word) for track in tracks for word in (track.get("keywords") or [])[:8]]
     likes = [str(item.get("tag") or "") for item in preferences.get("likes") or []]
     return ". ".join(part for part in (", ".join(names), ", ".join(words), ", ".join(likes)) if part.strip(", "))
@@ -38,13 +38,15 @@ def wish_vector(preferences: dict) -> np.ndarray | None:
     text = wish_text(preferences)
     if not text:
         return None
-    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    digest = hashlib.sha256((job_index.model_key() + text).encode()).hexdigest()
     try:
         stored = json.loads(store.meta_get(WISH_KEY) or "{}")
-    except ValueError:
-        stored = {}
-    if stored.get("digest") == digest and stored.get("vector"):
-        return np.asarray(stored["vector"], dtype=np.float32)
+        if isinstance(stored, dict) and stored.get("digest") == digest:
+            cached = np.asarray(stored.get("vector"), dtype=np.float32)
+            if cached.ndim == 1 and cached.size and np.isfinite(cached).all():
+                return cached
+    except (TypeError, ValueError, OverflowError):
+        pass
     if not job_index.model_available():
         return None  # The worker must embed the new wish before it can affect scores.
     vector = job_index.embed([text])[0]
@@ -85,8 +87,16 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
     if index is None:
         return {}
     ids, matrix = index
-    row_of = {int(job_id): row for row, job_id in enumerate(ids)}
-    present = [job for job in jobs if job["id"] in row_of]
+    if isinstance(index, job_index.Index):
+        row_of = index.rows
+        present = [
+            job for job in jobs if (row := row_of.get(job["id"])) is not None
+            and not (job["source_id"] or "").lower().startswith("import:")
+            and index.hashes[row] == (job["content_hash"] or "")
+        ]
+    else:
+        row_of = {int(job_id): row for row, job_id in enumerate(ids)}
+        present = [job for job in jobs if job["id"] in row_of]
     if not present:
         return {}
     indices = np.asarray([row_of[job["id"]] for job in present])

@@ -13,6 +13,7 @@ from .docs import template_count
 from .document_content import cv_lines, is_structured_cv, is_structured_letter, letter_lines
 from .util import now_iso, parse_json_object
 from .workflows import _budget_reached
+from .workspace_paths import document_file
 
 REWRITE_STYLES = {
     "korter": "Maak de tekst duidelijk korter en behoud de sterkste punten.",
@@ -151,14 +152,12 @@ def remove(job_id: int, document_id: int) -> str | None:
     if not row or row["job_id"] != job_id:
         return None
     store.delete_document(document_id)
-    root = config.jobs_dir().resolve()
-    for relative in (row["docx_path"], row["pdf_path"]):
-        if not relative:
+    for fmt in ("docx", "pdf"):
+        path = document_file(row[fmt + "_path"], fmt, missing_ok=True)
+        if path is None:
             continue
-        path = (config.DATA_DIR / relative).resolve()
-        if not path.is_relative_to(root):
-            continue
-        stem = path.with_suffix("")
-        for leftover in (path, stem.with_suffix(".json"), *path.parent.glob(f"{stem.name}-p*.png")):
-            leftover.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        path.with_suffix(".json").unlink(missing_ok=True)
+        for page in range(1, 5):
+            path.with_name(f"{path.stem}-p{page}.png").unlink(missing_ok=True)
     return row["kind"]

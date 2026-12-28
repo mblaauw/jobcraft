@@ -11,7 +11,8 @@ from zipfile import BadZipFile
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 
-from . import config, cv_templates, cv_text, docs, profile, store, tenancy
+from . import cv_templates, cv_text, docs, profile, store, tenancy
+from .workspace_paths import document_file
 
 SETTING = "cv_contact"
 SUGGESTED = "cv_contact_suggested"  # only prefill the contact editor
@@ -117,9 +118,9 @@ def key(contact: dict) -> str:
 
 def export_check(document) -> dict:
     """Preview the selected immutable version, never substitute today's address."""
-    path = (config.DATA_DIR / document["docx_path"]).resolve()
+    path = document_file(document["docx_path"], "docx")
     lines, margins = [], []
-    if path.is_file() and path.is_relative_to(config.jobs_dir().resolve()):
+    if path is not None:
         try:
             doc = Document(path)
             margins = cv_templates.margin_text(doc)

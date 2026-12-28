@@ -11,6 +11,8 @@ from pathlib import Path
 
 from . import account_lifecycle, config, store, tenancy
 from .auth.users import deactivation_problem
+from .publication import job_reference, published
+from .store.jobs import JOB_FIELDS, VISIBLE_SOURCE
 
 # Sign-in data is never part of an export.
 _NOT_EXPORTED = {"auth_sessions", "users"}
@@ -49,7 +51,7 @@ def _workspace() -> Path:
     return path
 
 
-def _export_files(archive: zipfile.ZipFile, owner: str) -> None:
+def _export_files(archive: zipfile.ZipFile, owner: str, documents: set[str]) -> None:
     if owner == tenancy.LEGACY_ID:
         workspace = config.DATA_DIR
         roots = [workspace / name for name in _LEGACY_FILES]
@@ -61,34 +63,60 @@ def _export_files(archive: zipfile.ZipFile, owner: str) -> None:
             continue
         for path in sorted(root.rglob("*")):
             relative = path.relative_to(workspace)
-            # Staged CVs contain session metadata. Only export published files.
-            if any(part.startswith(".") for part in relative.parts):
+            # Raw sidecars, orphaned previews and unassigned job folders are not evidence
+            # of ownership. Current document metadata is already in the database export.
+            if relative.parts[0] == "jobs" and path.relative_to(config.DATA_DIR).as_posix() not in documents:
                 continue
-            if not path.is_symlink() and path.is_file():
+            if not published(relative.parts, own_logs=True):
+                continue
+            if not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1:
                 archive.write(path, f"bestanden/{relative.as_posix()}")
 
 
 def export_zip() -> bytes:
     owner = tenancy.user_id()
     buffer = io.BytesIO()
+    documents = set()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         with store.connect() as con:
+            con.execute("BEGIN")
+            foreign = {row[0] for row in con.execute(
+                "SELECT id FROM jobs WHERE source_id LIKE 'import:%' AND source_id<>?", (store.import_source(owner),)
+            )}
             for table, column in _owned_tables(con):
                 if table in _NOT_EXPORTED:
                     continue
-                rows = con.execute(f'SELECT * FROM "{table}" WHERE "{column}"=?', (owner,)).fetchall()
+                sql = f'SELECT * FROM "{table}" WHERE "{column}"=?'
+                params = [owner]
+                if table in {"job_states", "documents", "feedback", "job_events"}:
+                    sql += f" AND (job_id IS NULL OR job_id IN (SELECT id FROM jobs WHERE {VISIBLE_SOURCE}))"
+                    params.append(store.import_source(owner))
+                elif table == "feedback_profiles":
+                    sql += " AND CASE WHEN json_valid(data_json) THEN json_extract(data_json,'$.public_corpus')=1 ELSE 0 END"
+                elif table == "user_meta":
+                    sql += " AND key NOT GLOB 'invite:*'"
+                    # Old ownership migrations copied shared metadata wholesale.
+                    sql += (" AND (key NOT GLOB 'job_facts:*' OR key IN "
+                            "(SELECT 'job_facts:'||id FROM jobs WHERE source_id=?))")
+                    params.append(store.import_source(owner))
+                rows = con.execute(sql, params).fetchall()
+                if table == "documents":
+                    documents = {row[field] for row in rows for field in ("docx_path", "pdf_path")
+                                 if row["job_id"] is not None and row[field]}
+                if table == "user_meta" and foreign:
+                    rows = [r for r in rows if job_reference(r["key"]) not in foreign]
                 archive.writestr(
                     f"gegevens/{table}.json",
                     json.dumps([dict(row) for row in rows], ensure_ascii=False, indent=2),
                 )
             imported = con.execute(
-                "SELECT * FROM jobs WHERE source_id=?", (store.import_source(owner),)
+                f"SELECT {','.join(JOB_FIELDS)} FROM jobs WHERE source_id=?", (store.import_source(owner),)
             ).fetchall()
             archive.writestr(
                 "gegevens/zelf_toegevoegde_vacatures.json",
                 json.dumps([dict(row) for row in imported], ensure_ascii=False, indent=2),
             )
-        _export_files(archive, owner)
+        _export_files(archive, owner, documents)
     return buffer.getvalue()
 
 

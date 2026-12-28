@@ -5,10 +5,17 @@ SQLite snapshot, checks the database, and includes the following published files
 
 - `users/` contains member workspaces.
 - `jobs/`, `templates/` and `profile/` belong to the original account.
-- `vacancy-readings/` and `sources.yaml` support the shared catalogue.
+- `sources.yaml` configures the shared catalogue.
 
-The archive omits links, hidden staging files, caches, the meaning index and
-`.env.local`. Keep the original account's external seed material and server
+New archives omit diagnostic and activity files, links, staging, failed AI
+replies, vacancy readings, preview PNGs, feedback files, the meaning index
+and `.env.local`. The copied database drops login sessions, invitations and
+token counts, then compacts free pages. Queued and running tasks are marked
+interrupted in the copy. Reconcile results and provider charges before
+manually starting a new request. An older archive can still replay paid work.
+Inspect it offline and resolve unfinished tasks before starting any services. Other historical account data remains.
+Use the [offline cleanup](privacy-migration.md) before restoring historical data.
+Older verified archives may still contain readings and active session records. Keep the original account's external seed material and server
 configuration separately. A database upgrade backup alone cannot restore documents.
 
 For each document in the database copy, the backup requires a Word file and any
@@ -58,8 +65,9 @@ For a live restore, stop writers first and retain the current folder.
 
     cd ~/apps/jobcraft
     docker compose -f compose.yaml -f deploy/compose.vps.yml stop app worker
-    mv data "data.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
-    mkdir -m 700 data && tar -xzf ../jobcraft-backups/<file>.tgz -C data
+    recovery=$(mktemp -d ../jobcraft-backups/rollback.XXXXXXXX) || exit 1
+    mv data "$recovery/data" || exit 1
+    mkdir -m 700 data && tar -xzf ../jobcraft-backups/<file>.tgz -C data || exit 1
     docker compose -f compose.yaml -f deploy/compose.vps.yml up -d
 
 Always pass both `-f` files so the app stays on the proxy network. The app rebuilds
