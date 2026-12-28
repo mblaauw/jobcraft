@@ -146,7 +146,9 @@ def test_truly_local_benchmark_builds_vectors_reuses_them_and_votes_without_touc
     assert on.returncode == 0, on.stderr
     result = json.loads(on.stdout)
     assert result["embeddings"] and result["dimensions"] == 3 and result["embedded_rows"] == 20
-    assert result["routed_rows"] == 20 and result["vote_post_ms"] > 0
+    assert result["routed_rows"] == result["worker_routes"] == 20 and result["vote_post_ms"] > 0
+    assert result["vote_worker_ms"] > 0 and result["before_worker_peak_mib"] <= result["peak_mib"]
+    assert len(result["final_ranks"]) == 64
     assert result["unchanged_index_ms"] > 0 and result["model_child_peak_mib"] > 0
     off = json.loads(_bench("--labels", "5").stdout)
     assert "embedded_rows" not in off and off["matches"] == result["matches"]
@@ -179,3 +181,79 @@ def test_embedding_normalization_is_offline_in_place_and_bounded(monkeypatch):
     assert sum(batches) == 5000 and max(batches) <= 2048
     assert not vectors[100].any()
     assert np.all(vectors[-1] == 0.5)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+@pytest.mark.parametrize("unigram", [True, False])
+def test_mapped_encoder_matches_model2vec_for_empty_unknown_truncated_and_batched_text(
+    tmp_path, monkeypatch, dtype, unigram
+):
+    import io
+
+    from model2vec import StaticModel
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    from app import embed_child
+
+    tokens = ["[UNK]", "groen", "analist", "x", "é"]
+    raw = (models.Unigram([(word, -1.0) for word in tokens], unk_id=0) if unigram else
+           models.WordLevel({word: i for i, word in enumerate(tokens)}, unk_token="[UNK]"))
+    tokenizer = Tokenizer(raw)
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    vectors = np.random.default_rng(42).normal(size=(len(tokens), 16)).astype(dtype)
+    StaticModel(vectors, tokenizer, normalize=True, max_length=4).save_pretrained(str(tmp_path))
+    standard = StaticModel.from_pretrained(str(tmp_path), force_download=False)
+    mapped = embed_child.load_model(tmp_path)
+    assert isinstance(mapped.embedding, np.memmap) and not mapped.embedding.flags.writeable
+    assert mapped.unk_token_id == standard.unk_token_id
+    assert mapped.median_token_length == standard.median_token_length
+    texts = ["", "onbekend", "groen analist", "é 🌳 groen", "x " * 22 + "groen"] * 3
+    monkeypatch.setattr(embed_child, "BATCH", 4)
+    calls, encode = [], mapped.encode
+
+    def track(items, **kwargs):
+        calls.append(len(items))
+        assert not kwargs["use_multiprocessing"]
+        return encode(items, **kwargs)
+
+    monkeypatch.setattr(mapped, "encode", track)
+    buffer = io.BytesIO()
+    embed_child.encode(mapped, texts, buffer)
+    assert calls == [4, 4, 4, 3]
+    buffer.seek(0)
+    actual = np.load(buffer, allow_pickle=False)
+    assert actual.dtype == np.float32
+    np.testing.assert_array_equal(actual, standard.encode(texts).astype(np.float32))
+
+
+def test_weighted_model_uses_standard_loader_and_vocab_mismatch_fails(tmp_path):
+    from model2vec import StaticModel
+    from safetensors.numpy import save_file
+    from tokenizers import Tokenizer, models
+
+    from app import embed_child
+
+    tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0, "title": 1}, unk_token="[UNK]"))
+    table = np.eye(2, dtype=np.float32)
+    StaticModel(table, tokenizer, weights=np.array([1., 0.5], dtype=np.float32)).save_pretrained(str(tmp_path))
+    assert type(embed_child.load_model(tmp_path)) is StaticModel
+    save_file({"embeddings": table[:1]}, str(tmp_path / "model.safetensors"))
+    with pytest.raises(ValueError, match="vocabulary"):
+        embed_child.load_model(tmp_path)
+    with pytest.raises(ValueError, match="local"):
+        embed_child.load_model(tmp_path / "missing")
+
+
+def test_index_stays_half_precision_without_changing_wish_or_neighbour_scores(world, monkeypatch):  # noqa: F811
+    ids = [add(f"Planner {i}", "project", i) for i in range(16)]
+    for i, job_id in enumerate(ids[:9]):
+        store.set_job_vote(job_id, 1 if i % 2 else -1)
+    job_index.refresh()
+    index = job_index.load()
+    assert index.vectors.dtype == np.float16
+    jobs = store.list_jobs_for_matching()
+    prefs = {"tracks": [{"name": "Planner"}]}
+    taste.wish_vector(prefs)
+    current = taste.scores(jobs, prefs, lambda _: False)
+    monkeypatch.setattr(job_index, "load", lambda: (index.ids, index.vectors.astype(np.float32)))
+    assert current == taste.scores(jobs, prefs, lambda _: False)

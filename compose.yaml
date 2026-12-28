@@ -46,7 +46,7 @@ services:
       - ./seed:/seed:ro
     restart: unless-stopped
     stop_grace_period: 60s
-    # 1.8 GB of this is the embedding model's short-lived child process (app/embed_child.py).
+    # Leave room for the model tokenizer and temporary batches during index refresh.
     mem_limit: 3072m
     cpus: 1.25
     logging:

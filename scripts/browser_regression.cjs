@@ -18,6 +18,7 @@ from app.util import now_local
 with tenancy.legacy_scope():
     profile.ensure_dirs()
     store.init_db()
+    store.WEB_WALK_LIMIT = 10  # exercise a large-catalogue vote while the worker is paused
     store.meta_set("start_finished_at", "2026-01-01")
     profile.write_profile("## Over mij\\nPlanner", "browser")
     for n, status in enumerate(["new"] * 8 + ["saved", "interview", "rejected", "ignored", "offer"]):
@@ -179,6 +180,7 @@ async function check(browser, baseURL, password) {
   await rows.first().locator(".vote-impact a").waitFor();
   await rows.first().locator(".vote-impact a").click();
   await page.locator(".vote-impact").filter({ hasText: "minstens 80" }).first().waitFor();
+  await page.locator('.jobs-insights [role="status"]').filter({ hasText: "worden bijgewerkt" }).waitFor();
 
   for (const [width, height] of [[375, 700], [390, 844], [1024, 768], [1440, 900]]) {
     await page.setViewportSize({ width, height });

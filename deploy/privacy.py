@@ -1,4 +1,4 @@
-"""Count privacy risks locally. Only --clean-copy writes a new, offline recovery archive."""
+"""Count privacy risks locally. Maintenance actions require an explicit offline option."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import stat
 import sys
 import tempfile
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app import runtime_lock, workspace_paths
@@ -35,6 +36,26 @@ _BLOCKERS = ("missing_original", "unknown_owners", "foreign_metadata", "unfinish
 _FACTS = """FROM meta m JOIN jobs j ON m.key='job_facts:'||j.id
            LEFT JOIN user_meta u ON u.key=m.key AND 'import:'||u.owner=j.source_id
            WHERE j.source_id LIKE 'import:%'"""
+
+
+def _stale_retry(con: sqlite3.Connection) -> int | None:
+    """Identify a dormant restart retry, never a new scan or a running handler."""
+    if con.execute("SELECT count(*) FROM tasks WHERE status IN ('queued','running')").fetchone()[0] != 1:
+        return None
+    row = con.execute("""
+        SELECT q.id FROM tasks q
+        WHERE q.kind='scan' AND q.owner IS NULL AND q.status='queued' AND q.attempts=1
+          AND q.dedupe_key='scan' AND q.payload_json='{}' AND q.started_at IS NULL
+          AND q.heartbeat_at IS NULL AND q.finished_at IS NULL AND q.error IS NULL AND q.result_json IS NULL
+          AND julianday(q.created_at) <= julianday('now','-30 days')
+          AND q.id=(SELECT max(id) FROM tasks)
+          AND EXISTS (
+              SELECT 1 FROM tasks t WHERE t.id<q.id AND t.status='interrupted' AND t.kind='scan'
+                AND t.owner IS NULL AND t.dedupe_key='scan' AND t.payload_json='{}' AND t.attempts=1
+                AND (julianday(q.created_at)-julianday(t.finished_at))*86400 BETWEEN 0 AND 1
+          )
+    """).fetchone()
+    return row[0] if row else None
 
 
 def _database(con: sqlite3.Connection) -> dict:
@@ -76,6 +97,7 @@ def _database(con: sqlite3.Connection) -> dict:
                          for table in ("job_states", "documents", "feedback", "job_events")),
         task_diagnostics=scalar("SELECT count(*) FROM tasks WHERE status NOT IN ('queued','running') "
                                 "AND (error IS NOT NULL OR result_json IS NOT NULL OR payload_json<>'{}')"),
+        stale_scan_retries=int(_stale_retry(con) is not None),
         unfinished_tasks=scalar("SELECT count(*) FROM tasks WHERE status IN ('queued','running')"),
         session_records=scalar("SELECT count(*) FROM auth_sessions"),
         invitation_records=scalar("SELECT count(*) FROM meta WHERE key GLOB 'invite:*'"),
@@ -218,11 +240,8 @@ def _migrate(con: sqlite3.Connection, root: Path) -> None:
         raise ValueError("invalid migrated references")
 
 
-def clean_copy(root: Path, output: Path) -> dict:
-    root = _root(root)
-    parent = _root(output.parent)
-    if parent.is_relative_to(root) or output.suffix != ".tgz" or output.exists() or output.is_symlink():
-        raise ValueError("use a new archive outside the data folder")
+@contextmanager
+def _offline(root: Path):
     for name in (*runtime_lock.LOCK_FILES.values(), "app.db", "app.db-wal", "app.db-shm", "app.db-journal"):
         path = root / name
         if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
@@ -230,11 +249,45 @@ def clean_copy(root: Path, output: Path) -> dict:
     with runtime_lock.exclusive_data_dir(root):
         if any(not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 for _, s in _files(root)):
             raise ValueError("links or special files require review")
-        with tempfile.TemporaryDirectory(dir=parent, prefix=".migration-") as work:
-            made = backup.backup(root, Path(work), "migration", 1, prepare=lambda con: _migrate(con, root))
-            verified = backup.verify(made)
-            os.link(made, output)  # publish without replacing even a concurrently created file
-            return verified
+        yield
+
+
+def cancel_stale_scan_retry(root: Path) -> None:
+    """Cancel only an identifiable abandoned shared retry. Keep both history rows."""
+    root = _root(root)
+    with _offline(root), closing(sqlite3.connect(
+        (root / "app.db").as_uri() + "?mode=rw", uri=True, timeout=0
+    )) as con, con:
+        con.execute("PRAGMA trusted_schema=OFF")
+        con.execute("PRAGMA foreign_keys=ON")
+        con.execute("BEGIN IMMEDIATE")
+        if (con.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('tasks','meta')").fetchone()
+                or con.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                or con.execute("PRAGMA foreign_key_check").fetchone()):
+            raise ValueError("unexpected database structure")
+        risk = _database(con)
+        if risk.get("unsupported") or any(risk[k] for k in _BLOCKERS if k != "unfinished_tasks"):
+            raise ValueError("unsafe workspace")
+        task = _stale_retry(con)
+        if task is None:
+            raise ValueError("no unambiguous stale scan retry")
+        changed = con.execute("UPDATE tasks SET status='cancelled',finished_at=? WHERE id=? AND status='queued'",
+                              (datetime.now(UTC).isoformat(), task))
+        if changed.rowcount != 1:
+            raise ValueError("queue changed")
+        con.execute("UPDATE meta SET value='interrupted' WHERE key='scan_status' AND value='running'")
+
+
+def clean_copy(root: Path, output: Path) -> dict:
+    root = _root(root)
+    parent = _root(output.parent)
+    if parent.is_relative_to(root) or output.suffix != ".tgz" or output.exists() or output.is_symlink():
+        raise ValueError("use a new archive outside the data folder")
+    with _offline(root), tempfile.TemporaryDirectory(dir=parent, prefix=".migration-") as work:
+        made = backup.backup(root, Path(work), "migration", 1, prepare=lambda con: _migrate(con, root))
+        verified = backup.verify(made)
+        os.link(made, output)  # publish without replacing even a concurrently created file
+        return verified
 
 
 def main(argv=None) -> int:
@@ -243,13 +296,19 @@ def main(argv=None) -> int:
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--seed", type=Path)
     parser.add_argument("--check-text", action="store_true", help="Compare private profile lines with trusted local outputs")
-    parser.add_argument("--clean-copy", type=Path, metavar="NEW.tgz")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--clean-copy", type=Path, metavar="NEW.tgz")
+    action.add_argument("--cancel-stale-scan-retry", action="store_true",
+                        help="Offline only. Cancel a lone, unstarted shared scan retry older than 30 days in place")
     args = parser.parse_args(argv)
     try:
         report = {name: inventory(root, check_text=args.check_text and name != "seed") for name, root in (
             ("data", args.data), ("runtime", args.runtime), ("seed", args.seed)
         ) if root is not None}
         print(json.dumps(report, sort_keys=True))
+        if args.cancel_stale_scan_retry:
+            cancel_stale_scan_retry(args.data)
+            print(json.dumps({"cancelled_stale_scan_retries": 1}))
         if args.clean_copy:
             print(json.dumps({"verified": clean_copy(args.data, args.clean_copy)}))
         return 0

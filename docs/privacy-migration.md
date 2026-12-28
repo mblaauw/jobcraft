@@ -32,6 +32,29 @@ archives without extracting them. Do not start workers against old backups.
   downloads, provider archives and most database payloads are outside the test.
   Use this option only on trusted local files.
 
+## Resolve an abandoned shared scan retry
+
+An interrupted scan can leave one automatic retry waiting when a worker
+never comes back. The default report counts it under `stale_scan_retries`
+only if the retry is the newest task, at least 30 days old, and the sole
+unfinished item. Both scan records must be shared, with the original dedupe
+key, empty payloads and one attempt. The retry must have been created within
+one second of the interruption and have no start, heartbeat, result or error.
+
+If the retry is obsolete, stop all writers and use this separate command.
+
+```sh
+uv run python -m deploy.privacy --data data --cancel-stale-scan-retry
+uv run python -m deploy.privacy --data data
+```
+
+This changes the original queue. Both role locks, a SQLite write transaction,
+integrity and ownership checks protect the update. It marks the retry cancelled,
+keeps both records and clears a stuck running indicator. No scan or provider
+runs. Use the normal scan control later to request new work if needed.
+For any other unfinished task, inspect it in the application and let valid
+work finish. Clean copies still require an idle queue.
+
 ## Produce a clean copy
 
 1. Preserve an independent rollback copy of the full workspace, seed material

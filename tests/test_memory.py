@@ -146,7 +146,7 @@ def test_a_rerank_lets_its_first_copy_go_before_the_routed_pass(monkeypatch):
     monkeypatch.setattr(ranking, "_current_digest", lambda prefs: "d")
     monkeypatch.setattr(ranking, "refresh_travel", lambda: 0)
     monkeypatch.setattr(ranking.store, "list_jobs_for_matching", listing)
-    monkeypatch.setattr(ranking.store, "set_rank_scores", lambda scores: None)
+    monkeypatch.setattr(ranking.store, "set_rank_scores", lambda scores, **kwargs: True)
     monkeypatch.setattr(ranking.store, "meta_set", lambda key, value: None)
     monkeypatch.setattr(ranking, "fit_calibration", lambda jobs, digest, signal_digest: (1.0, 0.0))
     monkeypatch.setattr(ranking.taste, "scores", lambda *args: {})

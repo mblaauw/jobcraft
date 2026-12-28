@@ -1,8 +1,7 @@
 """Deterministic ranking on top of the rule score, System One signals and votes.
 
-The important property: this module can re-rank every job in milliseconds, so a
-vote never invalidates an expensive verdict. Feedback only moves the rule score;
-the Jev/LLM verdicts stay cached.
+A vote changes the deterministic score immediately. The worker applies feedback
+and semantic neighbours across large catalogues. Provider verdicts stay cached.
 """
 
 from __future__ import annotations
@@ -32,35 +31,11 @@ from .scoring.signals import prepare_travel
 from .scoring.signals import refresh_travel as refresh_travel
 from .scoring.signals import signals_of as signals_of
 from .scoring.signals import travel_of as travel_of
-from .scoring.weights import read_weights
+from .scoring.weights import blend, read_weights
+from .store import job_state
 from .store.job_walk import matching_batches, ranking_inputs, save_rank_markers
 
 PARTS_KEY = "rank_parts"
-
-
-def blend(
-    rule: float,
-    fit: float | None,
-    llm: float | None,
-    taste_score: float | None,
-    vote: int,
-    weights=None,
-) -> float:
-    """Renormalized weights, so a missing part does not distort the rest; your own vote wins."""
-    weights = weights or read_weights()
-    components: list[tuple[float, float]] = [(weights.rule, rule)]
-    for weight, value in ((weights.fit, fit), (weights.llm, llm), (weights.taste, taste_score)):
-        if value is not None:
-            components.append((weight, value))
-    scale = max(weight for weight, _ in components)  # huge weights must not overflow
-    components = [(weight / scale, value) for weight, value in components] if scale else []
-    total = sum(weight for weight, _ in components)
-    rank = sum(weight * value for weight, value in components) / total if total else rule
-    if vote < 0:
-        rank = min(rank, 10.0)
-    elif vote > 0:
-        rank = max(rank, 80.0)
-    return round(max(0.0, min(100.0, rank)), 1)
 
 
 def rank_for(
@@ -91,13 +66,26 @@ def rank_for(
     }
 
 
-def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
-    """Re-rank everything at once without the slow parts: those were stored by the last full pass.
+def immediate_score(job) -> float:
+    """Provisional score from this row alone. Only the worker compares the full catalogue."""
+    prefs = profile.read_preferences()
+    signals = current_signals(job, systemone.signals_digest(preferences=prefs)) if job["typed_signals"] else None
+    digest = _current_digest(prefs) if job["match_score"] is not None else None
+    score, _ = rank_for(job, prefs, {}, signals, digest)
+    return score
 
-    A vacancy the last full pass did not see (new since then, or older than the newest
-    MATCHING_LIMIT) needs that pass again. A request queues it for the worker: at 25,000
-    vacancies it takes half a minute and more memory than the web process has. Worker
-    tasks that route on the fresh rank right after pass ``full_pass_here``."""
+
+def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
+    """Reblend small selections immediately. For large ones update a single vacancy
+    and queue the full comparison. Worker tasks that route on fresh rank pass ``full_pass_here``."""
+    revision = feedback.revision()
+    if not full_pass_here and job_state.large_catalogue(store.WEB_WALK_LIMIT):
+        job = store.get_job(job_id)
+        if job:
+            store.set_rank_scores({job_id: immediate_score(job)}, revision=revision)
+            owner = tenancy.user_id()
+            tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
+        return
     try:
         parts = {int(key): value for key, value in json.loads(store.meta_get(PARTS_KEY) or "{}").items()}
     except ValueError:
@@ -115,7 +103,7 @@ def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
     jobs = [row for row in store.light_job_states(changed=job_id if local else None) if row["id"] in parts]
     prefs = profile.read_preferences()
     signal_digest = systemone.signals_digest(preferences=prefs)
-    tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest))
+    tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest), full_pass_here)
     weights = read_weights()
     scores = {}
     markers = {}
@@ -139,7 +127,8 @@ def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
             markers[job["id"]] = rank_marker(job, score, digest, signal_digest)
         if score != job["rank_score"]:
             scores[job["id"]] = score
-    store.set_rank_scores(scores)
+    if not store.set_rank_scores(scores, revision=revision):
+        return
     save_rank_markers(markers)
     if pending and job_id in parts:
         owner = tenancy.user_id()
@@ -183,7 +172,10 @@ def rerank_all(
     caller that routes itself right after passes ``route=False`` to spare a second walk."""
     if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
         return 0
+    revision = feedback.revision()
     prefs = preferences if preferences is not None else profile.read_preferences()
+    if feedback_data is not None and feedback_data.get("revision", revision) != revision:
+        feedback_data = None  # a match round may predate a vote made while the provider ran
     data = feedback_data if feedback_data is not None else feedback.load()
     digest = digest or _current_digest(prefs)
     with memory.catalogue(), geo.remembered_home():
@@ -208,11 +200,12 @@ def rerank_all(
                     markers[job["id"]] = rank_marker(job, rank, digest, signal_digest)
                 scores[job["id"]] = rank
                 parts[job["id"]] = [detail["rule"], detail["fit"], detail["llm"]]
+        if not store.set_rank_scores(scores, revision=revision):
+            return 0
         store.meta_set(
             "fit_calibration",
             json.dumps({"slope": calibration[0], "intercept": calibration[1]}),
         )
-        store.set_rank_scores(scores)
         save_rank_markers(markers)
         store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
         store.meta_set("rank_has_taste", "1" if tastes else "0")

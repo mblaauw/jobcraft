@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import resource
@@ -54,6 +55,7 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
         profile,
         ranking,
         store,
+        tasks,
         taste,
         tenancy,
     )
@@ -70,6 +72,8 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
             result = call()
             elapsed.append(1000 * (time.perf_counter() - before))
         report[label + "_ms"] = round(statistics.median(elapsed), 1)
+        if label == "vote_post":
+            report["slowest_vote_post_ms"] = round(max(elapsed), 1)
         return result
 
     def csrf(response):
@@ -141,8 +145,31 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
                 raise RuntimeError("Vote request failed")
 
         timed("vote_post", post_vote)
-        if store.get_job(1)["vote"] != (1 if repeat % 2 == 0 else -1):
-            raise RuntimeError("Vote did not persist")
+        def check_vote():
+            job = store.get_job(1)
+            vote = 1 if repeat % 2 == 0 else -1
+            if job["vote"] != vote or (job["rank_score"] < 80 if vote > 0 else job["rank_score"] > 10):
+                raise RuntimeError("Vote or score did not persist")
+
+        check_vote()
+        owner = tenancy.user_id()
+        rerank = tasks.latest("rerank", owner=owner)
+        if tasks.open_count() != 1 or not rerank or rerank["status"] != "queued":
+            raise RuntimeError("Expected one queued rerank")
+        report["before_worker_peak_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 1)
+        os.environ["APP_ROLE"] = "worker"
+        timed("vote_worker", lambda: tasks.run_one(resolve_owner=lambda user: {"id": user}), 1)
+        if tasks.open_count() or tasks.get(rerank["id"], owner=owner)["status"] != "done":
+            raise RuntimeError("Vote did not reach a completed rerank")
+        report["worker_routes"] = sum(json.loads(store.meta_get("route_counts")).values())
+        check_vote()
+        if report["worker_routes"] != report["full_rank_rows"]:
+            raise RuntimeError("Incomplete worker rerank")
+        ranks = hashlib.sha256()
+        with store.connect() as con:
+            for row in con.execute("SELECT job_id,rank_score FROM job_states WHERE owner=? ORDER BY job_id", (owner,)):
+                ranks.update(f"{row[0]}={row[1]}\n".encode())
+        report["final_ranks"] = ranks.hexdigest()
         client.close()
     report["peak_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 1)
     return report

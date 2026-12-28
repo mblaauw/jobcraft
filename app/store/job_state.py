@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 
@@ -87,18 +88,24 @@ def set_job_travels(entries: dict[int, tuple[str, str]]) -> None:
         )
 
 
-def set_rank_scores(scores: dict[int, float]) -> None:
+def set_rank_scores(scores: dict[int, float], *, revision: str | None = None) -> bool:
     """Persist deterministic rank scores for many jobs in one transaction."""
-    if not scores:
-        return
     with connect() as con:
         owner = tenancy.user_id()
+        if revision is not None:
+            # A vote committed while this pass was computing has its own follow-up.
+            # Do not let the older snapshot override the new vote in the meantime.
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT value FROM user_meta WHERE owner=? AND key='feedback_revision'", (owner,)).fetchone()
+            if (row[0] if row else "0") != revision:
+                return False
         con.executemany(
             "INSERT INTO job_states(owner,job_id,rank_score) VALUES(?,?,?) "
             "ON CONFLICT(owner,job_id) DO UPDATE SET rank_score=excluded.rank_score "
             "WHERE rank_score IS NOT excluded.rank_score",
             ((owner, job_id, score) for job_id, score in scores.items()),
         )
+    return True
 
 
 def light_job_states(*, changed: int | None = None) -> list:
@@ -122,18 +129,69 @@ def light_job_states(*, changed: int | None = None) -> list:
 def set_job_vote(job_id: int, vote: int) -> None:
     """Store the account's up/down vote (1, -1 or 0) plus a learning event."""
     with connect() as con:
-        _set_job_state(con, job_id, vote=vote)
-        # A reason explains only the previous negative vote. Keep the historical
-        # pre-answer rank and event log when a vote is changed or cleared.
-        con.execute(
-            "UPDATE user_meta SET value=json_remove(value,'$.reason','$.reason_at') "
-            "WHERE owner=? AND key=? AND json_valid(value)",
-            (tenancy.user_id(), f"judgement:{job_id}"),
-        )
-        con.execute(
-            "INSERT INTO feedback(job_id, vote, created_at,owner) VALUES (?,?,?,?)",
-            (job_id, vote, now(), tenancy.user_id()),
-        )
+        record_vote(con, job_id, vote)
+
+
+def record_vote(con: sqlite3.Connection, job_id: int, vote: int, *, rank: float | None = None) -> None:
+    con.execute("BEGIN IMMEDIATE")
+    if not con.execute(f"SELECT 1 FROM jobs WHERE id=? AND {VISIBLE_SOURCE}", (job_id, import_source())).fetchone():
+        raise ValueError("unavailable vacancy")
+    fields = {"vote": vote}
+    if rank is not None:
+        fields["rank_score"] = rank
+    _set_job_state(con, job_id, **fields)
+    bump_feedback(con)
+    # A reason explains only the previous negative vote. Keep the historical
+    # pre-answer rank and event log when a vote is changed or cleared.
+    con.execute(
+        "UPDATE user_meta SET value=json_remove(value,'$.reason','$.reason_at') "
+        "WHERE owner=? AND key=? AND json_valid(value)",
+        (tenancy.user_id(), f"judgement:{job_id}"),
+    )
+    con.execute(
+        "INSERT INTO feedback(job_id, vote, created_at,owner) VALUES (?,?,?,?)",
+        (job_id, vote, now(), tenancy.user_id()),
+    )
+
+
+def record_reason(con: sqlite3.Connection, job_id: int, reason: str) -> bool:
+    """Check the current vote under the write lock so a late reason cannot undo a clear."""
+    owner, key = tenancy.user_id(), f"judgement:{job_id}"
+    con.execute("BEGIN IMMEDIATE")
+    row = con.execute(
+        f"SELECT 1 FROM ({_job_select()}) WHERE id=? AND {VISIBLE_SOURCE} AND (vote<0 OR status='ignored')",
+        (owner, job_id, import_source()),
+    ).fetchone()
+    if not row:
+        return False
+    stored = con.execute("SELECT value FROM user_meta WHERE owner=? AND key=?", (owner, key)).fetchone()
+    try:
+        record = json.loads(stored[0]) if stored else {}
+    except (ValueError, TypeError):
+        record = {}
+    if not isinstance(record, dict):
+        record = {}
+    record.update(reason=reason, reason_at=now())
+    con.execute("INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES (?,?,?)",
+                (owner, key, json.dumps(record)))
+    bump_feedback(con)
+    _add_event(con, job_id, "reason", reason)
+    return True
+
+
+def bump_feedback(con: sqlite3.Connection) -> None:
+    con.execute(
+        "INSERT INTO user_meta(owner,key,value) VALUES(?,'feedback_revision','1') "
+        "ON CONFLICT(owner,key) DO UPDATE SET value=value+1", (tenancy.user_id(),)
+    )
+
+
+def large_catalogue(limit: int) -> bool:
+    """Bound the probe even when the last ranking is missing or partial."""
+    with connect() as con:
+        return con.execute(
+            f"SELECT 1 FROM jobs WHERE {VISIBLE_SOURCE} LIMIT 1 OFFSET ?", (import_source(), limit)
+        ).fetchone() is not None
 
 
 def list_votes() -> dict:

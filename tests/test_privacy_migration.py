@@ -276,3 +276,71 @@ def test_online_backup_never_replays_potentially_charged_work(historical, tmp_pa
         assert con.execute("SELECT status FROM tasks WHERE kind='match'").fetchone()[0] == "interrupted"
     with store.connect() as con:
         assert con.execute("SELECT status FROM tasks WHERE kind='match'").fetchone()[0] == status
+
+
+def _retry():
+    with store.connect() as con:
+        con.execute("INSERT OR REPLACE INTO meta VALUES('scan_status','running')")
+        con.execute("INSERT INTO tasks(kind,status,attempts,dedupe_key,created_at,finished_at) "
+                    "VALUES('scan','interrupted',1,'scan','2001-02-01','2001-02-02')")
+        con.execute("INSERT INTO tasks(kind,status,attempts,dedupe_key,created_at) "
+                    "VALUES('scan','queued',1,'scan','2001-02-02')")
+
+
+def test_offline_retry_cleanup_is_explicit_keeps_history_and_unblocks_migration(historical, tmp_path, capsys):
+    _retry()
+    args = ["--data", str(historical)]
+    assert privacy.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["database"]["stale_scan_retries"] == 1
+    with pytest.raises(ValueError):
+        privacy.clean_copy(historical, tmp_path / "blocked.tgz")
+    assert privacy.main([*args, "--cancel-stale-scan-retry"]) == 0
+    out = capsys.readouterr().out
+    assert SECRET not in out and "member" not in out
+    with store.connect() as con:
+        assert [r[0] for r in con.execute("SELECT status FROM tasks WHERE kind='scan' ORDER BY id")] == [
+            "done", "interrupted", "cancelled",
+        ]
+        assert con.execute("SELECT finished_at FROM tasks WHERE status='cancelled'").fetchone()[0]
+        assert con.execute("SELECT value FROM meta WHERE key='scan_status'").fetchone()[0] == "interrupted"
+        assert not privacy._database(con)["unfinished_tasks"]
+    assert privacy.main([*args, "--cancel-stale-scan-retry"]) == 1
+    assert privacy.clean_copy(historical, tmp_path / "ok.tgz")["documents"] == 2
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE tasks SET status='running' WHERE status='queued'",
+    "UPDATE tasks SET kind='match' WHERE status='queued'",
+    "UPDATE tasks SET owner='member' WHERE status='queued'",
+    "UPDATE tasks SET attempts=0 WHERE status='queued'",
+    "UPDATE tasks SET dedupe_key='other' WHERE status='queued'",
+    "UPDATE tasks SET payload_json='private' WHERE status='queued'",
+    "UPDATE tasks SET started_at='then' WHERE status='queued'",
+    "UPDATE tasks SET heartbeat_at='then' WHERE status='queued'",
+    "UPDATE tasks SET finished_at='then' WHERE status='queued'",
+    "UPDATE tasks SET error='then' WHERE status='queued'",
+    "UPDATE tasks SET created_at='bad' WHERE status='queued'",
+    "UPDATE tasks SET finished_at='2001-01-01' WHERE status='interrupted'",
+    "UPDATE tasks SET status='done' WHERE status='interrupted'",
+    "UPDATE tasks SET created_at=datetime('now'),finished_at=CASE WHEN status='interrupted' THEN datetime('now') END",
+    "INSERT INTO tasks(kind,status,created_at) VALUES('match','running','then')",
+    "INSERT INTO tasks(kind,status,created_at) VALUES('document','queued','then')",
+    "INSERT INTO tasks(kind,status,created_at) VALUES('rerank','done','then')",
+    "CREATE TRIGGER unexpected AFTER UPDATE ON tasks BEGIN DELETE FROM tasks; END",
+    "PRAGMA user_version=11",
+    "web", "worker", "link",
+])
+def test_retry_cleanup_refuses_ambiguous_live_or_non_scan_work(historical, change, tmp_path):
+    from contextlib import nullcontext
+
+    _retry()
+    if change == "link":
+        (historical / "alias").symlink_to(tmp_path)
+    elif change not in runtime_lock.LOCK_FILES:
+        with store.connect() as con:
+            con.execute(change)
+    locks = runtime_lock.exclusive_data_dir(historical, change) if change in runtime_lock.LOCK_FILES else nullcontext()
+    before = config.DB_PATH.read_bytes()
+    with locks, pytest.raises((ValueError, RuntimeError)):
+        privacy.cancel_stale_scan_retry(historical)
+    assert config.DB_PATH.read_bytes() == before

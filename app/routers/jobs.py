@@ -53,6 +53,17 @@ log = logging.getLogger("jobcraft")
 router = APIRouter(dependencies=[Depends(require_user)])
 
 
+def _list_feedback() -> dict:
+    """A manual refresh can beat the worker. Never rebuild voted texts on that read."""
+    version = feedback.revision()
+    owner = tenancy.user_id()
+    if version != "0" and tasks.waiting("rerank", owner, f"rerank:{owner}"):
+        cached = store.get_feedback_profile()
+        if not isinstance(cached, dict) or cached.get("revision") != version:
+            return {"pending": True}
+    return feedback.load()
+
+
 @router.get("/jobs", response_class=HTMLResponse)
 def jobs_page(
     request: Request,
@@ -207,7 +218,7 @@ def jobs_page(
             "scan_status": store.meta_get("scan_status", "idle"),
             "match_status": store.meta_get("match_status", "idle"),
             "match_summary": summary,
-            "feedback": feedback.load(),
+            "feedback": _list_feedback(),
             "geo_home": geo_home,
             "queue": ranking.queue_depth(digest, compute=False),
             "return_to": return_to,
@@ -346,14 +357,11 @@ def download_document(request: Request, job_id: int, document_id: int, fmt: str,
 
 @router.post("/jobs/{job_id}/vote")
 def job_vote(job_id: int, vote: str = Form(...), url: str = Form("/jobs", alias="next")):
-    job = store.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="unknown job")
     value = {"up": 1, "down": -1, "clear": 0}.get(vote)
     if value is None:
         raise HTTPException(status_code=400, detail="unknown vote")
-    store.set_job_vote(job_id, value)
-    judgements.learn(job_id)
+    if not judgements.vote_on(job_id, value):
+        raise HTTPException(status_code=404, detail="unknown job")
     return RedirectResponse(url=_with_done(_jobs_return_target(url), job_id, vote), status_code=303)
 
 

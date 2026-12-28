@@ -33,7 +33,7 @@ def wish_text(preferences: dict) -> str:
     return ". ".join(part for part in (", ".join(names), ", ".join(words), ", ".join(likes)) if part.strip(", "))
 
 
-def wish_vector(preferences: dict) -> np.ndarray | None:
+def wish_vector(preferences: dict, *, create: bool = True) -> np.ndarray | None:
     """Stored per account; only the worker (which has the model) can make a new one."""
     text = wish_text(preferences)
     if not text:
@@ -47,7 +47,7 @@ def wish_vector(preferences: dict) -> np.ndarray | None:
                 return cached
     except (TypeError, ValueError, OverflowError):
         pass
-    if not job_index.model_available():
+    if not create or not job_index.model_available():
         return None  # The worker must embed the new wish before it can affect scores.
     vector = job_index.embed([text])[0]
     store.meta_set(WISH_KEY, json.dumps({"digest": digest, "vector": [round(float(x), 5) for x in vector]}))
@@ -81,7 +81,7 @@ def _percentile(values: np.ndarray) -> np.ndarray:
     return midpoints[inverse] / (len(values) - 1) * 100.0
 
 
-def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
+def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[int, float]:
     """Taste per job id, 0-100; empty when there is no index yet."""
     index = job_index.load()
     if index is None:
@@ -102,12 +102,12 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
     indices = np.asarray([row_of[job["id"]] for job in present])
     parts: list[tuple[float, np.ndarray]] = []
 
-    wish = wish_vector(preferences)
+    wish = wish_vector(preferences) if create_wish else wish_vector(preferences, create=False)
     if wish is not None and wish.shape[0] == matrix.shape[1]:
         affinity = np.empty(len(present), dtype=np.float32)
         for start in range(0, len(present), ROWS_AT_ONCE):
             part = slice(start, start + ROWS_AT_ONCE)
-            affinity[part] = matrix[indices[part]] @ wish
+            affinity[part] = matrix[indices[part]].astype(np.float32, copy=False) @ wish
         parts.append((0.4, _percentile(affinity)))
 
     reasons = feedback.negative_reasons()
@@ -120,7 +120,7 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
         values = np.asarray([found[0] for _, found in labelled], dtype=np.float32)
         weights = np.asarray([found[1] for _, found in labelled], dtype=np.float32)
         k = min(NEIGHBOURS, len(positions) - 1)
-        judged = matrix[indices[positions]]
+        judged = matrix[indices[positions]].astype(np.float32, copy=False)
         neighbours = np.empty(len(present), dtype=np.float32)
         # In pieces: every vacancy against every judgement at once is a table of catalogue x
         # judgements, 580 MB and four seconds at 1,500 judgements, inside the web process
@@ -128,7 +128,7 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
         batch = min(ROWS_AT_ONCE, max(1, MAX_SIMILARITIES // len(positions)))
         for start in range(0, len(present), batch):
             stop = min(start + batch, len(present))
-            similarity = matrix[indices[start:stop]] @ judged.T
+            similarity = matrix[indices[start:stop]].astype(np.float32, copy=False) @ judged.T
             own = np.nonzero((positions >= start) & (positions < stop))[0]
             similarity[positions[own] - start, own] = -np.inf  # nobody is their own neighbour
             nearest = np.argpartition(-similarity, k - 1, axis=1)[:, :k].copy()

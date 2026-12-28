@@ -29,3 +29,28 @@ def read_weights() -> Weights:
             for key in ("rule", "fit", "llm", "taste")
         }
     )
+
+
+def blend(
+    rule: float,
+    fit: float | None,
+    llm: float | None,
+    taste_score: float | None,
+    vote: int,
+    weights: Weights | None = None,
+) -> float:
+    """Renormalized weights, so a missing part does not distort the rest; your own vote wins."""
+    weights = weights or read_weights()
+    components: list[tuple[float, float]] = [(weights.rule, rule)]
+    for weight, value in ((weights.fit, fit), (weights.llm, llm), (weights.taste, taste_score)):
+        if value is not None:
+            components.append((weight, value))
+    scale = max(weight for weight, _ in components)  # huge weights must not overflow
+    components = [(weight / scale, value) for weight, value in components] if scale else []
+    total = sum(weight for weight, _ in components)
+    rank = sum(weight * value for weight, value in components) / total if total else rule
+    if vote < 0:
+        rank = min(rank, 10.0)
+    elif vote > 0:
+        rank = max(rank, 80.0)
+    return round(max(0.0, min(100.0, rank)), 1)

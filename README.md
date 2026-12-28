@@ -74,6 +74,12 @@ worker turns new public vacancies into vectors with a static model2vec model on 
 the words that set it apart. `taste.py` scores each vacancy by closeness to the
 functions sought and to the vacancies the account voted on, saved, ignored or had
 judged by the AI. Votes trigger a local rerank without a new provider judgement.
+Above the web limit (400 visible vacancies), the click saves the vote, a
+provisional score for that vacancy and the request to rerank in one transaction.
+The provisional score uses rules and current assessments. The worker applies
+feedback, calibration and semantic neighbours to the full selection. Repeated
+votes share one queued pass, with one follow-up if votes arrive during a pass.
+Smaller selections also reblend immediately using cached vectors.
 Private imports stay out of shared token statistics and embeddings. On upgrade,
 the worker rebuilds the public index when a local model is available. The old
 index and old vacancy reading files are ignored. They can still contain material
@@ -211,7 +217,9 @@ Add `--route` to include the worker's route decisions and event history.
 Use `--labels 1500` for a mixed catalogue with historical votes. Run once with
 and once without `--model /path/to/potion-multilingual-128M`. This requires a
 local model2vec directory. The script reports cold index and wish builds,
-unchanged refresh, peak child RSS and a median HTTP vote including feedback.
+unchanged refresh, peak child RSS and median vote POST time. The benchmark
+then runs the queued worker pass separately and reports its duration, route
+count and a digest of the final scores for cross-revision comparisons.
 The CLI will fail if the requested model or embeddings are unavailable.
 See [the implementation plan](plan.md) for before-and-after measurements and tests.
 

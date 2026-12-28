@@ -211,7 +211,9 @@
 {% if pages > 1 %}<nav class="pager jobs-pager" aria-label="Paginering">{% if page > 1 %}<a class="button" href="{{ pager_base }}&amp;page={{ page - 1 }}">{{ ui.icon('arrow-left') }}Vorige</a>{% endif %}<span>Pagina {{ page }} van {{ pages }} · {{ total_filtered }} vacatures</span>{% if page < pages %}<a class="button" href="{{ pager_base }}&amp;page={{ page + 1 }}">Volgende</a>{% endif %}</nav>{% endif %}
 
 <div class="jobs-insights">
-  {% if feedback.counts.up or feedback.counts.down %}
+  {% if feedback.pending %}
+  <p role="status">Je stem is opgeslagen. De scores en de woorden die je vaak kiest, worden bijgewerkt.</p>
+  {% elif feedback.counts.up or feedback.counts.down %}
   <details class="card disclosure jobs-signals"><summary><span>Wat we leren van je stemmen <span class="muted small">{{ feedback.counts.up }} interessant · {{ feedback.counts.down }} minder passend</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <div class="jobs-signals-rows">
       <p><span class="jobs-signals-label">Vaker gekozen</span>{% for item in feedback.get('liked_keywords', [])[:10] %}<span class="chip chip-ok">{{ item.keyword }}</span>{% else %}<span class="muted small">Nog geen woorden</span>{% endfor %}</p>

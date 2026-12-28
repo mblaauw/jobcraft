@@ -1,29 +1,80 @@
-"""Runs the embedding model in its own short-lived process.
-
-The multilingual model needs about 1.8 GB while loading (mostly its tokenizer). In a
-child process all of that is returned the moment the work is done, so the worker keeps
-its usual footprint. Reads a JSON list of texts on stdin, writes a float32 .npy to stdout.
-Deliberately imports nothing from the app.
-"""
+"""Offline model2vec inference in a disposable process, streaming one .npy to stdout."""
 
 from __future__ import annotations
 
-import io
 import json
 import sys
+from pathlib import Path
 
 import numpy as np
+from model2vec import StaticModel
+from safetensors import safe_open
+from tokenizers import Tokenizer
+
+BATCH = 256
 
 
-def main(model_path: str) -> None:
-    from model2vec import StaticModel
+class _MappedModel(StaticModel):
+    """Inference-only model2vec 0.10 adapter for the image's dense embedding table.
 
-    texts = json.load(sys.stdin)
-    model = StaticModel.from_pretrained(model_path, force_download=False)
-    output = io.BytesIO()  # a pipe cannot seek, which np.save needs
-    np.save(output, np.asarray(model.encode(texts), dtype=np.float32))
-    sys.stdout.buffer.write(output.getvalue())
+    The general constructor retains every token string, sorts the vocabulary and
+    deep-copies a tokenizer. This process already owns its tokenizer exclusively.
+    Keep the library's encode, truncation, averaging and normalization code.
+    """
+
+    def __init__(self, root: Path, embedding: np.ndarray, config: dict):
+        path = root / "tokenizer.json"
+        # Unigram's Rust API doesn't expose unk_id. Read it before allocating
+        # the tokenizer so both representations don't have to be live together.
+        unknown = json.loads(path.read_bytes())["model"].get("unk_id")
+        tokenizer = Tokenizer.from_file(str(path))
+        tokenizer.no_padding()
+        size = tokenizer.get_vocab_size()
+        if size != len(embedding):
+            raise ValueError("Embedding vocabulary mismatch")
+        if hasattr(tokenizer.model, "unk_token"):
+            token = tokenizer.model.unk_token
+            unknown = tokenizer.token_to_id(token) if token is not None else None
+        lengths = np.fromiter((len(tokenizer.id_to_token(i)) for i in range(size)), np.int32, size)
+        self.median_token_length = int(np.median(lengths))
+        self.unk_token_id = unknown
+        self.embedding = embedding
+        self.tokenizer = tokenizer
+        self.token_mapping = self.weights = None
+        self.config = config
+        self.max_length = config.get("max_length", 512)
+        self.normalize = config.get("normalize", False)
+
+
+def load_model(root: Path) -> StaticModel:
+    if not root.is_dir():
+        raise ValueError("Expected a local model directory")
+    path = root / "model.safetensors"
+    config_path = root / "config.json"
+    if path.is_file() and config_path.is_file() and (root / "tokenizer.json").is_file():
+        with safe_open(path, framework="numpy") as tensors:
+            # safetensors validates offsets and file length. A single tensor
+            # occupies the entire payload immediately after the JSON header.
+            if tensors.keys() == ["embeddings"]:
+                table = tensors.get_slice("embeddings")
+                shape = tuple(table.get_shape())
+                dtype = {"F16": "<f2", "F32": "<f4"}.get(table.get_dtype())
+                if dtype and len(shape) == 2 and min(shape) > 0:
+                    with path.open("rb") as stream:
+                        offset = 8 + int.from_bytes(stream.read(8), "little")
+                        weights = np.memmap(stream, dtype=dtype, mode="r", offset=offset, shape=shape)
+                    return _MappedModel(root, weights, json.loads(config_path.read_bytes()))
+    # Weighted, quantized and alternate layouts still use the standard loader.
+    return StaticModel.from_pretrained(str(root), force_download=False)
+
+
+def encode(model, texts, output):
+    header = {"descr": np.dtype(np.float32).str, "fortran_order": False, "shape": (len(texts), model.dim)}
+    np.lib.format.write_array_header_1_0(output, header)
+    for start in range(0, len(texts), BATCH):
+        vectors = model.encode(texts[start:start + BATCH], use_multiprocessing=False)
+        output.write(np.asarray(vectors, dtype=np.float32).tobytes())
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    encode(load_model(Path(sys.argv[1])), json.load(sys.stdin), sys.stdout.buffer)

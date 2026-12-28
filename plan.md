@@ -1,6 +1,62 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint · historical privacy and indexed ranking
+## Active delivery checkpoint · vote latency, model memory and queue recovery
+
+- Large catalogues now persist a provisional score, the vote and one owner-scoped
+  rerank together. The existing web walk limit is 400 vacancies. Small selections
+  still reblend immediately. A click never needs to generate a wish vector.
+- The worker compares all neighbours, recalculates feedback and routes the full
+  selection. Each vote or rejection reason advances an account revision. A
+  stale pass cannot overwrite a newer score. Overlapping votes request one
+  follow-up and an interrupted rerank can resume once after restart.
+- The embedding child maps dense tables read-only, keeps one tokenizer and
+  streams batches of at most 256 vectors. The index stays in float16 between
+  comparisons. The ranker still uses float32 for the actual matrix products.
+  The original library loader handles weighted and alternate model formats.
+- The [offline guide](docs/privacy-migration.md) covers an abandoned retry of
+  a shared scan. Reporting stays read-only. The optional cancellation command
+  rechecks eligibility under both locks and preserves queue history.
+
+### Paired synthetic benchmark
+
+Use the updated `scripts/bench_vote.py` on both revisions. Alternate baseline
+and updated runs at each size in fresh processes. Use `--route --repeat 4
+--labels 1500 --model /path/to/potion-multilingual-128M` with `--jobs 25000`
+and `--jobs 60000`. The real offline model has 256 dimensions. POST times
+include persistence and queueing. The worker column times the coalesced pass
+after the four votes, excluding any wait for a busy worker.
+
+| Jobs | Revision | Median POST | Slowest POST | Cold index | Full rank and route | Vote worker | Parent peak | Model child peak |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | 8acaff6 | 399.4 ms | 411.8 ms | 4.46 s | 3.26 s | 2.95 s | 268 MiB | 1795 MiB |
+| 25,000 | Updated | 7.1 ms | 7.2 ms | 2.76 s | 3.03 s | 3.07 s | 225 MiB | 828 MiB |
+| 60,000 | 8acaff6 | 918.8 ms | 1093.8 ms | 5.79 s | 7.65 s | 7.25 s | 408 MiB | 1815 MiB |
+| 60,000 | Updated | 7.1 ms | 7.6 ms | 4.94 s | 7.39 s | 7.18 s | 265 MiB | 833 MiB |
+| 25,000 | After review | 10.0 ms | 10.8 ms | 3.79 s | 3.55 s | 3.72 s | 216 MiB | 829 MiB |
+| 60,000 | After review | 7.2 ms | 10.5 ms | 5.35 s | 7.93 s | 8.66 s | 269 MiB | 834 MiB |
+
+After the review corrections both sizes ran again. All final score digests matched within each size, as did the preview counts
+and both full route totals. The original model and the mapped encoder also
+agreed exactly on 320 inputs including multilingual, empty and truncated text.
+These timings vary with host load. Single-pass measurements describe this run.
+The two RSS peaks are measured separately. The parent includes setup, the
+index build, test client and worker. Production runs web and worker separately.
+
+`test_vote_latency.py` checks the HTTP and daily flows, queue failure rollback,
+late votes, reason changes, account isolation, restart and eventual scores.
+`test_embedding_privacy.py` checks encoder parity, model layouts, bounded
+writes and benchmark completion. `test_privacy_migration.py` exercises both
+successful recovery and refusal cases on synthetic workspaces.
+
+### Review corrections
+
+- Commit daily answers, reasons, history, round state and their required queue
+  work atomically. Inject queue failures on both sides of the web walk limit.
+- A refresh during a pending worker pass must avoid rebuilding stale feedback.
+  Show the update in progress. Exercise this with a paused worker in both
+  request and Chromium tests.
+
+## Previous delivery · historical privacy and indexed ranking
 
 This pass follows `ea14f40`. See [the offline migration guide](docs/privacy-migration.md)
 for inventory, rehearsal, cutover and rollback. The audit never needs real

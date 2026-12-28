@@ -7,14 +7,13 @@ only blur the meaning; dropping them makes the vectors sharper and faster.
 
 Only the worker uses the model, each time in a short-lived child process
 (`embed_child.py`), so its memory is returned at once. The web process reads the stored
-vectors, so a vote can re-rank everything in milliseconds. Without a model the index
+vectors for small selections. Large reranks run on the worker. Without a model the index
 is simply absent and ranking works as before.
 """
 
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 import os
@@ -40,7 +39,7 @@ MAX_WORDS = 300
 WORD = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\-]+")
 COUNTED = re.compile(r"[a-zà-ÿ]{4,}")  # the words feedback counts per vacancy
 
-_model_lock = threading.Lock()  # one child at a time: each needs about 1.8 GB
+_model_lock = threading.Lock()  # only one tokenizer resident at a time
 _refresh_lock = threading.Lock()
 _cache: dict = {}
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,18 +63,18 @@ def _index_file() -> Path:
 
 def embed(texts: list[str]) -> np.ndarray:
     """Unit vectors, one row per text, made by the model in a child process."""
-    with _model_lock:
-        result = subprocess.run(
+    with _model_lock, tempfile.TemporaryFile() as output:
+        subprocess.run(
             [sys.executable, "-m", "app.embed_child", model_path()],
             input=json.dumps(texts).encode(),
-            capture_output=True,
+            stdout=output, stderr=subprocess.PIPE,
             env={**os.environ, "HF_HUB_OFFLINE": "1"},
             check=True,
             timeout=900,
             cwd=ROOT,
         )
-    vectors = np.load(io.BytesIO(result.stdout), allow_pickle=False)
-    del result
+        output.seek(0)
+        vectors = np.load(output, allow_pickle=False)
     # np.linalg.norm squares its input. Bound that temporary and reuse the writable
     # decode buffer instead of materializing a second catalogue-sized matrix.
     for start in range(0, len(vectors), 2048):
@@ -161,7 +160,7 @@ def load() -> Index | None:
                     or type(width) is not int or width < 1 or vectors.shape != (len(ids), width)
                     or vectors.dtype != np.float16 or not np.isfinite(vectors).all()):
                 return None
-            index = Index(ids, vectors.astype(np.float32), hashes.tolist(), keys.tolist(), vocab,
+            index = Index(ids, vectors, hashes.tolist(), keys.tolist(), vocab,
                           {int(job_id): i for i, job_id in enumerate(ids)})
         _cache["snapshot"] = (stamp, index)
         return index

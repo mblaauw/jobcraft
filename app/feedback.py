@@ -292,7 +292,12 @@ def negative_reasons() -> dict[int, str]:
     return reasons
 
 
+def revision() -> str:
+    return store.meta_get("feedback_revision", "0")
+
+
 def rebuild() -> dict:
+    version = revision()
     votes = store.list_votes()
     reasons = negative_reasons()
     # "Ander soort werk" says something about the work, never about the employer.
@@ -309,6 +314,7 @@ def rebuild() -> dict:
     liked_sources: Counter = Counter(row["source_id"] or "?" for row in votes["up"])
     disliked_sources: Counter = Counter(row["source_id"] or "?" for row in generic)
     payload = {
+        "revision": version,
         "reason_aware": True,
         "public_corpus": True,
         "updated_at": now_iso(),
@@ -330,6 +336,8 @@ def load() -> dict:
     stored = store.get_feedback_profile()
     # Old disk copies may contain other accounts' imported keywords. Votes are authoritative.
     if not isinstance(stored, dict) or stored.get("public_corpus") is not True:
+        return rebuild()
+    if stored.get("revision", "0") != revision():
         return rebuild()
     if not stored.get("reason_aware") and negative_reasons():
         return rebuild()

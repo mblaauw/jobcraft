@@ -15,10 +15,11 @@ from . import account_lifecycle, memory, store, tenancy
 from .contracts import ClaimedTask
 from .task_submission import AGAIN
 from .task_submission import enqueue as enqueue
+from .task_submission import enqueue_in as enqueue_in
 
 LLM_KINDS = ("match", "consolidate", "document")
 # Whole rounds that are safe to start over, so a restart puts them back in the queue once.
-RESUMABLE_KINDS = ("scan", "match")
+RESUMABLE_KINDS = ("scan", "match", "rerank")
 INTERRUPTED = "Onderbroken door een herstart."
 HEARTBEAT_INTERVAL = 30.0
 log = logging.getLogger("jobcraft.tasks")
@@ -313,7 +314,7 @@ def stop_workers() -> None:
 
 
 def _close_interrupted(con: sqlite3.Connection, row: sqlite3.Row, *, resume: bool = True) -> bool:
-    """Requeue scans and matches once after restart, carrying over the attempt count.
+    """Requeue resumable rounds once after restart, carrying over the attempt count.
 
     Never queue a replacement for a stale heartbeat. Its handler may still be running.
     """
