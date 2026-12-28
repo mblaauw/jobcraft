@@ -83,3 +83,10 @@ def test_order_survives_turning_demands_into_a_checklist():
     ask = _kinds("Wat vragen wij?\nJe hebt een mbo-diploma. Je werkt nauwkeurig. Je hebt rijbewijs B.")["ask"]
     assert ask["order"] == ["li", "li", "li"] and len(ask["items"]) == 3
     assert vacancy_text.blocks(ask["order"], ask["paragraphs"], ask["items"]) == [{"ul": ask["items"]}]
+
+
+def test_a_sentence_that_resembles_a_share_heading_does_not_cut_the_vacancy():
+    text = "About us\nAt Acme we share this ambition every day.\n\nWhat you will do\nYou plan the routes for forty drivers."
+    kept = str(vacancy_text.structure(text))
+    assert "forty drivers" in kept
+    assert "Facebook" not in str(vacancy_text.structure(text + "\n\nShare this\nTell your friends on Facebook"))

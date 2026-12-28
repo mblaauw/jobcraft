@@ -310,7 +310,8 @@ def _run_bootstrap() -> tasks.Failed | None:
         log.error("consolidation failed (%s)", type(exc).__name__)
         message = "Het profielvoorstel kon niet worden gemaakt. Probeer het opnieuw."
         if isinstance(exc, LLMAuthError):
-            message = "API-key verlopen of ongeldig. Werk LLM_API_KEY bij en herstart de app."
+            # The person asking cannot change the key; the server log names the cause for the administrator.
+            message = "De AI is nu niet bereikbaar. Je beheerder moet de toegang herstellen."
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
 

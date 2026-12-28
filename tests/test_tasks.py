@@ -41,6 +41,13 @@ def test_a_document_someone_waits_for_does_not_queue_behind_their_match_round():
     assert tasks.claim_next() is None  # the profile is not rewritten under either of them
 
 
+def test_work_someone_waits_for_is_claimed_before_older_background_rounds():
+    tasks.enqueue("match", owner="a", dedupe_key="match:a")
+    scan = tasks.enqueue("scan", owner=None, dedupe_key="scan")
+    verdict = tasks.enqueue("verdict", owner="b", dedupe_key="verdict:b")
+    assert [tasks.claim_next()["id"] for _ in range(2)] == [verdict, scan - 1]
+
+
 def test_worker_dispatches_handler_and_records_failure():
     seen = []
 

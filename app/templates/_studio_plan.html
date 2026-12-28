@@ -108,7 +108,7 @@
     <h2 id="stories-title">Wat je ons eerder vertelde</h2>
     {% if stories %}
     <ul class="plain-list">{% for story in stories %}<li><span class="small muted">{{ story.question }}</span><br>{{ story.answer }}
-      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form">{% include '_csrf.html' %}<input type="hidden" name="story_key" value="{{ story.key }}"><button class="button quiet small" type="submit">Verwijder</button></form></li>{% endfor %}</ul>
+      <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form">{% include '_csrf.html' %}<input type="hidden" name="story_key" value="{{ story.key }}"><span>Dit verhaal verdwijnt en het advies in al je sollicitatieplannen vervalt. Die maak je daarna opnieuw.</span><button class="button small danger" type="submit">Verwijder verhaal</button></form></details></li>{% endfor %}</ul>
     {% else %}<p class="muted">Nog niets. Je antwoorden op de vragen hierboven komen hier te staan.</p>{% endif %}
   </section>
 </div>

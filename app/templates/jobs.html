@@ -31,7 +31,7 @@
 {% endif %}
 </div>
 {% if scan_status and scan_status.startswith("error") %}
-<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Niet alle bronnen konden worden opgehaald. <a href="/sources">Bekijk welke bronnen een probleem hebben</a></span></div>
+<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>{% if is_admin %}Niet alle bronnen konden worden opgehaald. <a href="/sources">Bekijk welke bronnen een probleem hebben</a>{% else %}Niet alle vacaturesites konden worden opgehaald. Je ziet de vacatures die er al waren.{% endif %}</span></div>
 {% endif %}
 
 <div class="jobs-layout">

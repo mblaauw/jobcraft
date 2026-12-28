@@ -183,3 +183,40 @@ def test_getro_board_reads_new_jobs_and_keeps_live_ones_from_expiring(client, mo
     pages[f"{base}/jobs"] = "<html>geen data</html>"
     with pytest.raises(ValueError):
         getro._scan_getro(Site(), source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+
+
+def test_page_data_with_an_escaped_quote_is_read_and_the_pages_own_vacancy_comes_first():
+    from app.adapters.jsonld import jsonld_jobs
+
+    quoted = '<script type="application/ld+json">{"@type":"JobPosting","title":"Adviseur","description":"De &quot;beste&quot; baan"}</script>'
+    assert [job["title"] for job in jsonld_jobs(quoted)] == ["Adviseur"]
+    graph = (
+        '<script type="application/ld+json">{"@graph":[{"@type":"JobPosting","title":"Deze"},'
+        '{"@type":"ItemList","itemListElement":[{"@type":"JobPosting","title":"Andere 1"},{"@type":"JobPosting","title":"Andere 2"}]}]}</script>'
+    )
+    assert jsonld_jobs(graph)[0]["title"] == "Deze"
+
+
+def test_sitemap_addresses_are_unescaped_and_a_foreign_office_in_dutch_is_left_out():
+    from app.adapters.ats import dutch_office
+    from app.adapters.jsonld import _locs
+
+    xml = "<loc> https://h.test/a?x=1&amp;y=2 </loc><loc><![CDATA[https://h.test/b]]></loc>"
+    assert _locs(xml) == ["https://h.test/a?x=1&y=2", "https://h.test/b"]
+    assert not any(dutch_office(office) for office in ("Zurich, Zwitserland", "Halle, Duitsland", "America"))
+    assert dutch_office("Halle, Nederland") and dutch_office("Utrecht")
+
+
+def test_a_site_that_refuses_every_page_fails_the_source():
+    import httpx
+
+    from app.adapters import common
+
+    class Refusing:
+        def get(self, url, **kwargs):
+            return httpx.Response(403, request=httpx.Request("GET", url))
+
+    entry = {}
+    with pytest.raises(httpx.HTTPStatusError):
+        for number in range(common.DETAIL_FAILURE_LIMIT):
+            common.safe_detail_get(Refusing(), f"https://h.test/{number}", entry)

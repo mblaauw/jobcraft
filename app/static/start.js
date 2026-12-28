@@ -30,6 +30,8 @@
       if (ticket !== latest) return;
       if (!Number.isInteger(data.count)) throw new Error("invalid count");
       count.textContent = data.count;
+      const noun = document.getElementById("start-count-noun");
+      if (noun) noun.textContent = data.count === 1 ? "vacature kan" : "vacatures kunnen";
       const typed = form.elements.place ? form.elements.place.value.trim() : "";
       if (note) note.textContent = typed && !data.place_known ? "Kies een plaats uit de lijst, dan rekenen we reistijden uit." : "";
     } catch (_) {

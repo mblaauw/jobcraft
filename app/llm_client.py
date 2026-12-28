@@ -193,8 +193,12 @@ class OpenAICompatClient:
                 if response.status_code == 429:
                     last_error = LLMRateLimited("LLM-provider rate limit")
                     if attempt < self.max_retries:
-                        delay = float(response.headers.get("retry-after", 2**attempt))
-                        time.sleep(delay + random.uniform(0, 0.25))
+                        # The header may be a date or an hour; neither may stall or crash a worker.
+                        try:
+                            delay = float(response.headers.get("retry-after", ""))
+                        except ValueError:
+                            delay = 2**attempt
+                        time.sleep((delay if 0 <= delay <= 30 else 30) + random.uniform(0, 0.25))
                         continue
                     raise last_error
                 if response.status_code >= 500:
@@ -209,7 +213,12 @@ class OpenAICompatClient:
                 elif response.status_code >= 400:
                     raise LLMError(f"LLM-provider HTTP {response.status_code}")
                 else:
-                    payload = response.json()
+                    try:
+                        payload = response.json()
+                    except ValueError:
+                        payload = None
+                    if not isinstance(payload, dict):  # a proxy's error page with status 200
+                        raise LLMError("LLM response is not JSON")
                     usage = reservation.settle(payload.get("usage"))
                     choices = payload.get("choices") or []
                     if not choices:

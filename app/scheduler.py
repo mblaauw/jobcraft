@@ -51,11 +51,11 @@ def due_slot(now: datetime, raw: str, last: str | None) -> str | None:
     )
 
 
-def _schedule_times() -> str:
+def schedule_times() -> str:
     return store.meta_get("scan_schedule_times", os.environ.get("SCAN_TIMES", "07:30,17:30")) or ""
 
 
-def _schedule_enabled() -> bool:
+def schedule_enabled() -> bool:
     value = store.meta_get("scan_schedule_enabled")
     if value is None:
         return bool(os.environ.get("SCAN_TIMES", "07:30,17:30").strip())
@@ -63,10 +63,10 @@ def _schedule_enabled() -> bool:
 
 
 def run_due(now: datetime | None = None) -> str | None:
-    if not _schedule_enabled():
+    if not schedule_enabled():
         return None
     now = now or datetime.now(UTC)
-    raw = _schedule_times()
+    raw = schedule_times()
     if not raw.strip():
         return None
     due = due_slot(now, raw, store.meta_get("scheduler_last_fire"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -322,6 +323,10 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
 
 @router.post("/account/dagmail")
 def account_digest(email: str = Form(""), enabled: str = Form("")):
-    store.meta_set("digest_email", email.strip()[:200])
-    store.meta_set("digest_enabled", "1" if enabled == "1" and "@" in email else "0")
+    address = email.strip()
+    # One recipient: a list here would send someone's vacancies to addresses nobody checked.
+    if address and not re.fullmatch(r"[^@\s,;<>]{1,64}@[^@\s,;<>]{1,120}\.[^@\s,;<>.]{2,24}", address):
+        return RedirectResponse(url="/account?dagmail=fout", status_code=303)
+    store.meta_set("digest_email", address)
+    store.meta_set("digest_enabled", "1" if enabled == "1" and address else "0")
     return RedirectResponse(url="/account?dagmail=1", status_code=303)

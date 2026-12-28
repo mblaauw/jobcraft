@@ -22,6 +22,7 @@ from .. import (
     judgements,
     profile,
     ranking,
+    scheduler,
     sources,
     store,
     tasks,
@@ -234,8 +235,8 @@ def admin_settings(request: Request):
         request,
         "admin_settings.html",
         {
-            "schedule_enabled": store.meta_get("scan_schedule_enabled", "1") == "1",
-            "schedule_times": store.meta_get("scan_schedule_times", os.environ.get("SCAN_TIMES", "07:30,17:30")),
+            "schedule_enabled": scheduler.schedule_enabled(),
+            "schedule_times": scheduler.schedule_times(),
             "schedule_last_fire": store.meta_get("scheduler_last_fire"),
             "smtp": bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM")),
             "digest_time": os.environ.get("DIGEST_TIME", "08:30"),

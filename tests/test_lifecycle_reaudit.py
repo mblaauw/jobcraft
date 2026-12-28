@@ -258,3 +258,13 @@ def test_task_and_initial_status_are_atomic_and_first_consolidation_choice_wins(
     assert store.meta_get("consolidation_full") == "1"
     assert store.meta_get("bootstrap_status") == "running"
     assert len(tasks.list_for_owner(tenancy.user_id())) == 1
+
+
+def test_only_an_administrator_is_sent_to_the_sources_page_after_a_failed_round(member):
+    store.meta_set("scan_status", "error: partial")
+    page = member[0].get("/jobs").text
+    assert "Niet alle vacaturesites konden worden opgehaald" in page
+    assert "Bekijk welke bronnen" not in page
+    admin = _full_app_client("admin", _bootstrap_password("admin"))
+    assert "Bekijk welke bronnen" in admin.get("/jobs").text
+    admin.close()

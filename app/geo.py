@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v6"  # v6: several offices listed, the nearest counts
+TRAVEL_VERSION = "travel-times-v7"  # v7: "Heel Nederland" is no village, a province after a town is no second office
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -194,10 +194,25 @@ def _contains_place(text: str, place: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(place)}(?!\w)", text))
 
 
+_COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nederland(?!\w)")
+_TOWN_AND_PROVINCE = re.compile(r"([^,]+),\s*(?:utrecht|groningen|zeeland)")
+
+
+def _place_text(text: str) -> str:
+    # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
+    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
+    # The country is no place to travel to (Nederland and Heel are also villages).
+    text = _COUNTRY.sub(" ", text).strip(" ,")
+    # "Amersfoort, Utrecht" is a town and its province, the way page data writes it.
+    pair = _TOWN_AND_PROVINCE.fullmatch(text)
+    if pair and PLACE_PATTERN is not None and PLACE_PATTERN.search(pair.group(1)):
+        return pair.group(1).strip()
+    return text
+
+
 @lru_cache(maxsize=8192)
 def _find_place(text: str) -> str | None:
-    # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
-    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text))
+    text = _place_text(text)
     for city, districts in DISTRICTS.items():
         if _contains_place(text, city) and any(_contains_place(text, item) for item in districts):
             return city
@@ -208,7 +223,7 @@ def _find_place(text: str) -> str | None:
 
 def _listed_places(text: str) -> list[str]:
     """Each town of a location that is a plain list of towns ("Utrecht, Amsterdam en Zwolle")."""
-    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text))
+    text = _place_text(text)
     found = []
     for piece in re.split(r"\s*[,;/|·]\s*", text):
         # "Beek en Donk" is one town; only a piece that is no town itself is split on "en".

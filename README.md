@@ -1,6 +1,7 @@
 # Jobcraft
 
-Jobcraft helps people find Dutch vacancies, shortlist them and track applications.
+Jobcraft finds Dutch vacancies, ranks them against your CV and wishes, and writes a
+tailored CV and letter per application. It also tracks what you applied for.
 Start with your own vacancy or add a CV, set requirements and rate up to five examples.
 The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own server.
 
@@ -10,13 +11,15 @@ The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own
 | Scheduled collection and reading employer pages | Network access to configured sites |
 | Similarity ranking | Optional local embedding model, bundled with the image |
 | Quick assessment | System One endpoint, key and verified cost ceiling |
-| Interview, CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider with verified cost and token ceilings |
+| CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider with verified cost and token ceilings |
 | PDF conversion | LibreOffice, bundled with the image |
 | Optional email | Configured SMTP server |
 
 ## Quick start
 
 Install Python 3.12+ and `uv`. Use a new directory for the first run. Provider keys are optional.
+`scripts/check.sh` also needs Node, which syntax-checks the page scripts. PDF output needs
+LibreOffice (`SOFFICE_BIN`) or the Docker image (`DOC_PDF_IMAGE`); without either you get Word files only.
 
 ```sh
 uv sync
@@ -27,9 +30,9 @@ uv run uvicorn app.main:app --reload --port 8080
 ```
 
 Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
-account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. Their
-generated passwords are written once to `.runtime/bootstrap-accounts.json`
-(mode 0600, git-ignored). Change passwords through **Mijn account** afterwards.
+account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. The
+admin password is generated and written once to `.runtime/bootstrap-accounts.json`
+(mode 0600, git-ignored). Change passwords through **Account** afterwards.
 
 `APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
 for later logins. In an existing workspace, keep the current `APP_USER` value:
@@ -159,7 +162,7 @@ and open restored documents from both account layouts in a disposable copy.
 ## Accounts
 
 - New accounts start empty: no profile, preferences, votes, matches or documents.
-- A new account can upload its own DOCX base CV through **Mijn account**.
+- A new account can upload its own base CV (PDF or Word) through **Account**.
 - Administrators manage accounts and shared sources; admin status does **not**
   grant access to another account's private content.
 - There is no public registration and no workspace-reset endpoint.
@@ -240,7 +243,10 @@ uv run python scripts/matching_quality.py --user name  # another account
 ## Sources
 
 Sources are configuration, not code. Active adapters and examples live in
-`seeds/sources.yaml`; a copy is used at `data/sources.yaml`. Admin-only controls
+`seeds/sources.yaml`. A new installation copies them to `data/sources.yaml` and from
+there into the database once; after that the database counts and edits to the data
+file are not read. To change a source on an existing installation, edit the seed and
+raise its `revision`. Admin-only controls
 on `/sources` scan or toggle the shared catalogue. Browser-only sources use
 `local-json` imports so the container stays browser-free.
 

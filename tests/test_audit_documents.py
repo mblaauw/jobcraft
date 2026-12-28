@@ -240,6 +240,17 @@ def test_review_does_not_follow_changed_text_or_deleted_story(monkeypatch):
         document_pipeline.retone(None, job, "motivatie", LETTER, meta, "korter")
 
 
+def test_a_rewrite_keeps_the_doubt_about_a_phrase_that_is_still_there(monkeypatch):
+    monkeypatch.setattr(docs, "convert_pdf", lambda path: None)
+    job = dict(store.get_job(add_job()))
+    _plan(job["id"])
+    doubts = ['"Beste team" staat niet in de gegevens.', '"tien jaar ervaring" staat niet in de gegevens.']
+    meta = document_pipeline.save_version(job, "motivatie", LETTER, review={**GOOD, "unsupported": doubts})["meta"]
+    monkeypatch.setattr(application_plan, "call_json", lambda *args, **kwargs: LETTER)
+    again = document_pipeline.retone(None, job, "motivatie", LETTER, meta, "korter")["meta"]
+    assert again["review"]["unsupported"] == doubts[:1]
+
+
 def test_private_word_template_is_rejected_even_if_prepared_before_the_guard(monkeypatch):
     from test_flexible_cv import cv_bytes
 

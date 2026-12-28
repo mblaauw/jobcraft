@@ -15,7 +15,8 @@
 # Vacaturebank, Jobbird, Intermediair, Werk.nl) stay manual until the
 # import-by-URL feature lands; scraping them is against their terms/anti-bot.
 #
-# Edits here are copied to data/sources.yaml once; edit the data copy afterwards.
+# A new installation copies this file once. An existing one takes a source from here
+# only when its `revision` is higher than the stored one (new sources need revision 2+).
 # Raising a source's `revision` re-applies its settings to existing installations
 # (its on/off state stays as it is).
 sources:

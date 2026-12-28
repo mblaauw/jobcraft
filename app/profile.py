@@ -269,7 +269,9 @@ def save_draft(
         "notes": existing["notes"],
         "wishes": existing["wishes"],
     }
+    # The prompt shows only some of these. A wish the reply leaves out stays as the person set it.
     preferences["hard_filters"] = {
+        **existing["hard_filters"],
         **(preferences.get("hard_filters") or {}),
         "location": existing["hard_filters"]["location"],
     }

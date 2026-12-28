@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urljoin
+from urllib.request import getproxies
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -27,6 +29,21 @@ _guard = threading.Lock()
 STOPPING = threading.Event()
 _host_locks: dict[tuple, threading.Lock] = {}
 _last_request: dict[tuple, float] = {}
+
+
+def landed_public(response: httpx.Response) -> bool:
+    """The address the connection was really made to; True when the transport does not say."""
+    stream = response.extensions.get("network_stream")
+    try:
+        peer = stream.get_extra_info("server_addr") if stream is not None else None
+    except OSError:  # the connection is already gone
+        peer = None
+    if not peer:
+        return True
+    try:
+        return ipaddress.ip_address(peer[0]).is_global
+    except ValueError:
+        return False
 
 
 class PoliteClient:
@@ -90,6 +107,12 @@ class PoliteClient:
                 continue
             finally:
                 self.client.cookies.clear()
+            # A feed link or redirect that lands inside the network must not become a vacancy.
+            # shortcut: behind an outbound proxy the peer is the proxy, so nothing is checked there.
+            if not getproxies() and not landed_public(response):
+                raise httpx.HTTPStatusError(
+                    "Source address is not public", request=response.request, response=response
+                )
             if (
                 response.status_code != 429 and not 500 <= response.status_code <= 599
             ) or attempt == self.retries:

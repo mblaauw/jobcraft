@@ -1,6 +1,6 @@
 # Jobcraft — project instructions
 
-Local-first, multi-account FastAPI app (Jinja + SQLite + `data/`) that runs an
+Local-first, multi-account FastAPI app (Jinja + SQLite + `data/`) that runs a
 direct OpenAI-compatible LLM client for the LLM parts. Everything personal stays on disk
 under `data/` and is git-ignored; never commit `data/`, `seed/`, `.runtime/`,
 `.env.local` or generated documents.

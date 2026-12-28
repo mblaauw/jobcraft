@@ -39,3 +39,14 @@ def test_draft_accept_writes_canon_and_cursor(tmp_path, monkeypatch):
     assert profile.pending_draft() is None
     assert store.meta_get("bootstrap_status") == "idle"
     assert (profile_dir / "profile.md").read_text().startswith("# Nieuw profiel")
+
+
+def test_a_proposal_keeps_the_hard_wishes_its_reply_does_not_mention():
+    current = profile.read_preferences()
+    current["hard_filters"].update({"no_heavy_physical": True, "day_work_only": True, "wants_guidance": True})
+    profile.write_preferences(current)
+    reply = {"hard_filters": {"location": "x", "hours_min": 24, "hours_max": 32, "no_phone_main": True}}
+    path = profile.save_draft("## Kern\nKern.", reply, {})
+    kept = json.loads(path.read_text())["preferences"]["hard_filters"]
+    assert kept["no_heavy_physical"] and kept["day_work_only"] and kept["wants_guidance"]
+    assert kept["no_phone_main"] and kept["hours_max"] == 32  # what the reply does say still applies

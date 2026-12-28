@@ -368,6 +368,10 @@ def test_admin_page_shows_models_and_the_log(client):  # noqa: F811
 
 def test_research_needs_a_company_and_never_raises(monkeypatch):
     assert employer_research.gather({"company": "", "url": ""}) == []
+    namesake = "<html><body>" + "De familie Heijn bakt al jaren brood in Zaandam. " * 10 + "</body></html>"
+    monkeypatch.setattr(employer_research, "_fetch", lambda *args: namesake)
+    monkeypatch.setattr(employer_research, "_wikipedia", lambda *args: None)
+    assert employer_research.gather({"company": "Albert Heijn B.V.", "url": ""}) == []
 
     def boom(*args, **kwargs):
         raise RuntimeError("netwerk stuk")

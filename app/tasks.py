@@ -68,7 +68,8 @@ def claim_next() -> ClaimedTask | None:
             # Someone is watching the screen for a document; a background match round of
             # minutes must not hold it up. Spending is reserved per attempt, so both may run.
             "  AND NOT (t.kind='document' AND running.kind='match'))) "
-            "ORDER BY id LIMIT 1) AND status='queued' RETURNING *",
+            # Rounds nobody watches go after anything a person is waiting for on screen.
+            "ORDER BY kind IN ('scan','match','index','digest'), id LIMIT 1) AND status='queued' RETURNING *",
             (store.now(), store.now()),
         ).fetchone()
         return dict(row) if row else None

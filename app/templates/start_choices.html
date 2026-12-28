@@ -9,7 +9,7 @@
   <h1>Wat moet je werk je geven?</h1>
   <p class="lede">Tik aan wat telt. Je kunt dit altijd aanpassen, en dat kost niets.</p>
 </div></div>
-<p class="start-count" role="status" aria-live="polite"><strong id="start-count">{{ count }}</strong> vacatures kunnen passen</p>
+<p class="start-count" role="status" aria-live="polite"><strong id="start-count">{{ count }}</strong> <span id="start-count-noun">{{ 'vacature kan' if count == 1 else 'vacatures kunnen' }}</span> passen</p>
 <form method="post" action="/start/keuzes" class="panel form-stack" id="start-choices" data-pending-form>
   {% include '_csrf.html' %}
   <div class="field"><label for="choice-roles">Functies die je zoekt</label><input id="choice-roles" name="roles" value="{{ roles }}" placeholder="Bijvoorbeeld projectleider, beleidsmedewerker"><span class="hint">Gescheiden door komma's. Leeg laten mag.</span></div>

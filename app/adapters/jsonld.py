@@ -28,20 +28,24 @@ def jsonld_jobs(raw_html: str) -> list[dict]:
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(unescape(block))
+            node = json.loads(block)
         except ValueError:
-            continue
-        stack = [node]
-        while stack:
-            current = stack.pop()
+            # Some sites escape the whole block; unescaping first would break a valid one
+            # whose description holds &quot;.
+            try:
+                node = json.loads(unescape(block))
+            except ValueError:
+                continue
+        queue = [node]
+        for current in queue:  # grows while walked: the page's own vacancy before related ones
             if isinstance(current, dict):
                 types = current.get("@type")
                 types = types if isinstance(types, list) else [types]
                 if "JobPosting" in [t for t in types if isinstance(t, str)]:
                     found.append(current)
-                stack.extend(current.values())
+                queue.extend(current.values())
             elif isinstance(current, list):
-                stack.extend(current)
+                queue.extend(current)
     return found
 
 
@@ -100,10 +104,16 @@ def html_posting(raw_html: str, source: dict) -> dict | None:
     }
 
 
+def _locs(xml: str) -> list[str]:
+    """Addresses in a sitemap: "&amp;" is an ampersand, and some wrap them in CDATA or blank space."""
+    found = re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
+    return [unescape(url) for url in found]
+
+
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:
     response = client.get(source["sitemap_url"])
     response.raise_for_status()
-    urls = re.findall(r"<loc>([^<]+)</loc>", response.text)
+    urls = _locs(response.text)
     if "<sitemapindex" in response.text:
         child_pattern = source.get("child_pattern") or r".*"
         children = [url for url in urls if re.search(child_pattern, url)]
@@ -114,7 +124,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             except httpx.HTTPError:
                 continue  # the other parts of the sitemap are still read
             if child_response.status_code < 400:
-                urls.extend(re.findall(r"<loc>([^<]+)</loc>", child_response.text))
+                urls.extend(_locs(child_response.text))
             time.sleep(0.4)
     if not urls:
         # A sitemap without a single <loc> is a maintenance or error page, not an empty board;

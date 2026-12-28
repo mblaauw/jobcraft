@@ -79,6 +79,8 @@
     </div>
     <div class="setting-body">
       {% if digest.smtp %}
+      {% if request.query_params.get('dagmail') == 'fout' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Vul één geldig e-mailadres in. Er is niets gewijzigd.</span></p>
+      {% elif request.query_params.get('dagmail') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Je keuze voor de dagelijkse mail is opgeslagen.</span></p>{% endif %}
       <form method="post" action="/account/dagmail" class="form-stack">
         {{ csrf_input(request) }}
         <div class="field"><label for="digest-email">E-mailadres</label><input id="digest-email" type="email" name="email" value="{{ digest.email }}" autocomplete="email"></div>

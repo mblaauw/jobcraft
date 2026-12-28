@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (
@@ -14,6 +13,7 @@ from fastapi.responses import (
 
 from .. import (
     auth,
+    scheduler,
     sources,
     store,
     tasks,
@@ -54,10 +54,6 @@ def sources_page(request: Request):
             "summary": summary,
             "health": _health(),
             "counts": store.count_jobs(),
-            "schedule_enabled": store.meta_get("scan_schedule_enabled", "1") == "1",
-            "schedule_times": store.meta_get(
-                "scan_schedule_times", os.environ.get("SCAN_TIMES", "07:30,17:30")
-            ),
             "schedule_last_fire": store.meta_get("scheduler_last_fire"),
         },
     )
@@ -85,11 +81,16 @@ def sources_scan(request: Request):
 
 @router.post("/sources/schedule", dependencies=[Depends(auth.require_admin)])
 def sources_schedule(
-    request: Request, enabled: str = Form("1"), times: str = Form("07:30,17:30"), url: str = Form("", alias="next")
+    request: Request, enabled: str = Form(""), times: str = Form(""), url: str = Form("", alias="next")
 ):
     auth.require_admin(request)
+    # Only times the scheduler can read are kept; a typo must not silently stop the daily round.
+    valid = ",".join(f"{hour:02d}:{minute:02d}" for hour, minute in scheduler.slots(times))
+    if not valid:
+        return RedirectResponse(url="/admin/instellingen?fout=tijden", status_code=303)
+    # An unticked box is simply absent from the form.
     store.meta_set("scan_schedule_enabled", "1" if enabled == "1" else "0")
-    store.meta_set("scan_schedule_times", times.strip() or "07:30,17:30")
+    store.meta_set("scan_schedule_times", valid)
     target = "/admin/instellingen?opgeslagen=1" if url == "/admin/instellingen" else "/sources"
     return RedirectResponse(url=target, status_code=303)
 

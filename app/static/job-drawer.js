@@ -24,6 +24,13 @@
     posting = false;
   }
 
+  // A signed-out request is answered with the sign-in page; go there instead of showing it as a vacancy.
+  function signedOut(response) {
+    if (!response.redirected || !new URL(response.url).pathname.endsWith("/login")) return false;
+    location.assign(response.url);
+    return true;
+  }
+
   function announce(text, error = false, retry = false) {
     notice.setAttribute("role", error ? "alert" : "status");
     notice.replaceChildren(document.createTextNode(text));
@@ -87,7 +94,8 @@
       save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn"].includes(status);
       row.classList.toggle("is-dimmed", hidden);
     }
-    const labels = { saved: "Bewaard", applied: "Gereageerd", ignored: "Genegeerd" };
+    // Same words as status_label in _ui.html.
+    const labels = { saved: "Bewaard", applied: "Gereageerd", ignored: "Genegeerd", interview: "Gesprek", offer: "Aanbod", rejected: "Afgewezen", accepted: "Aangenomen", declined: "Aanbod afgeslagen", withdrawn: "Teruggetrokken" };
     const heading = row.querySelector(".vacancy-main h3");
     let flags = row.querySelector(".vacancy-flags");
     if (labels[status]) {
@@ -164,6 +172,7 @@
     if (!preserveScroll) announce("Vacaturedetails laden…");
     try {
       const response = await fetch(context.url, { signal: controller.signal, cache: "no-store" });
+      if (signedOut(response)) return;
       if (!response.ok) throw new Error("detail unavailable");
       const html = await response.text();
       if (ticket !== version || !dialog.open) return;
@@ -303,6 +312,7 @@
       // Closing the panel must not cancel a mutation whose outcome is unknown.
       // Let it complete and reconcile only that row, never reorder the list.
       const response = await fetch(form.action, { method: "POST", body: new URLSearchParams(data) });
+      if (signedOut(response)) return;
       if (!response.ok) throw new Error("save unavailable");
       const html = await response.text();
       if (ticket !== version || !dialog.open) {

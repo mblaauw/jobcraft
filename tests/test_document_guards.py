@@ -33,6 +33,7 @@ def test_an_invented_name_does_not_pass_as_letters_inside_another_word():
 def test_style_checks_read_words_not_letters():
     assert style_problems(["Zij is compassievol en werkte 2019 – 2021 bij de gemeente."]) == []
     assert style_problems(["Mijn passie is groen."]) == ['Cliché: "passie".']
+    assert style_problems(["Passief inkomen en passieve systemen."]) == []
     assert style_problems(["Het werk – en dat meen ik – is mooi."])
 
 

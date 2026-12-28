@@ -76,7 +76,7 @@
       if (draft) {
         const dirty = [...draft.querySelectorAll("textarea, input:not([type=hidden])")]
           .some(field => field.value !== field.defaultValue);
-        if (dirty && !window.confirm("Je tekstwijzigingen zijn nog niet opgeslagen. Wil je ze weggooien en de opmaak toepassen op de opgeslagen tekst?")) {
+        if (dirty && !window.confirm("Je tekstwijzigingen zijn nog niet opgeslagen. Wil je ze weggooien en verdergaan met de opgeslagen tekst?")) {
           event.preventDefault();
           draft.closest("details").open = true;
           return;

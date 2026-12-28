@@ -207,3 +207,20 @@ def test_private_and_oversized_responses_not_persisted(tmp_path):
     )
     client.get("https://example.test/job")
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_a_page_served_from_inside_the_network_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.source_http.getproxies", dict)
+
+    class Inside:
+        def get_extra_info(self, name):
+            return ("169.254.169.254", 80)
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, text="secret", extensions={"network_stream": Inside()})
+
+    client, _ = transport(handler, tmp_path)
+    with pytest.raises(httpx.HTTPStatusError, match="not public"):
+        client.get("https://example.test/job")

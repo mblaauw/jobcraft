@@ -6,7 +6,6 @@ import hashlib
 import io
 import json
 import logging
-import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -32,11 +31,13 @@ from .document_content import (
     CriticReview,
     CvContent,
     LetterContent,
+    check_points,
     cv_lines,
     letter_evidence,
     letter_length_problem,
     letter_lines,
     roles_changed,
+    still_doubted,
     style_problems,
     unsupported_facts,
 )
@@ -57,22 +58,6 @@ TONES = {
 
 
 CHECKED = "nagekeken"  # a rewrite that takes the points under "Controleer dit" away
-_QUOTED = re.compile("[\"'\u2018\u201c]([^\"'\u2019\u201d]{2,80})[\"'\u2019\u201d]")
-
-
-def check_points(review: dict) -> list[str]:
-    """What to check before sending, each point once: two notes about the same quote are one."""
-    seen: set[str] = set()
-    points = []
-    for item in [*(review.get("warnings") or []), *(review.get("unsupported") or [])]:
-        quoted = _QUOTED.findall(item)
-        key = (quoted[0] if quoted else item).casefold().strip()
-        if key not in seen:
-            seen.add(key)
-            points.append(item)
-    return points
-
-
 def _instruction(tone: str, meta: dict) -> str:
     if tone == CHECKED:
         points = "\n".join(f"- {item}" for item in check_points(meta.get("review") or {}))
@@ -394,6 +379,6 @@ def retone(mgr, job: dict, kind: str, content: dict, meta: dict, tone: str) -> d
             better,
             design=None if meta.get("design") == OWN_LAYOUT else meta.get("design"),
             colour=meta.get("colour"),
-            review={"score": None, "warnings": _hard_problems(kind, better, source, application_plan.employer_source(job, plan))},
+            review={"score": None, "warnings": _hard_problems(kind, better, source, application_plan.employer_source(job, plan)), "unsupported": still_doubted(meta.get("review") or {}, better)},
             extra={"tone": tone}, generated_at_revision=meta.get("story_revision", ""),
         )

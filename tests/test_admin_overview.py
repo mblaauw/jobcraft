@@ -59,6 +59,16 @@ def test_settings_show_the_schedule_and_save_it_back_here(client):  # noqa: F811
     assert store.meta_get("scan_schedule_times") == "06:00,18:00"
     assert "Planning opgeslagen" in admin.get("/admin/instellingen?opgeslagen=1").text
     assert "Automatisch ophalen stel je in bij" in admin.get("/sources").text
+    # A typo keeps the old times; an unticked box switches the daily round off.
+    answer = admin.post("/sources/schedule", data={"_csrf": csrf_of(html), "enabled": "1", "times": "7.30"}, follow_redirects=False)
+    assert answer.headers["location"] == "/admin/instellingen?fout=tijden"
+    assert store.meta_get("scan_schedule_times") == "06:00,18:00"
+    assert "Er is niets opgeslagen" in admin.get("/admin/instellingen?fout=tijden").text
+    admin.post("/sources/schedule", data={"_csrf": csrf_of(html), "times": "6:00, 18:00"})
+    assert store.meta_get("scan_schedule_enabled") == "0" and store.meta_get("scan_schedule_times") == "06:00,18:00"
+    from app import scheduler
+
+    assert not scheduler.schedule_enabled() and scheduler.schedule_times() == "06:00,18:00"
 
 
 def test_the_ai_page_carries_the_usage_tables(client):  # noqa: F811

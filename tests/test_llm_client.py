@@ -104,3 +104,24 @@ def test_stream_complete_yields_tokens_and_usage():
     assert usage["output_tokens"] == 2
     assert '"stream":true' in seen["body"]
     assert "include_usage" in seen["body"]
+
+
+@pytest.mark.parametrize("header", ["Wed, 21 Oct 2026 07:28:00 GMT", "86400", "nan"])
+def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypatch):
+    waits = []
+    monkeypatch.setattr("app.llm_client.time.sleep", waits.append)
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": header})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    assert _client(handler, retries=1).complete([{"role": "user", "content": "Hoi"}]).text == "ok"
+    assert waits and max(waits) <= 31
+
+
+def test_an_answer_that_is_not_json_is_a_client_error():
+    with pytest.raises(LLMError, match="not JSON"):
+        _client(lambda request: httpx.Response(200, text="<html>Gateway</html>")).complete([{"role": "user", "content": "Hoi"}])
