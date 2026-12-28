@@ -93,6 +93,13 @@ def _retry_key(status: dict) -> str:
 
 def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
     """Empty on success, otherwise what to tell the person."""
+    # The page carries along the details typed above the button. Only when they were
+    # still missing (so the form stood open and was looked at) do complete ones count
+    # as checked; a first CV then does not come out without a name. Before the refusals
+    # below, so what was typed is not lost at the daily limit.
+    carried = {key: str(form.get(key) or "") for key in document_contact.FIELDS} if form else {}
+    if carried.get("name") and document_contact.missing(document_contact.for_document()) and not document_contact.missing(carried):
+        document_contact.save(carried)
     if not ai_available():
         return "De AI-dienst is nu niet beschikbaar. Gebruik de handmatige stappen."
     if budget_reached():
@@ -113,12 +120,6 @@ def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
                 return problem
         if kind == "both" and before.get("retry") in KINDS.values():
             kind = before["retry"]  # the other one was written last time
-        # The page carries along the details typed above the button. Only when they were
-        # still missing (so the form stood open and was looked at) do complete ones count
-        # as checked; a first CV then does not come out without a name.
-        carried = {key: str(form.get(key) or "") for key in document_contact.FIELDS} if form else {}
-        if carried.get("name") and document_contact.missing(document_contact.for_document()) and not document_contact.missing(carried):
-            document_contact.save(carried)
         enqueue_document(job_id, kind)
     return ""
 

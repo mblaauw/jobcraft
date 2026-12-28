@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v7"  # v7: "Heel Nederland" is the country, not the villages Heel or Nederland
+TRAVEL_VERSION = "travel-times-v8"  # v8: "Heel Nederland" is the country, not the villages Heel or Nederland
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {

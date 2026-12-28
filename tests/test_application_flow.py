@@ -30,6 +30,8 @@ def test_contact_details_are_read_from_the_top_of_a_cv_and_can_be_taken_out():
     # A salary range in the vacancy is no phone number; a number written with a dash still is.
     assert cv_text.strip_contact("Salaris: 2800 - 3400 (36 uur per week)") == "Salaris: 2800 - 3400 (36 uur per week)"
     assert cv_text.strip_contact("Bel 0612 - 345678 of 020 - 1234567") == "Bel of"
+    assert cv_text.strip_contact("€ 2.800 - 3.400 (36 uur)") == "€ 2.800 - 3.400 (36 uur)"
+    assert cv_text.strip_contact("Schaal 9: 3400 - 4800. 020-1234567 (HR)\n06-12345678") == "Schaal 9: 3400 - 4800. (HR)"
 
 
 def test_reading_a_cv_suggests_contact_details_until_the_person_saves_their_own(client):  # noqa: F811
@@ -147,6 +149,9 @@ def test_writing_takes_the_contact_details_shown_above_the_button_along(client, 
     _plan(other)
     client.post(f"/jobs/{other}/sollicitatie/schrijven", data={"wat": "both", "name": "Owner", "email": "jan@voorbeeld.nl"})
     assert not document_contact.confirmed()  # a username is not a name: nothing is saved
+    from app.routers import studio
+
+    monkeypatch.setattr(studio, "budget_reached", lambda: True)  # refused at the limit: the typed details stay
     client.post(url, data={"wat": "both", "name": "Jan de Vries", "email": "jan@voorbeeld.nl"})
     assert document_contact.for_document()["name"] == "Jan de Vries"
     client.post(url, data={"wat": "both"})  # without the script nothing is carried or cleared

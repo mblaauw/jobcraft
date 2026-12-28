@@ -196,19 +196,21 @@ def contact_of(text: str) -> dict:
 
 
 # "2800 - 3400 (36 uur)": two amounts, neither starting with 0 as a Dutch number would.
-_AMOUNT_RANGE = re.compile(r"[1-9]\d{3,4}\s*[-\u2013]\s*[1-9]\d{3,4}(?!\d)")
+_AMOUNT = r"[1-9]\d?\.?\d{3}"
+# Tried before a phone number at each place, so the number after a range is still taken out.
+_PAY_OR_PHONE = re.compile(rf"(?P<pay>(?<![\w-]){_AMOUNT}\s*[-\u2013]\s*{_AMOUNT}(?![\d.]\d))|{_PHONE.pattern}")
 
 
 def _unless_period_or_pay(match: re.Match) -> str:
     found = match.group(0)
-    return found if _YEAR_RANGE.search(found) or _AMOUNT_RANGE.match(found) else ""
+    return found if match.group("pay") or _YEAR_RANGE.search(found) else ""
 
 
 def strip_contact(text: str) -> str:
     """The same text without e-mail, phone numbers and LinkedIn, and without labels left empty."""
     text = _EMAIL.sub("", text)
     text = _LINKEDIN.sub("", text)
-    text = _PHONE.sub(_unless_period_or_pay, text)
+    text = _PAY_OR_PHONE.sub(_unless_period_or_pay, text)
     text = _CONTACT_LABEL.sub("", "\n".join(re.sub(r"[ \t]{2,}", " ", line).rstrip(" |,·•") for line in text.splitlines()))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 

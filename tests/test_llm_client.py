@@ -138,9 +138,17 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
 
     client = _client(handler)
     client.complete([{"role": "user", "content": "x" * 4000}])
-    client.complete([{"role": "user", "content": "x" * 16000}])
-    assert 3000 <= seen[0] <= 3096 and seen[1] == 1024  # ceiling 4096: prompt taken off, never under a quarter
-    # A prompt that alone passes the ceiling is refused unpaid: it would stop the account for the day.
+    assert 3000 <= seen[0] <= 3096  # ceiling 4096: the prompt's share is taken off
+    # A prompt that leaves no room is refused unpaid: it would stop the account for the day.
     with pytest.raises(LLMError, match="te lang"):
-        client.complete([{"role": "user", "content": "x" * 40000}])
-    assert len(seen) == 2
+        client.complete([{"role": "user", "content": "x" * 16000}])
+    assert len(seen) == 1
+
+
+def test_a_cut_off_answer_is_one_failure_not_three_purchases():
+    cut = {"choices": [{"message": {"content": '{"a": "half'}, "finish_reason": "length"}], "usage": {}}
+    calls = []
+    client = _client(lambda request: calls.append(1) or httpx.Response(200, json=cut))
+    with pytest.raises(LLMError, match="paste niet"):
+        client.complete([{"role": "user", "content": "x"}])
+    assert len(calls) == 1

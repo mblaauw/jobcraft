@@ -234,6 +234,9 @@ class OpenAICompatClient:
                     choices = payload.get("choices") or []
                     if not choices:
                         raise LLMError("LLM response has no choices")
+                    if choices[0].get("finish_reason") == "length":
+                        # Half an answer: asking again would buy the same half twice more.
+                        raise LLMError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
                     text = (choices[0].get("message") or {}).get("content") or ""
                     return Completion(
                         text=text,

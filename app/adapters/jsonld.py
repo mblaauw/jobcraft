@@ -31,12 +31,7 @@ def jsonld_jobs(raw_html: str) -> list[dict]:
         try:
             node = json.loads(unescape(block))
         except ValueError:
-            # Unescaping first breaks a valid block whose description holds &quot;:
-            # read it as it is, then unescape its texts.
-            try:
-                node = _unescaped(json.loads(block))
-            except ValueError:
-                continue
+            continue
         stack = [node]
         while stack:
             current = stack.pop()
@@ -49,16 +44,6 @@ def jsonld_jobs(raw_html: str) -> list[dict]:
             elif isinstance(current, list):
                 stack.extend(current)
     return found
-
-
-def _unescaped(node):
-    if isinstance(node, str):
-        return unescape(node)
-    if isinstance(node, list):
-        return [_unescaped(item) for item in node]
-    if isinstance(node, dict):
-        return {key: _unescaped(value) for key, value in node.items()}
-    return node
 
 
 
