@@ -132,12 +132,16 @@ def test_events_are_in_the_export_and_gone_with_the_account(client):  # noqa: F8
     with store.connect() as con:
         gone = con.execute("SELECT id FROM users WHERE username='test-user'").fetchone()["id"]
     assert store.list_auth_events(user_id=gone)
-    member.post(
+    workspace = config.DATA_DIR / "users" / gone
+    assert (workspace / "activity").is_dir()
+    response = member.post(
         "/account/verwijderen",
         data={"_csrf": csrf_of(page), "password": password, "confirm": "VERWIJDER"},
         follow_redirects=False,
     )
+    assert response.status_code == 303
     assert store.list_auth_events(user_id=gone) == []
+    assert not workspace.exists()
 
 
 def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, monkeypatch):  # noqa: F811

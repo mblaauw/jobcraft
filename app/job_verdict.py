@@ -46,7 +46,8 @@ def _set_wanted(job_id: int, flag: bool) -> None:
 
 def route_for(job, digest: str | None = None) -> Route:
     """What this vacancy needs next for this person, the person's own wish included."""
-    return ranking.route_of(job, digest or matching.current_digest(), wanted=wanted(job["id"]))
+    digest = digest or matching.current_digest()
+    return ranking.route_of(ranking.for_display(job, digest), digest, wanted=wanted(job["id"]))
 
 
 def _can_ask() -> bool:
@@ -55,10 +56,14 @@ def _can_ask() -> bool:
     return getattr(runtime.manager, "client", None) is not None and not budget_reached()
 
 
+def _assessed(job) -> bool:
+    return job["match_score"] is not None and ranking.verdict_is_fresh(job, matching.current_digest())
+
+
 def state(job) -> dict:
     """{"pending": bool, "since": iso, "failed": bool} for the latest request of this vacancy."""
     task = tasks.latest(KIND, owner=tenancy.user_id(), key=_key(job["id"]))
-    if not task or job["match_score"] is not None:
+    if not task or _assessed(job):
         return {"pending": False, "since": "", "failed": False}
     since = task.get("started_at") or task.get("created_at") or ""
     pending = task["status"] in ("queued", "running") and _age(task.get("created_at")) < STALE_SECONDS
@@ -79,7 +84,7 @@ def _enqueue(job, retry: bool = False) -> bool:
 
 def request(job, decision: Route | None = None) -> bool:
     """Ask for what the route says this vacancy needs. True when work is on its way."""
-    if job["match_score"] is not None or not _can_ask():
+    if _assessed(job) or not _can_ask():
         return False
     decision = decision or route_for(job)
     if decision.outcome not in ("wait", "escalate"):
@@ -92,7 +97,7 @@ def deeper(job) -> bool:
 
     A failure earlier today does not stand in the way: this is an explicit retry.
     """
-    if job["match_score"] is not None or not _can_ask():
+    if _assessed(job) or not _can_ask():
         return False
     _set_wanted(job["id"], True)
     store.record_job_event(job["id"], "deeper", "asked")
@@ -101,13 +106,15 @@ def deeper(job) -> bool:
 
 def context(job) -> dict:
     """What the "Waarom dit (niet) past" part of the page shows."""
+    digest = matching.current_digest()
+    job = ranking.for_display(job, digest)
     reason = None
     if job["match_reason"]:
         try:
             reason = json.loads(job["match_reason"])
         except ValueError:
             reason = {"why": job["match_reason"]}
-    decision = None if job["match_score"] is not None else route_for(job)
+    decision = None if job["match_score"] is not None else route_for(job, digest)
     asked = request(job, decision) if decision else False
     return {
         "reason": reason,
@@ -120,34 +127,41 @@ def context(job) -> dict:
 
 @tasks.handler(KIND)
 def _task(task):
-    from . import auth
+    try:
+        return _assess(task)
+    except tasks.Interrupted:
+        raise
+    except Exception:
+        return tasks.Failed("De beoordeling is mislukt. Probeer het opnieuw.")
 
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
+
+def _assess(task):
+    tenancy.require_owner(task)
     job_id = int(json.loads(task["payload_json"])["job_id"])
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        job = store.get_job(job_id)
-        if job is None or job["match_score"] is not None:
-            return {}
-        preferences = profile.read_preferences()
-        profile_md = profile.read_public_excerpt(matching.PROFILE_PROMPT_LIMIT * 2)
-        digest = matching.current_digest(preferences, profile_md)
-        decision = route_for(job, digest)
-        if decision.outcome == "wait":
-            # Jev first: about a second, and often the last word.
-            signals = matching.signal_one(dict(job), preferences, digest_base=digest)
-            if signals is not None:
-                ranking.after_signals(job_id, signals)
-                job = store.get_job(job_id)
-                decision = route_for(job, digest)
-        if decision.outcome in ("act", "excluded", "verdict"):
-            return {"route": decision.outcome, "code": decision.code}
-        if budget_reached():  # the limit may have been crossed since the page asked
-            return {"route": "budget", "code": decision.code}
-        score = matching.judge(runtime.get_manager(), job, preferences, profile_md, feedback.load(), digest)
-        ranking.after_verdict(job_id, score)
+    job = store.get_job(job_id)
+    if job is None:
+        return {}
+    preferences = profile.read_preferences()
+    profile_md = profile.read_public_excerpt(matching.PROFILE_PROMPT_LIMIT * 2)
+    digest = matching.current_digest(preferences, profile_md)
+    if ranking.verdict_is_fresh(job, digest):
         _set_wanted(job_id, False)
+        return {}
+    decision = route_for(job, digest)
+    if decision.outcome == "wait":
+        if budget_reached():
+            return {"route": "budget", "code": decision.code}
+        # Jev first: about a second, and often the last word.
+        signals = matching.signal_one(dict(job), preferences, digest_base=digest)
+        if signals is not None:
+            ranking.after_signals(job_id, signals)
+            job = store.get_job(job_id)
+            decision = route_for(job, digest)
+    if decision.outcome in ("act", "excluded", "verdict"):
+        return {"route": decision.outcome, "code": decision.code}
+    if budget_reached():  # the limit may have been crossed since the page asked
+        return {"route": "budget", "code": decision.code}
+    score = matching.judge(runtime.get_manager(), job, preferences, profile_md, feedback.load(), digest)
+    ranking.after_verdict(job_id, score)
+    _set_wanted(job_id, False)
     return {"score": score, "route": "verdict", "code": decision.code}

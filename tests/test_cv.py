@@ -9,7 +9,7 @@ import pytest
 from test_jobs_page import client  # noqa: F401
 from test_studio import _manager
 
-from app import application_plan, cv_ai, cv_model, profile, runtime, store, tasks
+from app import application_plan, cv_ai, cv_model, profile, runtime, store, tasks, tenancy
 
 READ = {
     "summary": "Adviseur die klanten en monteurs bij elkaar brengt.",
@@ -38,7 +38,8 @@ def _run(kind):
     """What the worker does with the queued CV task."""
     while task := tasks.claim_next():
         if task["kind"] == kind:
-            (cv_ai._task_import if kind == "cv_import" else cv_ai._task_coach)(task)
+            with tenancy.scope({"id": task["owner"], "username": "fixture"}):
+                (cv_ai._task_import if kind == "cv_import" else cv_ai._task_coach)(task)
         tasks.finish(task["id"])
 
 
@@ -60,7 +61,16 @@ def test_edited_lines_keep_where_they_came_from(cv):
 def test_reading_in_strips_contact_details_and_waits_for_approval(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(runtime, "manager", _manager([READ, {"notes": []}]))
     pasted = "Jan Voorbeeld\njan@voorbeeld.nl\n06 12345678\n\n" + "Adviseur bij Voorbeeldbedrijf. " * 6
-    client.post("/profile/cv/inlezen", data={"bron": "tekst", "tekst": pasted})
+    from bs4 import BeautifulSoup
+
+    preview = client.post("/profile/cv/inlezen", data={"bron": "tekst", "tekst": pasted})
+    assert not store.meta_get(cv_ai.TEXT_KEY)
+    html = BeautifulSoup(preview.text, "html.parser")
+    text = html.select_one("#cv-preview").text
+    assert "Jan Voorbeeld" not in text and "jan@voorbeeld.nl" not in text and "12345678" not in text
+    client.post("/profile/cv/inlezen", data={"bron": "tekst", "tekst": text, "actie": "delen",
+                "base": html.select_one("input[name=base]")["value"],
+                "contact_token": html.select_one("input[name=contact_token]")["value"]})
     waiting = json.loads(store.meta_get(cv_ai.TEXT_KEY))
     assert "jan@voorbeeld.nl" not in waiting["text"] and "12345678" not in waiting["text"]
     assert "We lezen je cv" in client.get("/profile").text

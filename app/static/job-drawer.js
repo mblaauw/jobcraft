@@ -84,7 +84,7 @@
       hide.setAttribute("aria-pressed", String(hidden));
       hide.title = hidden ? "Terugzetten" : "Negeren";
       hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Negeer: ") + jobTitle);
-      save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected"].includes(status);
+      save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn"].includes(status);
       row.classList.toggle("is-dimmed", hidden);
     }
     const labels = { saved: "Bewaard", applied: "Gereageerd", ignored: "Genegeerd" };
@@ -209,9 +209,10 @@
     body.replaceChildren();
     announce("");
     if (previous) {
+      if (previousOpener?.isConnected) previousOpener.focus({ preventScroll: true });
       window.requestAnimationFrame(() => {
-        if (dialog.open) return;
-        if (previousOpener && previousOpener.isConnected) previousOpener.focus({ preventScroll: true });
+        // A fast Tab or j after Escape must keep the focus and scroll it just chose.
+        if (dialog.open || (previousOpener?.isConnected && document.activeElement !== previousOpener)) return;
         window.scrollTo(previous.scrollX, previous.scrollY);
       });
     }

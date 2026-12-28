@@ -6,8 +6,9 @@ import json
 import logging
 import re
 
-from . import geo, profile, ranking, reach, runtime, store
-from .scoring.rules import GENERIC_ROLE_WORDS
+from . import geo, profile, ranking, reach, runtime, store, systemone
+from .scoring import eligibility, rules, signals, wishes
+from .store.jobs import cached_recommendations
 from .workflows import _budget_reached
 
 log = logging.getLogger("jobcraft")
@@ -18,7 +19,7 @@ MAX_QUESTIONS = 3
 SWIPE_COUNT = 5
 ANSWERS_HEADING = profile.ANSWERS_HEADING
 ROLES_HEADING = "Gewenste functies"
-HOURS = {"any": (None, None), "tot24": (8, 24), "24-32": (24, 32), "32-40": (32, 40)}
+HOURS = eligibility.HOURS
 TRAVEL_CHOICES = (15, 30, 45, 60, 90)
 SALARY_CHOICES = (2500, 3000, 3500, 4000, 5000, 6000)
 LEVEL_WORDS = {"junior": ["junior", "trainee"], "medior": ["medior"], "senior": ["senior"]}
@@ -50,7 +51,7 @@ def _keywords(role: str) -> list[str]:
     """The whole role plus its distinctive words, so 'Projectleider water' finds both."""
     words = [
         word for word in re.findall(r"[\w-]+", role.lower())
-        if len(word) >= 5 and word not in GENERIC_ROLE_WORDS
+        if len(word) >= 5 and word not in rules.GENERIC_ROLE_WORDS
     ]
     return list(dict.fromkeys([role.lower(), *words]))
 
@@ -73,15 +74,54 @@ def tracks_for(roles: list[str], existing: list[dict]) -> list[dict]:
     return tracks
 
 
-def catalogue_count(roles: list[str], veto: list[str], remote: str, levels: list[str]) -> int:
-    include = [term for track in tracks_for(roles, []) for term in track["keywords"]]
-    exclude = list(veto)
-    if remote in ("remote", "hybrid"):
-        exclude.append("geen thuiswerk")
-    exclude_titles = [
-        word for level, words in LEVEL_WORDS.items() if levels and level not in levels for word in words
-    ]
-    return store.count_catalogue(include, exclude, exclude_titles)
+def catalogue_count(preferences: dict) -> int:
+    """How many new vacancies could fit these choices, including an unsaved home."""
+    include = [term for track in preferences["tracks"] for term in rules.track_keywords(track)]
+    veto = preferences["keywords"]["veto"]
+    requested = preferences["wishes"]
+    filters = preferences["hard_filters"]
+    check_signals = any(filters.get(key) for key, _label in DEALBREAKERS)
+    signal_digest = systemone.signals_digest(preferences=preferences) if check_signals else None
+    home = preferences["home"]
+    home_key = signals._home_key(home)
+
+    def preview(job):
+        text = job["search_text"] or ""
+        if include and not any(rules.has_term(term, text) for term in include):
+            return False
+        if any(rules.has_term(term, text) for term in veto):
+            return False
+        if check_signals:
+            current = job["typed_signals"] and ranking.signals_current(job, signal_digest)
+            if rules.signal_adjust(job if current else {}, text, filters) < 0:
+                return False
+        if requested["contracts"]:
+            offered = wishes.contract_types(text)
+            if offered and not offered.intersection(requested["contracts"]):
+                return False
+        if requested["seniority"]:
+            level = wishes.seniority_of(job["title"] or "")
+            if level and level not in requested["seniority"]:
+                return False
+        if requested["remote"] != "any" and wishes.remote_adjust(text, requested["remote"])[0] < 0:
+            return False
+        if not (home["lat"] or home["lon"]):
+            return True
+        if job["travel_json"] and job["travel_key"] == store.travel_key(home_key, job):
+            return not geo.too_far(geo.judge(json.loads(job["travel_json"]), home))
+        return not geo.too_far(geo.assess(
+            job["location"], job["lat"], job["lon"], job["description"], job["title"], home_settings=home,
+        ))
+
+    return store.count_catalogue(preferences, preview)
+
+
+def hours_choice(preferences: dict) -> str:
+    hard = preferences["hard_filters"]
+    bounds = hard["hours_min"], hard["hours_max"]
+    if bounds == (8, 24):  # previously "Tot 24" also imposed an unlabelled minimum
+        return "tot24"
+    return next((key for key, pair in HOURS.items() if pair == bounds), "any")
 
 
 def minutes_from(raw: object) -> int:
@@ -105,24 +145,34 @@ def longest_budget(home: dict) -> int:
     return reach.longest(home) or 30
 
 
-def save_home(place: str, minutes: int, modes: list[str]) -> bool:
-    """Store the home and refresh travel estimates; False when the place is unknown.
-
-    One time budget for every way you travel; ticking nothing means e-bike and OV.
-    """
+def proposed_home(place: str, minutes: int, modes: list[str]) -> dict | None:
+    """Build the same travel settings for previews and saves, without writing either."""
     key = " ".join(place.split()).lower()
     if key not in geo.PLACES:
-        return False
-    preferences = profile.read_preferences()
+        return None
     lat, lon = geo.PLACES[key]
     modes = modes_from(modes)
-    home = {
+    return {
         "label": geo.PLACE_LABELS[key],
         "lat": lat,
         "lon": lon,
         **reach.budgets(geo.budget(minutes, 180) or 30, modes),
         "car_available": "auto" in modes,
     }
+
+
+def home_from_form(form) -> dict | None:
+    return proposed_home(
+        str(form.get("place") or ""), minutes_from(form.get("minutes")),
+        [str(mode) for mode in form.getlist("vervoer")],
+    )
+
+
+def save_home(place: str, minutes: int, modes: list[str]) -> bool:
+    home = proposed_home(place, minutes, modes)
+    if not home:
+        return False
+    preferences = profile.read_preferences()
     if preferences["home"] != home:
         preferences["home"] = home
         profile.write_preferences(preferences)
@@ -162,7 +212,8 @@ def pick_swipes() -> list[int]:
 
 def swipe_queue() -> list[int]:
     try:
-        return [int(item) for item in json.loads(store.meta_get("start_swipe") or "[]")]
+        ids = [int(item) for item in json.loads(store.meta_get("start_swipe") or "[]")]
+        return [row["id"] for row in cached_recommendations(ids)]
     except (TypeError, ValueError):
         return []
 
@@ -264,20 +315,12 @@ def _keep_weighted(preferences: dict, tagged: str, plain: tuple[str, str], words
 
 def choices_context(preferences: dict) -> dict:
     """What the wishes form needs to show the current choices."""
-    hard = preferences["hard_filters"]
     return {
         "roles": ", ".join(track["name"] for track in preferences["tracks"]),
         "likes": ", ".join([str(item.get("tag")) for item in preferences.get("likes") or []] + preferences["keywords"]["boost"]),
         "veto": ", ".join([str(item.get("tag")) for item in preferences.get("dislikes") or []] + preferences["keywords"]["veto"]),
-        "hours_choice": next(
-            (key for key, (low, high) in HOURS.items() if (hard["hours_min"], hard["hours_max"]) == (low, high)), "any"
-        ),
+        "hours_choice": hours_choice(preferences),
         "salary_choices": SALARY_CHOICES,
         "dealbreakers": DEALBREAKERS,
-        "count": catalogue_count(
-            [track["name"] for track in preferences["tracks"]],
-            preferences["keywords"]["veto"],
-            preferences["wishes"]["remote"],
-            preferences["wishes"]["seniority"],
-        ),
+        "count": catalogue_count(preferences),
     }

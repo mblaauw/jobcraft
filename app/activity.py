@@ -107,6 +107,25 @@ def _directory(owner: str) -> Path:
     return config.DATA_DIR / "users" / owner / "activity"
 
 
+def prune_daily_files(directory: Path, now: datetime, days: int) -> None:
+    """Only remove dated logs in a real workspace, including on days with no writes."""
+    if directory.resolve() != config.DATA_DIR.resolve() / directory.relative_to(config.DATA_DIR):
+        return
+    cutoff = (now - timedelta(days=days)).date().isoformat()
+    for path in directory.glob("*.jsonl"):
+        if _DAY.fullmatch(path.stem) and path.stem < cutoff and not path.is_symlink() and path.is_file():
+            path.unlink(missing_ok=True)
+
+
+def prune(owner: str, now: datetime) -> None:
+    prune_daily_files(_directory(owner), now, retention_days())
+
+
+def forget(owner: str) -> None:
+    with _guard:
+        _last.pop(owner, None)
+
+
 def describe(method: str, route: str) -> tuple[str, str]:
     """(part of the app, what was done) for a route as the code names it."""
     known = ACTIONS.get((method, route))
@@ -155,10 +174,7 @@ def record(owner: str, method: str, route: str, path: str, status: int, duration
         finally:
             os.close(descriptor)
         if new_day:
-            cutoff = (now - timedelta(days=retention_days())).strftime("%Y-%m-%d")
-            for old in directory.glob("*.jsonl"):
-                if old.stem < cutoff:
-                    old.unlink(missing_ok=True)
+            prune(owner, now)
     except Exception:
         log.exception("could not write the activity log")
 

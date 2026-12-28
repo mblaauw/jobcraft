@@ -417,7 +417,10 @@ def test_redoing_the_choices_restarts_the_vacancy_count(flow):
 
 
 def test_a_pdf_cv_is_enough_to_make_documents_later(flow, monkeypatch):
+    from types import SimpleNamespace
+
     monkeypatch.setattr(tenancy, "LEGACY_ID", "not-this-account")
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     assert flow.post("/start/cv", files={"cv": ("cv.pdf", _pdf(CV), "application/pdf")}).status_code == 200
     flow.post(
         "/start/cv/confirm",
@@ -490,7 +493,6 @@ def test_a_confirmed_quick_start_cv_lands_in_mijn_cv_with_its_hours(flow, monkey
         "education": [], "skills": ["Planning"], "languages": [], "extras": [], "interests": [],
     }
     monkeypatch.setattr(runtime, "manager", _manager([read_back, {"notes": []}]))
-    monkeypatch.setattr(cv_ai.config, "LLM_API_KEY", "test")
     response = flow.post("/start/cv/confirm", data={
         "role": ["Projectcoördinator"],
         "section_summary": "Projectcoördinator in cultuur en duurzaamheid, zoekt 28 tot 32 uur per week in Amsterdam.",
@@ -501,7 +503,8 @@ def test_a_confirmed_quick_start_cv_lands_in_mijn_cv_with_its_hours(flow, monkey
         owner = con.execute("SELECT id FROM users WHERE username='test'").fetchone()["id"]
     while task := tasks.claim_next():  # what the worker does with the queued CV tasks
         if task["kind"] in ("cv_import", "cv_coach"):
-            (cv_ai._task_import if task["kind"] == "cv_import" else cv_ai._task_coach)(task)
+            with tenancy.scope({"id": task["owner"], "username": "fixture"}):
+                (cv_ai._task_import if task["kind"] == "cv_import" else cv_ai._task_coach)(task)
         tasks.finish(task["id"])
     with tenancy.scope({"id": owner}):
         assert profile.read_preferences()["hard_filters"]["hours_min"] == 24  # "28 tot 32 uur" -> 24 tot 32

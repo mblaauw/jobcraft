@@ -31,6 +31,7 @@ from ..auth import require_user
 from ..scoring import reasons
 from ..util import now_iso
 from ..web import templates
+from ..workspace_edits import editing
 from .profile import _assess_soon
 
 log = logging.getLogger("jobcraft")
@@ -87,14 +88,13 @@ async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
     display_name = tenancy.display_name()
 
     def read() -> tuple[dict, dict]:
-        text = cv_text.extract_text(raw, filename)
+        text = profile.public_excerpt(cv_text.extract_text(raw, filename), cv_text.MAX_CHARS)
         return cv_text.read_cv(text, display_name), cv_text.contact_of(text)
 
     try:
         found, contact = await run_in_threadpool(read)
     except ValueError as exc:
         return _page(request, "start_cv.html", step, update=update, error=str(exc))
-    document_contact.suggest(contact)  # for the top of documents; it never reaches the AI
     token = ""
     can_store = tenancy.user_id() != tenancy.LEGACY_ID and filename.lower().endswith(".docx")
     if can_store and (cv_uploads.is_generated() or not (config.seed_dir() / "cv.docx").exists()):
@@ -110,12 +110,26 @@ async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
         found=found,
         titles=cv_text.SECTION_TITLES,
         cv_token=token,
+        base=cv_model.profile_digest(),
+        contact_token=cv_uploads.stage_contact(contact, request.state.auth_session_id),
     )
 
 
 @router.post("/start/cv/confirm")
 async def start_cv_confirm(request: Request):
-    form = await request.form()
+    return await run_in_threadpool(_confirm_cv, request, await request.form())
+
+
+@editing()
+def _confirm_cv(request: Request, form):
+    if form.get("cancel"):
+        session = request.state.auth_session_id
+        cv_uploads.cancel(str(form.get("cv_token") or ""), session)
+        cv_uploads.take_contact(str(form.get("contact_token") or ""), session)
+        return RedirectResponse(url="/account" if _update(form) else "/start/cv", status_code=303)
+    if form.get("base") and form["base"] != cv_model.profile_digest():
+        return _page(request, "start_cv.html", None if _update(form) else 1, update=_update(form),
+                     error="Je profiel is intussen gewijzigd. Controleer je cv opnieuw.")
     roles = [*form.getlist("role"), *onboarding.split_terms(str(form.get("more_roles") or ""))]
     skills = [*form.getlist("skill"), *onboarding.split_terms(str(form.get("more_skills") or ""))]
     sections = {
@@ -124,6 +138,8 @@ async def start_cv_confirm(request: Request):
     updates = cv_text.profile_markdown(sections)
     if updates:
         profile.merge_sections(updates)
+    if contact_token := form.get("contact_token"):
+        document_contact.suggest(cv_uploads.take_contact(str(contact_token), request.state.auth_session_id))
     preferences = profile.read_preferences()
     if roles:  # Coming back later to add a CV must not wipe the chosen functions.
         preferences["tracks"] = onboarding.tracks_for(list(dict.fromkeys(map(str, roles))), preferences["tracks"])
@@ -186,15 +202,7 @@ def start_choices(request: Request):
         preferences=preferences,
         roles=", ".join(track["name"] for track in preferences["tracks"]),
         veto=", ".join(preferences["keywords"]["veto"]),
-        hours_choice=next(
-            (
-                key
-                for key, (low, high) in onboarding.HOURS.items()
-                if (preferences["hard_filters"]["hours_min"], preferences["hard_filters"]["hours_max"])
-                == (low, high)
-            ),
-            "any",
-        ),
+        hours_choice=onboarding.hours_choice(preferences),
         travel_choices=onboarding.TRAVEL_CHOICES,
         travel_current=min(
             onboarding.TRAVEL_CHOICES, key=lambda value: abs(value - onboarding.longest_budget(preferences["home"]))
@@ -203,32 +211,22 @@ def start_choices(request: Request):
         modes_current=onboarding.current_modes(preferences["home"]),
         salary_choices=onboarding.SALARY_CHOICES,
         dealbreakers=onboarding.DEALBREAKERS,
+        has_dealbreakers=any(preferences["hard_filters"].get(key) for key, _ in onboarding.DEALBREAKERS),
         place_labels=sorted(set(geo.PLACE_LABELS.values()), key=str.casefold),
-        count=onboarding.catalogue_count(
-            [track["name"] for track in preferences["tracks"]],
-            preferences["keywords"]["veto"],
-            preferences["wishes"]["remote"],
-            preferences["wishes"]["seniority"],
-        ),
+        count=onboarding.catalogue_count(preferences),
     )
 
 
 @router.post("/start/keuzes/teller")
 async def start_count(request: Request):
     form = await request.form()
-    known = await run_in_threadpool(
-        onboarding.save_home,
-        str(form.get("place") or ""),
-        onboarding.minutes_from(form.get("minutes")),
-        [str(mode) for mode in form.getlist("vervoer")],
-    )
-    count = onboarding.catalogue_count(
-        onboarding.split_terms(str(form.get("roles") or "")),
-        onboarding.split_terms(str(form.get("veto") or "")),
-        str(form.get("remote") or "any"),
-        [str(level) for level in form.getlist("seniority")],
-    )
-    return {"count": count, "place_known": known}
+    preferences = profile.read_preferences()
+    onboarding.apply_choices(preferences, form)
+    home = onboarding.home_from_form(form)
+    if home:
+        preferences["home"] = home
+    count = await run_in_threadpool(onboarding.catalogue_count, preferences)
+    return {"count": count, "place_known": home is not None}
 
 
 @router.post("/start/keuzes")
@@ -236,13 +234,9 @@ async def start_choices_save(request: Request):
     form = await request.form()
     preferences = profile.read_preferences()
     roles, tracks_changed = onboarding.apply_choices(preferences, form)
+    if home := onboarding.home_from_form(form):
+        preferences["home"] = home
     profile.write_preferences(preferences)
-    await run_in_threadpool(
-        onboarding.save_home,
-        str(form.get("place") or ""),
-        onboarding.minutes_from(form.get("minutes")),
-        [str(mode) for mode in form.getlist("vervoer")],
-    )
     if roles or not profile.profile_exists():
         profile.merge_sections({onboarding.ROLES_HEADING: ", ".join(roles) or "Staat nog open."})
     if store.meta_get("start_finished_at"):  # Later edit from the profile page: back to the list.
@@ -262,6 +256,8 @@ async def start_choices_save(request: Request):
 def start_swipe(request: Request):
     queue = onboarding.swipe_queue()
     job = store.get_job(queue[0]) if queue else None
+    if job is not None:
+        job = ranking.for_display(job)
     if job is None:
         return RedirectResponse(url="/start/vragen", status_code=303)
     answered = int(store.meta_get("start_swipe_done") or 0)

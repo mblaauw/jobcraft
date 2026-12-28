@@ -14,6 +14,7 @@ TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "templates"
 
 def _register_filters(env):
     env.filters["amsterdam"] = _amsterdam
+    env.globals["ai_available"] = lambda: True
     env.globals["csrf_input"] = lambda request: ""
     return env
 
@@ -306,6 +307,6 @@ def test_a_healthy_source_shows_one_line_and_keeps_its_detail_behind_the_row():
     assert "volledige tekst" not in visible and "laatste rondes" not in visible
     detail = row.select_one("details").get_text(" ", strip=True)
     assert detail.startswith("Details")
-    assert "RSS-feed: Leest de feed." in detail and "80% met volledige tekst" in detail
+    assert "RSS-feed: Leest de feed." in detail and "80% met minstens 500 tekens" in detail
     assert "laatste rondes: 10, 11, 12" in detail and "3 pagina's overgeslagen" in detail
     assert "Details" not in render("sources.html", "/sources", role="user", **context).get_text()

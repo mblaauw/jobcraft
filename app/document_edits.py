@@ -8,7 +8,7 @@ import json
 
 from docx import Document
 
-from . import config, docs, llm_schemas, profile, runtime, store, tenancy
+from . import config, docs, document_versions, llm_schemas, profile, runtime, store, tenancy
 from .docs import template_count
 from .document_content import cv_lines, is_structured_cv, is_structured_letter, letter_lines
 from .util import now_iso, parse_json_object
@@ -48,36 +48,30 @@ def save_edited_version(job, kind: str, content: dict) -> int:
         else:
             clean = {"paragraphs": docs.parse_letter(json.dumps(content))}
         directory = docs._job_dir(job)
-        version = docs._next_document_version(directory, kind, store.list_documents(job["id"]))
+        minimum = docs._next_document_version(directory, kind, store.list_documents(job["id"]))
+        version = document_versions.reserve(job["id"], kind, minimum)
         stem = f"{kind}-v{version}"
-        docx_path = directory / f"{stem}.docx"
-        if kind == "resume":
-            docs.render_cv(job, clean, docx_path, template_bytes=template_bytes)
-        else:
-            docs.render_letter(job, clean["paragraphs"], docx_path)
-        pdf_path, pdf_error = None, None
-        try:
-            pdf_path = docs.convert_pdf(docx_path)
-        except (docs.subprocess.SubprocessError, OSError) as exc:
-            pdf_error = type(exc).__name__
-        meta = {
-            "kind": kind,
-            "version": version,
-            "job_id": job["id"],
-            "created_at": now_iso(),
-            "edited": True,
-            "content": clean,
-            "pdf_error": pdf_error,
-        }
-        (directory / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
-        store.add_document(
-            job["id"],
-            kind,
-            version,
-            str(docx_path.relative_to(config.DATA_DIR)),
-            str(pdf_path.relative_to(config.DATA_DIR)) if pdf_path else None,
-            json.dumps(meta, ensure_ascii=False),
-        )
+        with document_versions.staging(directory) as work:
+            docx_path = work / f"{stem}.docx"
+            if kind == "resume":
+                docs.render_cv(job, clean, docx_path, template_bytes=template_bytes)
+            else:
+                docs.render_letter(job, clean["paragraphs"], docx_path)
+            pdf_path, pdf_error = None, None
+            try:
+                pdf_path = docs.convert_pdf(docx_path)
+            except (docs.subprocess.SubprocessError, OSError) as exc:
+                pdf_error = type(exc).__name__
+            meta = {
+                "kind": kind,
+                "version": version,
+                "job_id": job["id"],
+                "created_at": now_iso(),
+                "edited": True,
+                "content": clean,
+                "pdf_error": pdf_error,
+            }
+            document_versions.publish(docx_path, pdf_path, meta)
     return version
 
 

@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from . import (
     application_plan,
-    auth,
+    applications,
     career_position,  # noqa: F401  (registers its task)
     config,
     cv_ai,  # noqa: F401  (registers its tasks)
@@ -40,24 +40,39 @@ log = logging.getLogger("jobcraft")
 _document_lock = threading.Lock()
 
 
-def _run_scan() -> dict:
+def _run_scan() -> dict | tasks.Failed:
     store.meta_set("scan_status", "running")
     try:
         summary = sources.scan()
         feedback.refresh_document_frequency()
         _refresh_index()
         store.meta_set("scan_summary", json.dumps(summary, ensure_ascii=False))
-        store.meta_set("scan_status", "done")
+        result = summary
+        failed = len(summary.get("errors", []))
+        if failed:
+            partial = bool(summary.get("new") or summary.get("updated")) or any(
+                item.get("status") == "ok" for item in summary.get("sources", {}).values()
+            )
+            message = "Niet alle bronnen konden worden opgehaald." if partial else "Ophalen is mislukt."
+            store.meta_set("scan_status", "error: partial" if partial else f"error: {message}")
+            result = tasks.Failed(message, {
+                "partial": partial, "failed": failed,
+                "new": summary.get("new", 0), "updated": summary.get("updated", 0),
+            })
+            if not partial:
+                return result
+        else:
+            store.meta_set("scan_status", "done")
         if os.environ.get("MATCH_AFTER_SCAN", "1") != "0":
             for owner in store.active_owners_with_profile():
                 tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}", follow=True)
-        return summary
+        return result
     except tasks.Interrupted:  # not a failure: the round goes back in the queue once
         store.meta_set("scan_status", "interrupted")
         raise
-    except Exception as exc:
+    except Exception:
         log.exception("scan failed")
-        store.meta_set("scan_status", f"error: {exc}"[:400])
+        store.meta_set("scan_status", "error: Ophalen is mislukt.")
         raise
 
 
@@ -75,7 +90,8 @@ def _task_index(task):
     """At worker start: build or complete the index, then re-rank everyone with it."""
     if task["owner"] is not None:
         raise RuntimeError("index tasks must be shared")
-    if _refresh_index():
+    # A scan can tolerate an unavailable index. Here rebuilding it is the entire task.
+    if job_index.refresh():
         for owner in store.active_owners_with_profile():
             tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
     return {}
@@ -89,7 +105,7 @@ def _refresh_notifications() -> None:
         log.exception("match notifications failed")
 
 
-def _run_match() -> None:
+def _run_match() -> tasks.Failed | None:
     """Work through the queue in a few rounds, stopping at the budget or without progress."""
     store.meta_set("match_status", "running")
     try:
@@ -105,21 +121,38 @@ def _run_match() -> None:
             summary["errors"] = [*summary.get("errors", []), *current.get("errors", [])]
             summary["remaining"] = current.get("remaining", 0)
             summary["routes"] = current.get("routes") or summary.get("routes") or {}
+            if current.get("budget_reached"):
+                status = "budget"
+                break
             if not (current.get("matched") or current.get("signals")):
                 break
         if summary:
             summary["finished_at"] = datetime.now(UTC).isoformat()
             store.meta_set("match_summary", json.dumps(summary, ensure_ascii=False))
-            if summary.get("failed") and not summary.get("matched"):
-                status = f"error: {summary['failed']} beoordelingen mislukt"
+            if summary.get("failed"):
+                partial = bool(summary["matched"] or summary["signals"])
+                count = summary["failed"]
+                message = "1 beoordeling mislukt" if count == 1 else f"{count} beoordelingen mislukt"
+                store.meta_set("match_status", "error: partial" if partial else f"error: {message}")
+                _refresh_notifications()
+                return tasks.Failed(message, {
+                    "partial": partial, "matched": summary["matched"], "signals": summary["signals"],
+                    "failed": count,
+                })
         store.meta_set("match_status", status)
         _refresh_notifications()
-    except Exception as exc:
+    except tasks.Interrupted:
+        store.meta_set("match_status", "interrupted")
+        raise
+    except Exception:
         log.exception("matching failed")
-        store.meta_set("match_status", f"error: {exc}"[:400])
+        message = "Het beoordelen van de vacatures is mislukt."
+        store.meta_set("match_status", f"error: {message}")
+        return tasks.Failed(message)
 
 
 DOC_STALE_SECONDS = 15 * 60
+AI_LIMIT = "Je daglimiet voor AI is bereikt. Morgen kan het weer."
 
 
 def _doc_status(job_id: int) -> dict:
@@ -145,7 +178,7 @@ def _doc_status(job_id: int) -> dict:
     return status
 
 
-def _run_document(job_id: int, kind: str) -> None:
+def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
     """kind: plan, both, resume or motivatie. The stage tells the page where the work is."""
     key = f"doc_status:{job_id}"
     started = _doc_status(job_id).get("started_at") or datetime.now(UTC).isoformat()
@@ -165,6 +198,9 @@ def _run_document(job_id: int, kind: str) -> None:
         )
 
     try:
+        if _budget_reached():
+            store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": AI_LIMIT}))
+            return tasks.Failed(AI_LIMIT)
         job = store.get_job(job_id)
         if not job:
             raise RuntimeError("vacature niet gevonden")
@@ -173,6 +209,9 @@ def _run_document(job_id: int, kind: str) -> None:
         version = None
         if kind == "plan":
             application_plan.make(mgr, job, emit)
+            # A user can apply or hide the job while research is in progress.
+            if latest := store.get_job(job_id):
+                applications.on_the_list(dict(latest))
         elif kind.startswith("tone:"):
             _tone, tone, document_id = kind.split(":")
             row = store.get_document(int(document_id))
@@ -211,10 +250,14 @@ def _run_document(job_id: int, kind: str) -> None:
             )
             retry = {"retry": exc.failed[0]}  # what is there is not written, and paid for, twice
         store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, **retry}))
+        return tasks.Failed(message, {"partial": True, **retry} if retry else None)
 
 
-def _run_bootstrap() -> None:
+def _run_bootstrap() -> tasks.Failed | None:
     try:
+        if _budget_reached():
+            store.meta_set("bootstrap_status", f"error: {AI_LIMIT}")
+            return tasks.Failed(AI_LIMIT)
         mgr = get_manager()
         full = store.meta_get("consolidation_full", "0") == "1"
         incremental_ready = (
@@ -246,80 +289,42 @@ def _run_bootstrap() -> None:
         log.info("consolidation draft ready: %s", draft)
     except Exception as exc:
         log.exception("consolidation failed")
-        message = str(exc)
+        message = "Het profielvoorstel kon niet worden gemaakt. Probeer het opnieuw."
         if isinstance(exc, LLMAuthError):
             message = "API-key verlopen of ongeldig. Werk LLM_API_KEY bij en herstart de app."
-        store.meta_set("bootstrap_status", f"error: {message}"[:500])
+        store.meta_set("bootstrap_status", f"error: {message}")
+        return tasks.Failed(message)
 
 
 @tasks.handler("digest")
 def _task_digest(task):
+    tenancy.require_owner(task)
     return {"result": digest.send_if_due()}
 
 
 @tasks.handler("rerank")
 def _task_rerank(task):
-    user = auth._get_user_by_id(task["owner"])
-    if user is None:
-        raise RuntimeError("unknown task owner")
-    with tenancy.scope(
-        {
-            "id": user["id"],
-            "username": user["username"],
-            "display_name": user["display_name"],
-            "role": user["role"],
-        }
-    ):
-        ranking.rerank_all()
+    tenancy.require_owner(task)
+    ranking.rerank_all()
 
 
 @tasks.handler("match")
 def _task_match(task):
-    user = auth._get_user_by_id(task["owner"])
-    if user is None:
-        raise RuntimeError("unknown task owner")
-    with tenancy.scope(
-        {
-            "id": user["id"],
-            "username": user["username"],
-            "display_name": user["display_name"],
-            "role": user["role"],
-        }
-    ):
-        _run_match()
+    tenancy.require_owner(task)
+    return _run_match()
 
 
 @tasks.handler("consolidate")
 def _task_consolidate(task):
-    user = auth._get_user_by_id(task["owner"])
-    if user is None:
-        raise RuntimeError("unknown task owner")
-    with tenancy.scope(
-        {
-            "id": user["id"],
-            "username": user["username"],
-            "display_name": user["display_name"],
-            "role": user["role"],
-        }
-    ):
-        _run_bootstrap()
+    tenancy.require_owner(task)
+    return _run_bootstrap()
 
 
 @tasks.handler("document")
 def _task_document(task):
-    user = auth._get_user_by_id(task["owner"])
-    if user is None:
-        raise RuntimeError("unknown task owner")
+    tenancy.require_owner(task)
     payload = json.loads(task["payload_json"])
-    with tenancy.scope(
-        {
-            "id": user["id"],
-            "username": user["username"],
-            "display_name": user["display_name"],
-            "role": user["role"],
-        }
-    ):
-        _run_document(int(payload["job_id"]), str(payload["kind"]))
+    return _run_document(int(payload["job_id"]), str(payload["kind"]))
 
 
 @tasks.handler("scan")

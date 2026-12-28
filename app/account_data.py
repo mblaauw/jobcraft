@@ -7,12 +7,15 @@ import json
 import shutil
 import sqlite3
 import zipfile
+from pathlib import Path
 
 from . import config, store, tenancy
 
 # Sign-in data is never part of an export.
 _NOT_EXPORTED = {"auth_sessions", "users"}
 _SHARED = {"jobs", "meta", "sources", "source_configs", "token_df"}
+# The first account shares its root with the database and *all* member workspaces.
+_LEGACY_FILES = ("profile", "jobs", "templates", "ai-log", "activity")
 
 
 def _owned_tables(con: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -32,12 +35,36 @@ def _owned_tables(con: sqlite3.Connection) -> list[tuple[str, str]]:
     return owned
 
 
-def _workspace():
-    root = (config.DATA_DIR / "users").resolve()
-    path = config.workspace_dir().resolve()
-    if path == root or not path.is_relative_to(root):
+def _workspace() -> Path:
+    root = config.DATA_DIR / "users"
+    path = config.workspace_dir()
+    if (
+        path.parent != root
+        or path.name in ("", ".", "..")
+        or root.is_symlink()
+        or path.is_symlink()
+    ):
         raise ValueError("Dit account heeft geen eigen map.")
     return path
+
+
+def _export_files(archive: zipfile.ZipFile, owner: str) -> None:
+    if owner == tenancy.LEGACY_ID:
+        workspace = config.DATA_DIR
+        roots = [workspace / name for name in _LEGACY_FILES]
+    else:
+        workspace = _workspace()
+        roots = [workspace]
+    for root in roots:
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(workspace)
+            # Staged CVs contain session metadata. Only export published files.
+            if any(part.startswith(".") for part in relative.parts):
+                continue
+            if not path.is_symlink() and path.is_file():
+                archive.write(path, f"bestanden/{relative.as_posix()}")
 
 
 def export_zip() -> bytes:
@@ -60,12 +87,7 @@ def export_zip() -> bytes:
                 "gegevens/zelf_toegevoegde_vacatures.json",
                 json.dumps([dict(row) for row in imported], ensure_ascii=False, indent=2),
             )
-        if owner != tenancy.LEGACY_ID:
-            workspace = _workspace()
-            if workspace.exists():
-                for path in sorted(workspace.rglob("*")):
-                    if path.is_file() and not path.is_symlink():
-                        archive.write(path, f"bestanden/{path.relative_to(workspace)}")
+        _export_files(archive, owner)
     return buffer.getvalue()
 
 

@@ -245,7 +245,10 @@ async def middleware(request: Request, call_next):
     with _scope(user):
         response = await call_next(request)
     route = getattr(request.scope.get("route"), "path", "")
-    if route:  # which part of the app was used, never the address or what was typed
+    if route == "/account/verwijderen" and response.status_code == 303:
+        # A final activity write would recreate the workspace the route just erased.
+        activity.forget(user["id"])
+    elif route:  # which part of the app was used, never the address or what was typed
         activity.record(
             user["id"], request.method, route, request.url.path, response.status_code,
             int((time.monotonic() - started) * 1000),

@@ -1,4 +1,4 @@
-"""Admin: which model does what, and what every AI call received and returned."""
+"""Admin: select models and inspect AI call metadata and opt-in diagnostics."""
 
 from __future__ import annotations
 
@@ -66,6 +66,7 @@ def ai_page(request: Request):
             "labels": {role: label for role, label, _about in model_routes.ROLES} | {"systemone": "Snelle beoordeling (Jev)"},
             "names": names,
             "retention": ai_log._retention_days(),
+            "log_content": ai_log.content_enabled(),
             "filter_agent": agent,
             "filter_owner": owner,
             "filter_model": model,
@@ -122,6 +123,7 @@ def ai_call(request: Request, owner: str, day: str, offset: int):
         "admin_ai_call.html",
         {
             "call": readable(call, tenancy.user_id()),
+            "has_content": "input" in call or "output" in call,
             "own": owner == tenancy.user_id(),
             "day": day,
             "account": _account_names().get(owner, owner),

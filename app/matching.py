@@ -6,8 +6,9 @@ import json
 import os
 
 from . import feedback, geo, llm, profile, ranking, standards, store, systemone
+from .ai_budget import budget_reached
 from .llm_client import LLMSchemaError
-from .scoring import digests
+from .scoring import digests, eligibility
 
 # Bump when the matcher prompt or its instructions change: cached verdicts must
 # not survive a prompt change even when preferences and vacancy text are equal.
@@ -48,6 +49,7 @@ def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
         ("vacature-analyse",), heading="## Vacature-analyse (verplichte velden)"
     )
     standards_part = f"{vacancy_standards}\n\n" if vacancy_standards else ""
+    distance = f" · afstand ~{travel['distance_km']} km" if travel.get("distance_km") is not None else ""
     return (
         "Beoordeel deze vacature voor deze gebruiker.\n\n"
         "## Voorkeuren (JSON)\n"
@@ -55,11 +57,13 @@ def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
         "## Profiel (samenvatting)\n"
         f"{profile_md[:PROFILE_PROMPT_LIMIT]}\n\n"
         "## Reistijd vanaf de woonplaats in de voorkeuren (schatting)\n"
-        f"{travel['label']} · afstand ~{travel['distance_km']} km\n\n"
+        f"{travel['label']}{distance}\n\n"
         f"{standards_part}"
         "## Vacature\n"
         f"Titel: {job['title']}\n"
         f"Organisatie: {job['company'] or 'onbekend'}\n"
+        f"Locatie: {_row_get(job, 'location') or 'onbekend'}\n"
+        f"Uren: {_row_get(job, 'hours') or 'onbekend'}\n"
         f"Bron: {job['source_id']}\n"
         f"URL: {job['url']}\n\n"
         f"{job['description'][:8000]}\n\n"
@@ -103,7 +107,7 @@ def _ask_system_one(job, state: str, questions: dict) -> dict:
 
 
 def _systemone_calls_left() -> int:
-    """Jev calls are logged at $0, so the dollar budget cannot limit them; the daily count does."""
+    """Some providers report no price for these calls, so also cap them by count."""
     daily_limit = int(os.environ.get("SYSTEMONE_DAILY_LIMIT", "80"))
     return max(0, daily_limit - store.daily_usage_calls("systemone"))
 
@@ -114,7 +118,7 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
     Facts about a vacancy are asked once for all accounts and survive profile edits; the
     personal fit is only asked for the jobs ranked highest for this account. Returns
     "covered" when every job above the fit line has its answer, "spent" when the batch
-    ran out before that, and "failed" when Jev kept failing.
+    ran out, "budget" for the shared cap and "failed" on repeated errors.
     """
     excerpt = profile.read_public_excerpt(4000)
     questions = systemone.questions_for(preferences)
@@ -133,7 +137,7 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
     consecutive_failures = 0
     position = 0
     for job in jobs:
-        if ranking.excluded_from_matching(job):
+        if eligibility.conflicts(job, preferences) or ranking.excluded_from_matching(job):
             continue
         position += 1
         key = systemone.signals_key(job, excerpt, preferences=preferences, questions=questions)
@@ -159,14 +163,24 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
             continue
         try:
             if facts is None:
+                if budget_reached():
+                    summary["budget_reached"] = True
+                    return "budget"
+                if not _systemone_calls_left():
+                    return "spent"
                 facts = _ask_system_one(
                     job, systemone.compose_facts_state(job), systemone.facts_questions()
                 )
-                calls_left -= 1
+                calls_left -= 1  # completed calls consume the batch, consecutive failures have their own cap
                 store.save_job_facts(job["id"], fact_key, facts)
             answers = dict(facts)
             new_key = f"facts:{fact_key}"
             if wants_fit and calls_left > 0:
+                if budget_reached():
+                    summary["budget_reached"] = True
+                    return "budget"
+                if not _systemone_calls_left():
+                    return "spent"
                 answers.update(
                     _ask_system_one(
                         job,
@@ -177,11 +191,12 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
                 calls_left -= 1
                 new_key = key
             signals = systemone.signals_from_answers(answers, questions)
-            rank, _ = ranking.rank_for(job, preferences, feedback_data, signals, digest_base)
+            raw = json.dumps(signals, ensure_ascii=False)
+            rank, _ = ranking.rank_for({**job, "typed_signals": raw}, preferences, feedback_data, signals, digest_base)
             store.update_job_signals(
                 job["id"],
                 rank,
-                json.dumps(signals, ensure_ascii=False),
+                raw,
                 new_key,
                 float(signals["confidence"]),
             )
@@ -189,6 +204,7 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
                 summary["signals"] += 1
             consecutive_failures = 0
         except Exception as exc:
+            summary["failed"] = summary.get("failed", 0) + 1
             summary["errors"].append(f"job {job['id']} systemone: {type(exc).__name__}")
             consecutive_failures += 1
             if consecutive_failures >= 3:
@@ -221,8 +237,12 @@ def signal_one(
     if (facts is None) + 1 > calls_left:
         return None
     if facts is None:
+        if budget_reached():
+            return None
         facts = _ask_system_one(job, systemone.compose_facts_state(job), systemone.facts_questions())
         store.save_job_facts(job["id"], fact_key, facts)
+    if budget_reached() or not _systemone_calls_left():
+        return None
     answers = dict(facts)
     answers.update(
         _ask_system_one(
@@ -232,11 +252,12 @@ def signal_one(
         )
     )
     signals = systemone.signals_from_answers(answers, questions)
-    rank, _ = ranking.rank_for(job, preferences, feedback_data, signals, digest_base)
+    raw = json.dumps(signals, ensure_ascii=False)
+    rank, _ = ranking.rank_for({**job, "typed_signals": raw}, preferences, feedback_data, signals, digest_base)
     store.update_job_signals(
         job["id"],
         rank,
-        json.dumps(signals, ensure_ascii=False),
+        raw,
         systemone.signals_key(job, excerpt, preferences=preferences, questions=questions),
         float(signals["confidence"]),
     )
@@ -245,6 +266,7 @@ def signal_one(
 
 def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary=None) -> float:
     """One full LLM verdict, stored on the job; returns its score."""
+    job = ranking.for_display(job, digest_base, systemone.signals_digest(profile_md, preferences=preferences))
     digest = job_match_digest(digest_base, job)
     base, notes = rule_score(job, preferences, feedback_data)
     text, usage = mgr.generate(verdict_prompt(job, preferences, profile_md), agent="matcher")
@@ -313,7 +335,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     available = mgr is not None and getattr(mgr, "client", True) is not None
     candidates, sample = [], []
     failed_today = _failed_today()
-    if available:
+    if available and not summary.get("budget_reached"):
         decided = ranking.routed(digest_base, preferences, feedback_data)
         sample = [
             job
@@ -329,9 +351,11 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
             )
             if job["id"] not in failed_today
         ][: max(0, limit - len(sample))]
-    summary["escalated"] = len(candidates)
-    summary["sampled"] = len(sample)
-    for job in [*candidates, *sample]:
+    for index, job in enumerate([*candidates, *sample]):
+        if budget_reached():
+            summary["budget_reached"] = True
+            break
+        summary["escalated" if index < len(candidates) else "sampled"] += 1
         try:
             judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary)
             summary["matched"] += 1

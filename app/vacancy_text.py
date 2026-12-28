@@ -230,7 +230,7 @@ def facts_of(text: str) -> list[tuple[str, str]]:
         elif label == "Salaris":
             # A salary in euros says more than the scale it may mention first, and a training
             # budget or bonus is no salary at all.
-            pay = [item for item in matches if not wishes.NOT_PAY_BEFORE.search(text[max(0, item.start() - 60) : item.start()])]
+            pay = [item for item in matches if wishes.is_pay_context(text, item.start(), item.end())]
             match = next((item for item in pay if "€" in item.group(0)), pay[0] if pay else None)
         else:
             match = matches[0] if matches else None

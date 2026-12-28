@@ -15,7 +15,8 @@ UNSURE = {"fit": 50, "confidence": 0.4, "escalate": True}
 
 def _signals(job_id, signals, rank=70):
     store.set_rank_scores({job_id: rank})
-    store.update_job_signals(job_id, rank, json.dumps(signals), "key", signals["confidence"])
+    key = systemone.signals_key(store.get_job(job_id), "")
+    store.update_job_signals(job_id, rank, json.dumps(signals), key, signals["confidence"])
 
 
 def test_a_sure_vacancy_is_explained_without_a_verdict_and_can_be_deepened(client, monkeypatch):  # noqa: F811
@@ -23,7 +24,8 @@ def test_a_sure_vacancy_is_explained_without_a_verdict_and_can_be_deepened(clien
     job_id = add_job("Planner")
     _signals(job_id, SURE)
     page = client.get(f"/jobs/{job_id}").text
-    assert "past dit <strong>goed</strong> bij je" in page and "90% zeker" in page
+    assert "past dit <strong>goed</strong> bij je" in page
+    assert "90% zeker" not in page and "Gewicht voor dit oordeel" not in page
     assert 'id="detail-deeper"' in page and "We beoordelen deze vacature" not in page
     assert tasks.claim_next() is None  # nothing bought
     answer = client.post(f"/jobs/{job_id}/oordeel/dieper", follow_redirects=False)
@@ -157,6 +159,7 @@ def test_a_budget_crossed_meanwhile_stops_the_task_before_it_pays(client, monkey
 
 def test_after_signals_reblends_without_a_full_pass(client, monkeypatch):  # noqa: F811
     job_id = add_job("Planner")
+    _signals(job_id, SURE)
     store.set_rank_scores({job_id: 40})
     store.meta_set(ranking.PARTS_KEY, json.dumps({str(job_id): [40.0, None, None]}))
     store.meta_set("fit_calibration", json.dumps({"slope": 1.0, "intercept": 0.0}))

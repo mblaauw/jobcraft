@@ -9,27 +9,33 @@
   let timer = null;
   let latest = 0;
 
-  async function refresh() {
-    const ticket = ++latest;
+  async function refresh(ticket) {
     try {
       const response = await fetch(appRoot + "start/keuzes/teller", {
         method: "POST",
         body: new URLSearchParams(new FormData(form)),
       });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("count unavailable");
       const data = await response.json();
       if (ticket !== latest) return;
+      if (!Number.isInteger(data.count)) throw new Error("invalid count");
       count.textContent = data.count;
       const typed = form.elements.place ? form.elements.place.value.trim() : "";
       if (note) note.textContent = typed && !data.place_known ? "Kies een plaats uit de lijst, dan rekenen we reistijden uit." : "";
     } catch (_) {
-      // The count is a convenience; saving the form does not depend on it.
+      if (ticket !== latest) return;
+      count.textContent = "Onbekend hoeveel";
+      if (note) note.textContent = "Tellen lukt nu niet. Je kunt je keuzes wel opslaan.";
     }
   }
 
   function later() {
+    const salary = form.elements.salary.value;
+    document.getElementById("salary-summary").textContent = salary ? "· vanaf € " + salary : "";
+    document.getElementById("travel-summary").textContent = form.elements.minutes.value + " min";
     window.clearTimeout(timer);
-    timer = window.setTimeout(refresh, 350);
+    count.textContent = "…";
+    timer = window.setTimeout(refresh, 350, ++latest);
   }
 
   form.addEventListener("change", later);

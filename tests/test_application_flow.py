@@ -30,7 +30,10 @@ def test_contact_details_are_read_from_the_top_of_a_cv_and_can_be_taken_out():
 
 
 def test_reading_a_cv_suggests_contact_details_until_the_person_saves_their_own(client):  # noqa: F811
-    cv_ai.source_text("tekst", CV_TOP + "\nAdviseur bij Voorbeeldbedrijf. " * 4)
+    staged = {}
+    cv_ai.source_text("tekst", CV_TOP + "\nAdviseur bij Voorbeeldbedrijf. " * 4, contact=staged)
+    assert not document_contact.load()["phone"]
+    document_contact.suggest(staged)
     contact = document_contact.load()
     assert contact["name"] == "Jan de Vries" and contact["phone"] == "06 12345678"
     assert document_contact.from_cv_unconfirmed(contact) and not document_contact.missing(contact)
@@ -51,15 +54,15 @@ def test_moving_contact_details_out_of_the_profile_keeps_them_for_documents(clie
     assert (contact["name"], contact["email"], contact["phone"]) == ("Jan de Vries", "jan@voorbeeld.nl", "06 12345678")
 
 
-def test_a_vacancy_with_a_plan_is_on_the_list(client, monkeypatch):  # noqa: F811
+def test_viewing_an_existing_plan_does_not_restore_a_removed_bookmark(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     profile.write_profile(PROFILE, "test")
     planned, asked = add_job("Planner"), add_job("Adviseur")
     _plan(planned)
     client.get(f"/jobs/{planned}/sollicitatie")
-    assert store.get_job(planned)["status"] == "saved"
+    assert store.get_job(planned)["status"] == "new"
     client.post(f"/jobs/{asked}/sollicitatie/plan")
-    assert store.get_job(asked)["status"] == "saved"
+    assert store.get_job(asked)["status"] == "new"  # unavailable AI must not add a bookmark
     store.update_job_status(planned, "applied")
     client.get(f"/jobs/{planned}/sollicitatie")
     assert store.get_job(planned)["status"] == "applied"  # never moved back

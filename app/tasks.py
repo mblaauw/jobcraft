@@ -8,6 +8,7 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -26,6 +27,13 @@ AGAIN = "_again"  # in a running task's payload: run this once more when it ends
 
 class Interrupted(RuntimeError):
     """Raised by a handler that was cut off by a restart: the work did not fail, it did not finish."""
+
+
+@dataclass(frozen=True)
+class Failed:
+    """A handled failure, with safe details for the owner when part of the task succeeded."""
+    message: str
+    result: dict | None = None
 
 
 def enqueue(
@@ -109,12 +117,12 @@ def finish(task_id: int, result: dict | None = None) -> None:
         _follow_up(con, task_id)
 
 
-def fail(task_id: int, error: str) -> None:
+def fail(task_id: int, error: str, result: dict | None = None) -> None:
     with store.connect() as con:
         con.execute(
-            "UPDATE tasks SET status='error', error=?, finished_at=? "
+            "UPDATE tasks SET status='error', error=?, result_json=?, finished_at=? "
             "WHERE id=? AND status='running'",
-            (error[:1000], store.now(), task_id),
+            (error[:1000], json.dumps(result) if result is not None else None, store.now(), task_id),
         )
         _follow_up(con, task_id)
 
@@ -218,27 +226,18 @@ def get(task_id: int, *, owner: str | None = None) -> dict | None:
 
 
 def latest(kind: str, *, owner: str | None = None, key: str | None = None) -> dict | None:
+    sql = "SELECT * FROM tasks WHERE kind=? AND owner IS ?"
+    args = [kind, owner]
+    if key is not None:
+        sql += " AND dedupe_key=?"
+        args.append(key)
     with store.connect() as con:
-        if key is not None:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND dedupe_key=? AND owner IS ? "
-                "ORDER BY id DESC LIMIT 1",
-                (kind, key, owner),
-            ).fetchone()
-        elif owner is None:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND owner IS NULL ORDER BY id DESC LIMIT 1",
-                (kind,),
-            ).fetchone()
-        else:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND owner=? ORDER BY id DESC LIMIT 1",
-                (kind, owner),
-            ).fetchone()
+        row = con.execute(sql + " ORDER BY id DESC LIMIT 1", args).fetchone()
     return dict(row) if row else None
 
 
-_HANDLERS: dict[str, Callable[[dict], dict | None]] = {}
+type Handler = Callable[[dict], dict | Failed | None]
+_HANDLERS: dict[str, Handler] = {}
 _STOP = threading.Event()
 _WORKERS: list[threading.Thread] = []
 _HEARTBEAT_STOP = threading.Event()
@@ -247,8 +246,8 @@ _RUNNING: set[int] = set()
 _RUNNING_GUARD = threading.Lock()
 
 
-def handler(kind: str) -> Callable[[Callable[[dict], dict | None]], Callable[[dict], dict | None]]:
-    def register(function: Callable[[dict], dict | None]) -> Callable[[dict], dict | None]:
+def handler(kind: str) -> Callable[[Handler], Handler]:
+    def register(function: Handler) -> Handler:
         _HANDLERS[kind] = function
         return function
 
@@ -275,7 +274,10 @@ def run_one(*, resolve_owner: Callable[[str], dict | None] | None = None) -> boo
                 raise RuntimeError("Taakeigenaar bestaat niet of is niet actief.")
         with tenancy.scope(principal):
             result = function(task)
-        finish(task["id"], result if isinstance(result, dict) else {})
+        if isinstance(result, Failed):
+            fail(task["id"], result.message, result.result)
+        else:
+            finish(task["id"], result if isinstance(result, dict) else {})
     except Interrupted:
         interrupted(task["id"])
     except Exception as exc:
@@ -339,13 +341,9 @@ def stop_workers() -> None:
 
 
 def _close_interrupted(con: sqlite3.Connection, row: sqlite3.Row, *, resume: bool = True) -> bool:
-    """End a running task that a restart cut off.
+    """Requeue scans and matches once after restart, carrying over the attempt count.
 
-    A scan or match round goes back in the queue once, with its attempts carried over,
-    so the second interruption stays an error and a round that keeps dying does not
-    loop. The old row says what happened; only a real failure keeps status 'error'.
-    A stale heartbeat is not a restart: its handler may still be running, so nothing
-    is queued beside it.
+    Never queue a replacement for a stale heartbeat. Its handler may still be running.
     """
     again = resume and row["kind"] in RESUMABLE_KINDS and int(row["attempts"] or 0) < 2
     con.execute(

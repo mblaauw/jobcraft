@@ -6,11 +6,15 @@ import hashlib
 import json
 import re
 from contextlib import suppress
+from zipfile import BadZipFile
 
-from . import cv_text, docs, profile, store, tenancy
+from docx import Document
+from docx.opc.exceptions import PackageNotFoundError
+
+from . import config, cv_templates, cv_text, docs, profile, store, tenancy
 
 SETTING = "cv_contact"
-SUGGESTED = "cv_contact_suggested"  # read from a CV; used until the person saves their own
+SUGGESTED = "cv_contact_suggested"  # only prefill the contact editor
 FIELDS = ("name", "email", "phone", "place", "linkedin")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"(?:\+|00)?\d(?:[\s().-]*\d){8,13}")
@@ -45,7 +49,7 @@ def _suggested() -> dict:
         if saved:
             return saved
     # Older accounts pasted their CV into the profile before suggestions were kept.
-    return cv_text.contact_of(profile.read_profile()) if profile.profile_exists() else {}
+    return cv_text.contact_of(profile.read_document_excerpt()) if profile.profile_exists() else {}
 
 
 def adopt(found: dict) -> None:
@@ -69,7 +73,7 @@ def load() -> dict:
     name = next((item for item in names if len(item.split()) >= 2), next((item for item in names if item), ""))
     contact = {
         "name": name or tenancy.display_name(),
-        "email": saved.get("email", known.get("email") or store.meta_get("digest_email") or ""),
+        "email": saved.get("email", known.get("email") or ""),
         "phone": saved.get("phone", known.get("phone", "")),
         "place": saved.get("place", "" if home == "Nog niet ingesteld" else home),
         "linkedin": saved.get("linkedin", known.get("linkedin", "")),
@@ -80,6 +84,15 @@ def load() -> dict:
 def save(values: dict[str, str]) -> None:
     clean = {key: " ".join(str(values.get(key) or "").split())[:160] for key in FIELDS}
     store.meta_set(SETTING, json.dumps(clean, ensure_ascii=False))
+
+
+def for_document() -> dict:
+    """Only fields explicitly saved for publication. Suggestions belong to the editor."""
+    with suppress(ValueError):
+        values = json.loads(store.meta_get(SETTING) or "{}")
+        if isinstance(values, dict):
+            return {key: str(values.get(key) or "") for key in FIELDS}
+    return dict.fromkeys(FIELDS, "")
 
 
 def confirmed() -> bool:
@@ -100,3 +113,31 @@ def key(contact: dict) -> str:
     """Which details a document carries, to notice when they have changed since."""
     raw = json.dumps({field: contact.get(field, "") for field in FIELDS}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def export_check(document) -> dict:
+    """Preview the selected immutable version, never substitute today's address."""
+    path = (config.DATA_DIR / document["docx_path"]).resolve()
+    lines, margins = [], []
+    if path.is_file() and path.is_relative_to(config.jobs_dir().resolve()):
+        try:
+            doc = Document(path)
+            margins = cv_templates.margin_text(doc)
+            for paragraph in docs._all_paragraphs(doc):
+                if paragraph.text.strip():
+                    lines.append(paragraph.text.strip()[:260])
+                if len(lines) == 4:
+                    break
+        except (OSError, ValueError, BadZipFile, PackageNotFoundError, KeyError):
+            pass
+    meta = {}
+    with suppress(ValueError):
+        meta = json.loads(document["meta_json"] or "{}")
+    contact = for_document()
+    return {
+        "lines": lines,
+        "margins": margins,
+        "stale": bool(margins) or meta.get("contact_key") != key(contact),
+        "blank": missing(contact),
+        "warnings": bool((meta.get("review") or {}).get("warnings") or (meta.get("review") or {}).get("unsupported")),
+    }

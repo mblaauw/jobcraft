@@ -12,6 +12,8 @@ import json
 
 from . import feedback, profile, ranking, store, tasks, tenancy, vacancy_reader, vacancy_text
 from .scoring.digests import current_digest
+from .scoring.rules import rule_score
+from .store.jobs import cached_recommendations
 from .util import now_iso, now_local
 
 ROUND_KEY = "judge_round"
@@ -56,6 +58,7 @@ def set_reason(job_id: int, reason: str) -> bool:
     state = _state()
     if state.get("last_no") == job_id:
         store.meta_set(ROUND_KEY, json.dumps({**state, "last_no": None}))
+    learn(job_id)
     return True
 
 
@@ -146,15 +149,11 @@ def today_round() -> dict:
             "skipped": (state.get("skipped") or [])[-MAX_SKIPPED:],
         }
         store.meta_set(ROUND_KEY, json.dumps(state))
-    open_jobs = [
-        found
-        for job_id in state["ids"]
-        if (found := store.get_job(job_id)) and found["status"] == "new" and not found["vote"]
-    ]  # a vacancy judged elsewhere in the meantime drops out
+    open_jobs = cached_recommendations(state["ids"])
     last_no = store.get_job(state["last_no"]) if state.get("last_no") else None
     if last_no is not None and reason_of(last_no["id"]):
         last_no = None
-    job = dict(open_jobs[0]) if open_jobs else None
+    job = ranking.for_display(open_jobs[0]) if open_jobs else None
     if job:
         job["travel"] = ranking.travel_of(job)
         job["blurb"] = blurb(job)
@@ -174,11 +173,19 @@ def answer(job_id: int, given: str) -> None:
     state = _state()
     vote = ANSWERS[given]
     job = store.get_job(job_id)
+    # Freeze all three comparators on the same exposure. A later vote or updated job
+    # must not supply a baseline that was unavailable when the question was asked.
+    before = {}
+    if job and not job["vote"] and job["status"] == "new":
+        raw = dict(job, typed_signals=None, signal_confidence=None)
+        before = {"rule_before": rule_score(raw, profile.read_preferences(), {})[0],
+                  "date_before": store.job_date(job).isoformat()}
     # The rank before the vote moves it: measured against the answer, it says how good the list was.
     store.meta_set(_reason_key(job_id), json.dumps({
         "answer": given,
         "asked": job_id in (state.get("ids") or []),
-        "rank_before": job["rank_score"] if job else None,
+        "rank_before": job["rank_score"] if before else None,
+        **before,
         "at": now_iso(),
     }))
     store.record_job_event(job_id, "judgement", given, {"asked": job_id in (state.get("ids") or [])})

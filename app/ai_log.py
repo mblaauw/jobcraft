@@ -1,4 +1,4 @@
-"""What each AI call received and returned, on disk per account and readable by admins.
+"""Per-account AI call metadata. Content logging is an explicit diagnostic opt-in.
 
 One JSON line per call in `<workspace>/ai-log/YYYY-MM-DD.jsonl`. Living in the account's
 own folder means an account export and deletion include it without extra code. Files older
@@ -11,10 +11,10 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, tenancy
+from . import activity, config, tenancy
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -30,6 +30,10 @@ def _retention_days() -> int:
         return 30
 
 
+def content_enabled() -> bool:
+    return os.environ.get("AI_LOG_CONTENT") == "1"
+
+
 def _directory(owner: str | None = None) -> Path:
     owner = owner or tenancy.user_id()
     if owner == tenancy.LEGACY_ID:
@@ -41,11 +45,8 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} tekens ingekort]"
 
 
-def _prune(directory: Path, today: datetime) -> None:
-    cutoff = (today - timedelta(days=_retention_days())).strftime("%Y-%m-%d")
-    for path in directory.glob("*.jsonl"):
-        if path.stem < cutoff:
-            path.unlink(missing_ok=True)
+def prune(owner: str, now: datetime) -> None:
+    activity.prune_daily_files(_directory(owner), now, _retention_days())
 
 
 def record(
@@ -77,25 +78,28 @@ def record(
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{now:%Y-%m-%d}.jsonl"
         new_day = not path.exists()
-        line = json.dumps(
-            {
-                "at": now.isoformat(),
-                "agent": agent,
-                "model": model,
-                "ref": ref,
-                "input": [
+        row = {
+            "at": now.isoformat(),
+            "agent": agent,
+            "model": model,
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            "cost_usd": float(usage.get("cost_usd") or 0.0),
+            "duration_ms": duration_ms,
+            # Provider errors can quote the request, including personal data.
+            "error": "De aanroep is mislukt." if error else "",
+        }
+        if content_enabled():
+            row.update(
+                ref=ref,
+                input=[
                     {"role": item.get("role"), "content": _clip(str(item.get("content") or ""), limit)}
                     for item in messages
                 ],
-                "output": _clip(output or "", limit),
-                "input_tokens": int(usage.get("input_tokens") or 0),
-                "output_tokens": int(usage.get("output_tokens") or 0),
-                "cost_usd": float(usage.get("cost_usd") or 0.0),
-                "duration_ms": duration_ms,
-                "error": error[:500],
-            },
-            ensure_ascii=False,
-        )
+                output=_clip(output or "", limit),
+                error=error[:500],
+            )
+        line = json.dumps(row, ensure_ascii=False)
         # One write on an append-only file: the web and worker processes cannot interleave.
         descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
@@ -103,7 +107,7 @@ def record(
         finally:
             os.close(descriptor)
         if new_day:
-            _prune(directory, now)
+            prune(tenancy.user_id(), now)
     except Exception:
         log.exception("could not write the AI log")
 

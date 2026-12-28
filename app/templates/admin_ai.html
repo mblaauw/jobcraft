@@ -56,7 +56,7 @@
 <section class="panel panel-flush" aria-labelledby="log-title">
   <div class="padded">
     <h2 id="log-title">Logboek</h2>
-    <p class="small muted">Welk model wat deed. De volledige invoer en uitvoer bevat cv-tekst en antwoorden van gebruikers, zonder naam en contactgegevens. Die lees je hier alleen van je eigen account; van anderen staat hij in de logbestanden op de server. Regels verdwijnen na {{ retention }} dagen, en bij het verwijderen van een account.</p>
+    <p class="small muted">Bewaartermijn voor dit logboek is {{ retention }} {{ 'dag' if retention == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Invoer en uitvoer worden op de server opgeslagen en kunnen persoonlijke gegevens bevatten. Hier zie je alleen de inhoud van je eigen aanroepen.{% else %}Bij nieuwe aanroepen bewaren we alleen gebruiksgegevens. Eerdere diagnosegegevens blijven bewaard tot de termijn verloopt.{% endif %}</p>
     <form method="get" class="log-filters" data-autosubmit>
       <div class="field"><label for="f-agent">Taak</label><select id="f-agent" name="taak"><option value="">Alle</option>{% for role, label in labels.items() %}<option value="{{ role }}"{% if filter_agent == role %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="field"><label for="f-owner">Account</label><select id="f-owner" name="account"><option value="">Alle</option>{% for id, name in names.items() %}<option value="{{ id }}"{% if filter_owner == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>

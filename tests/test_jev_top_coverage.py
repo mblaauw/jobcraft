@@ -47,13 +47,18 @@ def test_the_daily_limit_still_ends_the_batches(jev, monkeypatch):
 
 
 def test_a_failing_jev_stops_after_three_failures_and_does_not_loop(jev, monkeypatch):
+    attempted = []
+
     def broken(state, questions=None, model=None):
+        attempted.append(state)
         raise RuntimeError("down")
 
     monkeypatch.setattr(systemone, "decide", broken)
     three_jobs()
+    add_job("Geen vierde poging", rank=30)
     with tenancy.scope({"id": owner_id()}):
         summary = matching.match_jobs(None)
+    assert len(attempted) == summary["failed"] == 3
     assert summary["errors"][-1] == "systemone gestopt na 3 opeenvolgende fouten"
     assert summary["errors"].count("systemone gestopt na 3 opeenvolgende fouten") == 1
 

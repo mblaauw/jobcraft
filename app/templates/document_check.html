@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Controleer je document · Jobcraft{% endblock %}
+{% block main_class %} is-focused{% endblock %}
+{% block content %}
+{% set tab = 'cv' if document.kind == 'resume' else 'brief' %}
+<div class="page-head"><div>
+  <h1>Controleer je {{ tab }} voor je downloadt</h1>
+  <p class="lede">Versie {{ document.version }} · {{ 'PDF' if fmt == 'pdf' else 'Word' }}</p>
+</div></div>
+<section class="panel form-stack">
+  <h2>Begin van deze versie</h2>
+  {% if lines %}<div>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</div>
+  {% else %}<p>De kop kan hier niet worden getoond. Controleer het bestand zelf.</p>{% endif %}
+  {% if margins %}<h3>Kop- en voetteksten</h3>{% for line in margins %}<p>{{ line }}</p>{% endfor %}{% endif %}
+  {% if stale %}<p class="banner warn">De contactgegevens kunnen afwijken van je huidige gegevens.</p>
+  {% elif blank %}<p class="banner warn">Je volledige naam of contactgegevens ontbreken.</p>{% endif %}
+  {% if warnings %}<p class="banner warn">Er zijn nog beweringen om te controleren. Bekijk de tekstcontrole in je sollicitatie.</p>{% endif %}
+  <p>Controleer je naam, contactgegevens en werkervaring. Deze download verstuurt niets naar een werkgever.</p>
+  <div class="btn-row">
+    <a class="button primary" href="?checked={{ document.id }}">Gecontroleerd, downloaden</a>
+    <a class="button" href="/jobs/{{ document.job_id }}/sollicitatie?tab={{ tab }}&amp;versie={{ document.id }}">Terug naar je sollicitatie</a>
+  </div>
+</section>
+{% endblock %}

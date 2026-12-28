@@ -23,6 +23,8 @@ def _data(tmp_path: Path) -> tuple[Path, sqlite3.Connection]:
     con.execute("PRAGMA journal_mode=WAL")
     for table in backup.COUNTED:
         con.execute(f"CREATE TABLE {table} (id INTEGER)")
+    for column in ("owner", "docx_path", "pdf_path"):
+        con.execute(f"ALTER TABLE documents ADD COLUMN {column} TEXT")
     con.executemany("INSERT INTO jobs VALUES (?)", [(i,) for i in range(5)])
     con.commit()
     return data, con  # left open: the backup must work while the app holds the database

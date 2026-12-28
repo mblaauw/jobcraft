@@ -32,6 +32,7 @@ import httpx
 import yaml
 
 from . import ai_log, profile
+from .scoring.digests import vacancy_inputs
 from .scoring.route import read_thresholds
 
 DEFAULT_URL = "https://api.runware.ai/v1/decisions"
@@ -140,7 +141,7 @@ def personal_questions(questions: dict) -> dict:
 
 
 def facts_key(job) -> str:
-    raw = FACTS_VERSION + json.dumps(facts_questions(), sort_keys=True) + (job["content_hash"] or "")
+    raw = FACTS_VERSION + json.dumps([facts_questions(), vacancy_inputs(job)], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
@@ -201,15 +202,7 @@ def endpoint() -> str:
 
 
 def compose_state(job, profile_excerpt: str = "", *, preferences: dict | None = None) -> str:
-    parts = [
-        "Vacature",
-        f"Titel: {job['title'] or ''}",
-        f"Organisatie: {job['company'] or 'onbekend'}",
-        f"Locatie: {job['location'] or 'onbekend'}",
-        f"Uren: {job['hours'] or 'onbekend'}",
-        "",
-        (job["description"] or "")[:DESCRIPTION_LIMIT],
-    ]
+    parts = [compose_facts_state(job)]
     if profile_excerpt:
         parts += ["", "Profiel (publiek, ingekort):", profile_excerpt[:PROFILE_LIMIT]]
     preferences = preferences if preferences is not None else profile.read_preferences()
@@ -305,7 +298,7 @@ def _side_certainty(fit: dict, scale: int) -> float | None:
 
 
 def fit_grade(signals: dict | None) -> str:
-    """The fit as the grade Jev chose from ("slecht" … "uitstekend"), for a page."""
+    """The nearest grade to the weighted fit score ("slecht" … "uitstekend")."""
     if not signals or signals.get("fit") is None:
         return ""
     criteria = QUESTIONS["fit"]["criteria"]
@@ -347,32 +340,58 @@ def signals_from_answers(answers: dict, questions: dict | None = None) -> dict:
     # car must not send every job to the LLM. Without a fit there is nothing to rely on.
     facts_confidence = round(min(confidences), 3) if confidences else 0.0
     fit_confidence = _side_certainty(fit, scale) if fit_value is not None else None
-    confidence = round(fit_confidence, 3) if fit_confidence is not None else facts_confidence
+    confidence = round(fit_confidence, 3) if fit_confidence is not None else 0.0
+    # Routing combines adjacent grades. A page may only quote the probability of
+    # the particular grade it displays, never the probability of an entire side.
+    grade_confidence = None
+    if fit_value is not None and isinstance(fit.get("probabilities"), dict):
+        grade = round(fit_value / 100 * scale)
+        try:
+            chance = float(fit["probabilities"][str(grade)])
+            if 0 <= chance <= 1:
+                grade_confidence = round(chance, 3)
+        except (KeyError, TypeError, ValueError):
+            pass
     return {
         "version": question_version(questions if questions is not None else QUESTIONS),
         "fit": fit_value,
         "category": category.get("choice"),
         "category_probabilities": category.get("probabilities"),
         "confidence": confidence,
+        "grade_confidence": grade_confidence,
         "facts_confidence": facts_confidence,
         "noul": noul,
         "escalate": fit_value is None or confidence < confidence_threshold(),
     }
 
 
-def signals_key(
-    job, profile_excerpt: str, *, preferences: dict | None = None, questions: dict | None = None
+def signals_digest(
+    profile_excerpt: str | None = None, *, preferences: dict | None = None, questions: dict | None = None
 ) -> str:
+    """The account-specific inputs of the quick assessment, once per pass."""
     preferences = preferences if preferences is not None else profile.read_preferences()
     questions = questions if questions is not None else questions_for(preferences)
+    if profile_excerpt is None:
+        profile_excerpt = profile.read_public_excerpt(4000)
     raw = json.dumps(
         {
             "questions": question_version(questions),
-            "content": job["content_hash"] or "",
-            "profile": profile_excerpt,
+            "profile": profile_excerpt[:PROFILE_LIMIT],
             "preferences": profile.public_preferences(preferences),
         },
         sort_keys=True,
         ensure_ascii=False,
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+
+def job_signals_key(job, digest: str) -> str:
+    raw = json.dumps([digest, *vacancy_inputs(job)], ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+
+def signals_key(
+    job, profile_excerpt: str, *, preferences: dict | None = None, questions: dict | None = None
+) -> str:
+    digest = signals_digest(profile_excerpt, preferences=preferences, questions=questions)
+    return job_signals_key(job, digest)

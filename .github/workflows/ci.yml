@@ -30,3 +30,10 @@ jobs:
       - run: scripts/check.sh
         env:
           UV_RUN_FLAGS: --no-sync
+      - name: Browser regressions on synthetic accounts
+        run: |
+          tools=$(mktemp -d)
+          npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1 axe-core@4.14.1
+          export NODE_PATH="$tools/node_modules"
+          export CHROMIUM="$(command -v google-chrome)"
+          uv run --no-sync node scripts/browser_regression.cjs

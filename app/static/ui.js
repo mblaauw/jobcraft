@@ -335,3 +335,14 @@
     });
   }
 })();
+
+// Reveal the selected tab without moving the page or changing keyboard focus.
+document.querySelectorAll(".status-tabs, .studio-tabs").forEach((tabs) => {
+  const active = tabs.querySelector('[aria-current="page"]');
+  if (!active) return;
+  const parent = tabs.getBoundingClientRect();
+  const link = active.getBoundingClientRect();
+  if (link.right > parent.right || link.left < parent.left) {
+    tabs.scrollLeft += link.left - parent.left - (parent.width - link.width) / 2;
+  }
+});

@@ -22,6 +22,7 @@ from .preference_models import (  # noqa: F401
 )
 from .profile_sections import is_hidden_heading, join_sections, public_excerpt, split_sections
 from .util import now_iso, now_local, parse_json_object
+from .workspace_edits import editing
 
 PROFILE_FILE = config.PROFILE_DIR / "profile.md"
 PREFERENCES_FILE = config.PROFILE_DIR / "preferences.json"
@@ -129,6 +130,7 @@ def seed_status() -> dict:
     return {"dir": str(config.seed_dir()), "missing": missing, "ready": not missing}
 
 
+@editing()
 def write_profile(markdown: str, note: str) -> Path:
     """Archive the previous version, then write the new canon."""
     ensure_dirs()
@@ -145,6 +147,7 @@ def write_profile(markdown: str, note: str) -> Path:
     return path
 
 
+@editing()
 def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
     """Replace or add named profile sections, leaving every other section as it is."""
     sections = split_sections(read_profile())

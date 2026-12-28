@@ -43,7 +43,22 @@
           if (response.status === 401) throw new Error("signed out");
           if (!response.ok && response.type !== "opaqueredirect") throw new Error("vote failed");
           refresh(form, button.value);
-          if (status) status.textContent = "Je stem is opgeslagen.";
+          row?.querySelector(".vote-impact")?.remove();
+          const note = document.createElement("p");
+          note.className = "small vote-impact";
+          const link = document.createElement("a");
+          link.href = location.pathname + location.search + "#" + row.id;
+          link.textContent = "Vernieuw score en volgorde";
+          // A fragment change alone would skip the request.
+          link.addEventListener("click", (event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            history.replaceState(history.state, "", link.href);
+            location.reload();
+          });
+          note.append("Vorige score getoond. ", link);
+          row.querySelector(".vacancy-main").append(note);
+          if (status) status.textContent = "Je stem is opgeslagen. Vernieuw voor de nieuwe volgorde.";
         } catch (error) {
           // Seen, not only announced: a lost vote silently steers the list the wrong way.
           const alert = document.createElement("p");

@@ -29,6 +29,7 @@
 
 {% macro read_in(open=False) %}
 <div class="cv-read-in" id="inlezen">
+  <p class="small muted">Kies een PDF of DOCX van maximaal 5 MB of plak je tekst. Controleer eerst de tekst. Pas als je akkoord gaat, leest de AI je cv zonder herkende contactgegevens. Verwijder zelf wat je niet wilt delen. Je controleert de uitkomst vóór het opslaan.</p>
   {% if has_profile_text %}
   <form method="post" action="/profile/cv/inlezen" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="bron" value="profiel"><button class="button{{ ' primary' if open else '' }}" type="submit">Zet mijn huidige profiel om</button></form>
   {% endif %}
@@ -36,15 +37,14 @@
     {% include '_csrf.html' %}
     <label for="cv-file">Upload je cv</label>
     <input id="cv-file" type="file" name="bestand" accept=".pdf,.docx" required>
-    <button class="button{{ ' primary' if open and not has_profile_text else '' }}" type="submit">Lees in</button>
+    <button class="button{{ ' primary' if open and not has_profile_text else '' }}" type="submit">Controleer tekst</button>
   </form>
   <form method="post" action="/profile/cv/inlezen" class="cv-read-paste" data-pending-form>
     {% include '_csrf.html' %}
     <label for="cv-paste">Of plak je cv</label>
     <textarea id="cv-paste" class="prose-edit" name="tekst" data-autogrow placeholder="Plak hier de tekst van je cv. Aantekeningen en bronnen laten we weg."></textarea>
-    <button class="button" type="submit">Lees in</button>
+    <button class="button" type="submit">Controleer tekst</button>
   </form>
-  <p class="small muted">Je naam en contactgegevens halen we eruit voordat de AI iets leest. Je ziet eerst wat we gevonden hebben.</p>
 </div>
 {% endmacro %}
 
@@ -54,7 +54,7 @@
   {% if data.summary %}<p class="cv-summary">{{ data.summary }}</p>{% else %}<p class="muted small">Twee of drie zinnen over wat je doet en voor wie. Dit leest een recruiter als eerste.</p>{% endif %}
   {% if editable %}
   <details class="cv-edit"><summary>{{ ui.icon('pencil') }}Bewerk</summary>
-    <form method="post" action="/profile/cv/over-mij" data-pending-form>{% include '_csrf.html' %}
+    <form method="post" action="/profile/cv/over-mij" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}">
       <label class="visually-hidden" for="cv-summary-text">Over mij</label>
       <textarea id="cv-summary-text" class="prose-edit" name="tekst" data-autogrow>{{ data.summary }}</textarea>
       <button class="button small primary" type="submit">Opslaan</button>
@@ -75,7 +75,7 @@
     <ul class="cv-points">{% for point in role.points %}<li>{{ point.text }}{% if point.source != 'cv' %}<span class="cv-source">{{ cv_sources.get(point.source, '') }}</span>{% endif %}</li>{% else %}<li class="muted">Nog geen punten. Wat deed je hier, en wat leverde het op?</li>{% endfor %}</ul>
     {% if editable %}
     <details class="cv-edit"><summary>{{ ui.icon('pencil') }}Bewerk</summary>
-      <form method="post" action="/profile/cv/functie" class="cv-role-form" data-pending-form>{% include '_csrf.html' %}
+      <form method="post" action="/profile/cv/functie" class="cv-role-form" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}">
         <input type="hidden" name="id" value="{{ role.id }}">
         <div class="field"><label for="title-{{ role.id }}">Functie</label><input id="title-{{ role.id }}" name="functie" value="{{ role.title }}" required></div>
         <div class="field"><label for="org-{{ role.id }}">Werkgever</label><input id="org-{{ role.id }}" name="organisatie" value="{{ role.organisation }}"></div>
@@ -86,9 +86,9 @@
         <div class="btn-row span-all"><button class="button small primary" type="submit">Opslaan</button></div>
       </form>
       <div class="btn-row cv-role-tools">
-        {% if not loop.first %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omhoog">{% include '_csrf.html' %}<button class="button small quiet" type="submit">Naar boven</button></form>{% endif %}
-        {% if not loop.last %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omlaag">{% include '_csrf.html' %}<button class="button small quiet" type="submit">Naar beneden</button></form>{% endif %}
-        <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/profile/cv/functie/{{ role.id }}/verwijderen">{% include '_csrf.html' %}<span>Deze functie gaat uit je cv. Eerdere versies blijven bewaard.</span><button class="button small danger" type="submit">Verwijder functie</button></form></details>
+        {% if not loop.first %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omhoog">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar boven</button></form>{% endif %}
+        {% if not loop.last %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omlaag">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar beneden</button></form>{% endif %}
+        <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/profile/cv/functie/{{ role.id }}/verwijderen">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><span>Deze functie gaat uit je cv. Eerdere versies blijven bewaard.</span><button class="button small danger" type="submit">Verwijder functie</button></form></details>
       </div>
     </details>
     {{ notes_for(role.id, role.id) }}
@@ -97,7 +97,7 @@
   {% endfor %}
   {% if editable %}
   <details class="cv-edit cv-add"><summary>{{ ui.icon('plus') }}Functie toevoegen</summary>
-    <form method="post" action="/profile/cv/functie" class="cv-role-form" data-pending-form>{% include '_csrf.html' %}
+    <form method="post" action="/profile/cv/functie" class="cv-role-form" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}">
       <div class="field"><label for="new-title">Functie</label><input id="new-title" name="functie" required></div>
       <div class="field"><label for="new-org">Werkgever</label><input id="new-org" name="organisatie"></div>
       <div class="field"><label for="new-place">Plaats</label><input id="new-place" name="plaats"></div>
@@ -114,7 +114,7 @@
   <ul class="cv-points">{% for item in data.education %}<li><strong>{{ item.title }}</strong>{% if item.school or item.period %}<span class="muted">, {{ item.school }}{% if item.school and item.period %}, {% endif %}{{ item.period }}</span>{% endif %}</li>{% else %}<li class="muted">Nog geen opleiding.</li>{% endfor %}</ul>
   {% if editable %}
   <details class="cv-edit"><summary>{{ ui.icon('pencil') }}Bewerk</summary>
-    <form method="post" action="/profile/cv/opleiding" data-pending-form>{% include '_csrf.html' %}
+    <form method="post" action="/profile/cv/opleiding" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}">
       <label for="cv-education-text" class="small muted">Eén per regel: opleiding | school | periode</label>
       <textarea id="cv-education-text" class="prose-edit" name="tekst" data-autogrow>{% for item in data.education %}{{ item.title }} | {{ item.school }} | {{ item.period }}
 {% endfor %}</textarea>
@@ -131,7 +131,7 @@
   {% if data[key] %}<ul class="chips cv-chips">{% for item in data[key] %}<li class="chip">{{ item }}</li>{% endfor %}</ul>{% else %}<p class="muted small">Nog leeg.</p>{% endif %}
   {% if editable %}
   <details class="cv-edit"><summary>{{ ui.icon('pencil') }}Bewerk</summary>
-    <form method="post" action="/profile/cv/lijst/{{ key }}" data-pending-form>{% include '_csrf.html' %}
+    <form method="post" action="/profile/cv/lijst/{{ key }}" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}">
       <label for="cv-{{ key }}-text" class="small muted">Eén per regel</label>
       <textarea id="cv-{{ key }}-text" class="prose-edit" name="tekst" data-autogrow>{{ data[key] | join('\n') }}</textarea>
       <button class="button small primary" type="submit">Opslaan</button>
@@ -155,6 +155,7 @@
     <h2 id="review-title">Zo hebben we je cv gelezen</h2>
     <p>Klopt het? Pas na jouw akkoord komt het in Mijn cv.{% if cv %} Het vervangt je huidige cv; die blijft bewaard bij de versies.{% endif %} Daarna kun je alles per onderdeel aanpassen.</p>
     <form method="post" action="/profile/cv/omzetting" class="btn-row" data-pending-form>{% include '_csrf.html' %}
+      <input type="hidden" name="draft_key" value="{{ cv_draft_key }}">
       <button class="button primary" type="submit" name="wat" value="overnemen">{{ ui.icon('check') }}Neem over in Mijn cv</button>
       <button class="button" type="submit" name="wat" value="weggooien">Gooi weg</button>
     </form>
@@ -164,6 +165,7 @@
   <section class="cv-start" aria-labelledby="start-title">
     <h2 id="start-title">Zet je cv hier neer</h2>
     <p>Eén keer goed, dan gebruikt elke sollicitatie het. Je bewerkt je cv per functie in plaats van in één lange tekst, en een coach leest mee: wat het sterker maakt, wat niet klopt en wat je beter niet claimt.</p>
+    {% if not ai_available() %}<p class="small">AI is niet ingesteld. <a href="/profile?tab=notities">Bewerk je profiel zelf</a> of controleer hieronder je tekst.</p>{% endif %}
     {{ read_in(True) }}
   </section>
 {% else %}

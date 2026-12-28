@@ -149,18 +149,12 @@ def make(mgr) -> dict:
 
 @tasks.handler("position")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        try:
-            make(get_manager())
-            _set_status("idle")
-        except Exception:
-            log.exception("career position failed")
-            _set_status("error")
+    tenancy.require_owner(task)
+    try:
+        make(get_manager())
+        _set_status("idle")
+    except Exception:
+        log.exception("career position failed")
+        _set_status("error")
+        return tasks.Failed("Het loopbaanadvies kon niet worden gemaakt. Probeer het opnieuw.")
     return {}

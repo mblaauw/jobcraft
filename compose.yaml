@@ -27,8 +27,8 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Scans, assessments, documents and digests. Same image and data; the two together
-  # stay within the 2 GB and 2 CPUs the shared host can spare. LibreOffice runs here.
+  # Scans, assessments, documents and digests. Same image and data. Combined limits
+  # for app and worker are 3840 MiB and 2 CPUs. LibreOffice runs here.
   worker:
     image: jobcraft:local
     command: ["uv", "run", "--no-dev", "python", "-m", "app.worker"]

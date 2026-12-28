@@ -20,8 +20,10 @@ so that the stamp, the next thing to do, and the text you came to read stand out
 3. **Lime is a signal, not decoration.** It marks a strong match, a new item, and the
    one primary action on a dark band. It is never a background for chrome.
 4. **Say it once.** A page explains itself in its lede; a section in one muted line.
-5. **Tokens only.** No colour, size or distance is written as a raw value in a page
-   rule. If a token is missing, add the token.
+5. **Use shared tokens for colours, type, repeated spacing and control heights.**
+   Keep structural geometry local, including breakpoints, icon strokes and minimum
+   grid widths. Define sticky offsets from the shared top bar height. Check gaps
+   and focus visibility at 375px and 390px before changing navigation.
 
 ## Files
 
@@ -82,7 +84,7 @@ again under `:root[data-theme="dark"]`. Change both dark blocks together.
 `ui.stamp` sets `--p` to the score. The ring is a conic gradient masked to a band
 (`--ring` wide); the face is a pseudo-element inside it. Below 50 the ring is grey,
 from 50 moss on white, from 70 a lime disc with a forest ring. A dashed ring
-(`.is-provisional`) means only the quick assessment exists; a dashed outline without
+(`.is-provisional`) means there is no current detailed assessment. A dashed outline without
 a ring means no score yet. `job-drawer.js` updates `--p` when a score changes.
 
 ## Layout

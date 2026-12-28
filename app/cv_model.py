@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import cv_text, profile, store
 from .util import now_iso
+from .workspace_edits import editing
 
 KEY = "cv_data"
 PREVIOUS_KEY = "cv_previous"
@@ -83,12 +84,73 @@ def from_read(read: dict, source: str = "cv") -> dict:
     }
 
 
-def load() -> dict | None:
+def _stored() -> dict | None:
     try:
         data = json.loads(store.meta_get(KEY) or "null")
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def _profile_sections() -> dict[str, str]:
+    text = profile.read_profile()
+    public = profile.public_excerpt(text, len(text) * 2 + 100)
+    return {item["heading"]: item["text"] for item in profile.split_sections(public)
+            if item["heading"] in SECTIONS}
+
+
+def profile_digest() -> str:
+    return digest(_profile_sections())
+
+
+def _plain_roles(text: str) -> list[dict]:
+    """Free text from a replacement or restore. Never infer employers or dates."""
+    roles = []
+    for block in text.split("\n\n"):
+        items = [line.strip() for line in block.splitlines() if line.strip()]
+        if not items:
+            continue
+        uid = hashlib.sha256(f"{len(roles)}:{block}".encode()).hexdigest()[:10]
+        points = [{"id": f"p{uid}{i}", "text": line.lstrip("-• "), "source": "eigen"}
+                  for i, line in enumerate(items[1:])]
+        roles.append({"id": "r" + uid, "title": items[0].removeprefix("### "),
+                      "organisation": "", "place": "", "period": "", "points": points})
+    return roles
+
+
+class Snapshot(dict):
+    """Keep the original section text in memory only, even when the caller edits in place."""
+
+    def __init__(self, data: dict):
+        super().__init__(data)
+        self.original = sections(data)
+
+
+class StaleEdit(ValueError):
+    """Another edit changed the same section after this form was opened."""
+
+
+def load() -> Snapshot | None:
+    """Markdown wins when another editor or restore changed a CV section."""
+    data = _stored()
+    if data is None:
+        return None
+    current = _profile_sections()
+    for heading, prior in sections(data).items():
+        text = current.get(heading, "")
+        if text == prior:
+            continue
+        if heading == "Werkervaring":
+            data["roles"] = _plain_roles(text)
+        elif heading == "Over mij":
+            data["summary"] = text
+        elif heading == "Opleiding":
+            data["education"] = [{"id": f"e{i}", "title": line, "school": "", "period": ""}
+                                 for i, line in enumerate(lines(text))]
+        else:
+            key = next(k for k, label in LISTS.items() if label == heading)
+            data[key] = lines(text)
+    return Snapshot(data)
 
 
 def digest(data: dict | None) -> str:
@@ -118,14 +180,26 @@ def sections(data: dict) -> dict[str, str]:
     return {heading: texts[heading].strip() for heading in SECTIONS}
 
 
-def save(data: dict, note: str) -> None:
+@editing()
+def save(data: dict, note: str, *, replacing: bool = False) -> None:
     """Store the CV and write its sections into the profile text as a new version."""
-    data = {**data, "updated_at": now_iso()}
+    editing = "updated_at" in data and not replacing
     previous = load()
+    updates = sections(data)
+    if previous and editing:
+        current = sections(previous)
+        before = data.original if isinstance(data, Snapshot) else current
+        updates = {key: value for key, value in updates.items() if value != before[key]}
+        if any(current[key] not in (before[key], value) for key, value in updates.items()):
+            raise StaleEdit
+        headings = {"summary": "Over mij", "roles": "Werkervaring", "education": "Opleiding", **LISTS}
+        data = {**previous, **{key: data[key] for key, heading in headings.items() if heading in updates}}
+    data = {**data, "updated_at": now_iso()}
     if previous and digest(previous) != digest(data):
         store.meta_set(PREVIOUS_KEY, json.dumps(previous, ensure_ascii=False))
+    if updates:
+        profile.merge_sections(updates, note=note)
     store.meta_set(KEY, json.dumps(data, ensure_ascii=False))
-    profile.merge_sections(sections(data), note=note)
 
 
 def find_role(data: dict, role_id: str) -> dict | None:

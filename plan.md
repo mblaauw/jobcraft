@@ -1,6 +1,131 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint
+## Active delivery checkpoint · audit remediation
+
+Approved work comes from the full audit against `cb036fd` and the request to implement it.
+Local branch `fix/audit-trust-and-usability`. Start 17:52 UTC, window through 19:22 UTC.
+Zero new spend. Synthetic data only. No schema migration, deployment, remote writes or release.
+Primary owns integration and acceptance. Bounded units are general_recovery (archives),
+general_matching (eligibility) and general_board (timeline). Review the frozen diff with explore.
+
+### Execution order and acceptance
+
+1. **P0.1 · Protect private inputs.** Trace upload → review → public projection → provider →
+   logs and separately contact suggestions → rendered header. Remove raw-note and digest fallbacks,
+   redact uploaded names even with an alias, defer suggestions until confirmation and surface
+   the AI boundary. Verify private-only markers absent from actual DOCX and outbound inputs.
+2. **P0.2 · Immutable publication.** Coordinate both document writers across web and worker.
+   Reserve versions by owner, job and kind before writing, stage output and publish without
+   replacement. Test simultaneous processes, abandoned files, failed rendering and metadata parity.
+3. **P0.3 · Recovery.** Include original-account outputs in backups and exports without exposing
+   member files. Validate archive entries against database paths and a content manifest. Test
+   both layouts, a missing or corrupted file and an actual restore into an empty directory.
+4. **P0.4 · CV state.** Make the profile authoritative on upload, restore and manual edit.
+   Prevent a stale structured CV, coach or draft overwriting newer sections. Test language-only
+   edits after replacement and preserve history. Keep direct edits usable without AI.
+5. **P0.5 · Evidence.** Separate applicant claims from vacancy facts across draft, rewrite and
+   tone. Remove deleted stories from future briefs, invalidate derived strategies, keep old
+   documents. Never attach a previous draft's review to a rewrite or predict an invitation.
+   Exercise invented experience, removed evidence and exhausted budget.
+6. **P1.1 · Search.** Share parsed intervals, pay and eligibility across count, swipe, list
+   and recommendations. Keep unknowns, support onsite, preview travel without writes. Test
+   salary vs reimbursement, response time vs hours, odd hours and conflicting requirements.
+7. **P1.2 · Ranking.** Share freshness across stamp, reason, task and rank. Fingerprint actual
+   job inputs without votes. Correct grade confidence and distinguish user votes from independent
+   fit. Limit learning from reason-specific rejection. Compare before-vote human outcomes,
+   avoid circular agreement and fix tiny or empty quality samples.
+8. **P1.3 · Applications.** Preserve historical interview milestones after rejection and
+   distinguish active offers. Put same-day deadlines ahead of optional training. Separate
+   bookmarks from commitments, allow finishing and deferring tasks, and handle terminal outcomes.
+   Test five undated interviews vs a deadline and post-interview rejection.
+9. **P1.4 · Interface.** F1 focused shortcuts, F2 consistent vote/hide language, F3 active tabs,
+   F4 sticky feedback, F5 honest AI availability and no failed-plan side effects, F11 urgency.
+   Use actual browser interaction and regression assertions, including no-provider and empty states.
+10. **P1.5 · Operations.** Task failures must agree across queue and UI. Require worker readiness
+    at deployment, check budgets per call, expire inactive logs and prevent deletion logging
+    from recreating workspaces. Exercise errors and retention offline with fixture clocks.
+11. **P2 · Interaction and access.** F6–10 counts, return paths, board targets and privacy copy.
+    F12–20 score explanation, multiple choice indicators, document readiness, duplicate focus
+    stops, mobile reading order, weekly spacing, stale counters, format disclosure and visible
+    accessible names. Cover 375/1024/1440, light/dark and narrow keyboard paths.
+12. **P2 · Product and maintenance.** Clarify local setup, capabilities, real resource limits,
+    source quality and duplicate detection. Reduce onboarding work. Improve ownership and typed
+    boundaries without replacing the stack. Compare chronological, rules-only and full rankings
+    on the same eligible sample. Measure time to shortlist, false exclusions, supported claims,
+    correction time and historical interviews per submission with consent before claiming benefit.
+
+### Acceptance and handoff
+
+Run focused tests per change, then freeze the diff, run `scripts/check.sh`, synthetic
+`scripts/matching_quality.py`, UI checks and independent review. Repeat on changed bytes.
+Use container smoke for image/startup changes. Archive verification must precede rollout.
+Roll back code via the local feature branch, retaining immutable files and data. Never roll
+back a database or regenerate old documents implicitly.
+
+### Regression map and remaining decisions
+
+| Priority | Coverage | Failure that blocks acceptance |
+| --- | --- | --- |
+| P0.1–2, P0.4–5 | `tests/test_audit_documents.py`, `tests/test_audit_studio.py`, `test_cv.py`, `test_studio.py` | Private marker in DOCX or provider request, stale edit overwrites, collision, unsupported evidence reused |
+| P0.3 | `tests/test_audit_recovery.py`, `test_backup.py` | Missing, changed or misowned output verifies, or either restored layout cannot open |
+| P1.1 | `tests/test_audit_eligibility.py` | Count writes preferences, known conflicts leak into pools, unknown data or distinct postings disappear |
+| P1.2 | `tests/test_audit_freshness.py`, `test_audit_feedback.py` | Stale score shown as current, extra calls from votes, unrelated negative training or invalid denominator |
+| P1.3 | `tests/test_audit_board.py`, `test_today.py` | Missing interview, wrong urgency, dead target or task cannot be completed |
+| P1.4 and P2 | `tests/test_audit_ui.py`, `scripts/browser_regression.cjs` | Wrong focused job, dead return link, hidden controls or false claim of AI availability |
+| P1.5 | `tests/test_audit_operations.py`, `test_auth_events.py` | False success, unbound owner, dormant log retention, deletion residue or web-only readiness |
+
+### Local implementation status
+
+| Work | Implemented and exercised locally | Remaining verification |
+| --- | --- | --- |
+| P0.1–3 | Public projection before import, confirmed fields for publication, version allocation shared by worker and web, validated archive and member export | Inspect historical files separately and run the restore drill on the target filesystem before rollout |
+| P0.4–5 | Profile revisions and owner locks, plan snapshot and removal checks through publication, review bound to output text | Reviewers should check unsupported claims and names manually. No accuracy or hiring guarantee |
+| P1.1–2 | Read-only preview, shared interval filters, explicit wider search, refreshed signals and ranks, reason-specific learning, matched quality comparisons | Test accuracy on a held-out sample before changing ranking weights |
+| P1.3–4 | Milestone history, deadline-first tasks, completion and deferral, voluntary training, manual workflow | Check real applicants' ability to complete a task unaided |
+| P1.5 | Worker and failure visibility, daily checks between calls, metadata-only logs by default, inactive-account retention | Validate deployment against a fresh worker. Provider-side limits remain necessary for a hard cap |
+| P2–3 | F1–20 covered across browser and pytest cases, reduced initial form, one setup guide, documented storage and resource assumptions | Measure the effect on time to first useful shortlist and memory under load |
+
+The first full pass uncovered inconsistent provider failure counts. The second passed
+1,114 tests. Review then extended regression coverage to first and even Word page
+headers and footers, flattened privacy headings, deletion during rendering or retone,
+old tabs, short contracts, explicit hour ranges and stale rule penalties after voting.
+The third review found two more privacy cases. Word tables flatten to pipe-separated
+rows and accented letters have multiple Unicode representations. Use the same
+normalized privacy labels for both imports and test the preview and provider input.
+The third full run passed 1,132 tests. Seven new assertions failed on that tree.
+All 85 focused tests passed with the correction. Run the full gate again on the
+corrected tree. The final privacy change is self-reviewed after the three rounds.
+
+Baseline passed 959 tests. Implementation now covers the three original release
+blockers, the two additional document gates and the interface and operational
+regressions. Local verification uses the quality gate, Chromium, a synthetic ranking
+report and the container smoke test in a separate clean directory. Keep review tied to
+the staged tree. Deploy and data migration are outside this task.
+
+**Before any rollout** the operator should verify a fresh backup and restore, check
+storage for hard-link support and inspect any previously generated files that may
+contain unintended contacts. Do not silently rewrite history. New cache keys may
+cause assessments to refresh when normal paid work resumes. Daily limits use posted
+costs. For a strict cap use a provider limit or implement atomic reservations against
+known maximum charges before enabling concurrent spending.
+
+**Evidence still needed for product decisions** (requires consenting participants).
+Freeze one eligible pool and compare newest first, deterministic rules and full rank.
+Record the first ten picks, false exclusions including unknown terms, minutes to
+shortlist three acceptable roles, unsupported claims per draft, correction time and
+interviews per submitted application. Separate solicited daily judgements from
+unprompted actions. Report sample sizes and missing outcomes. Keep weights unchanged
+until the held-out comparison is reproducible. The synthetic gate checks calculation
+and isolation only. No user study, live scans, paid inference or deployment is implied.
+
+**Follow-up engineering** after measuring catalogue latency and peak memory under
+representative load. Persist parsed evidence only if profiling warrants a migration.
+Expose alternate posting links with evidence about extraction quality. Replace the
+legacy implicit scope for startup and maintenance scripts after enumerating callers.
+The queue already binds active owners explicitly. Further type conversion can proceed
+module by module while preserving the import and size guards.
+
+## Historical checkpoint · P6
 
 - **Current milestone: whole P6**, authorized 2026-10-24. Start 09:51 UTC;
   delivery window through 11:21 UTC (90 minutes). Branch `phase-6-web-structure`

@@ -104,7 +104,8 @@
   <section class="setting" aria-labelledby="data-title">
     <div class="setting-about">
       <h2 id="data-title">Jouw gegevens</h2>
-      <p>Wat de AI over je leest komt uit je cv en antwoorden, zonder je naam en contactgegevens. Deze aanroepen staan 30 dagen in een logbestand op de server, zodat de kwaliteit te controleren is. Van elke keer dat je inlogt bewaren we 90 dagen het moment, je adres en je browser, zodat de beheerder misbruik kan zien. Ook houden we 90 dagen bij welke onderdelen je gebruikt en wanneer, zodat de beheerder ziet wat werkt en wat beter moet: alleen het soort handeling, niet welke vacature en niets van wat je invult. Alles zit in je export en verdwijnt als je je account verwijdert.</p>
+      <p>Het AI-logboek bewaart gebruiksgegevens {{ ai_days }} {{ 'dag' if ai_days == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Ook je invoer en de antwoorden van de AI worden op de server bewaard. Die kunnen persoonlijke gegevens bevatten.{% else %}Bij nieuwe aanroepen slaan we je invoer en de antwoorden van de AI niet op in dit logboek.{% endif %}</p>
+      <p>Van elke keer dat je inlogt bewaren we {{ login_days }} {{ 'dag' if login_days == 1 else 'dagen' }} het moment, je adres en je browser om misbruik te herkennen. We houden {{ activity_days }} {{ 'dag' if activity_days == 1 else 'dagen' }} bij welke onderdelen je gebruikt en wanneer. Daarbij registreren we alleen het soort handeling. Deze gegevens zitten in je export.</p>
     </div>
     <div class="setting-body">
       <form method="post" action="/account/export">

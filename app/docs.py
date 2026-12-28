@@ -17,7 +17,17 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt
 
-from . import config, docx_safety, llm, llm_schemas, profile, standards, store, tenancy
+from . import (
+    config,
+    document_versions,
+    docx_safety,
+    llm,
+    llm_schemas,
+    profile,
+    standards,
+    store,
+    tenancy,
+)
 from .cv_templates import (  # noqa: F401
     PROFILE_HEADINGS,
     STRONG_HEADINGS,
@@ -29,6 +39,8 @@ from .cv_templates import (  # noqa: F401
     _set_text,
     inspect_cv,
     prepare_template,
+    replace_heading,
+    require_public,
     template_count,
 )
 from .document_conversion import _soffice, convert_pdf  # noqa: F401
@@ -78,6 +90,7 @@ def ensure_templates() -> None:
             raw = target.read_bytes()
             docx_safety.validate_package(raw)
             document = Document(io.BytesIO(raw))
+            require_public(document)
             if not _is_a4(document):
                 _apply_a4(document)
                 output = io.BytesIO()
@@ -205,11 +218,11 @@ def _job_dir(job) -> Path:
 def _job_json(job, directory: Path) -> None:
     payload = dict(job)
     payload["generated_at"] = now_iso()
-    (directory / "job.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    _atomic_write(directory / "job.json", json.dumps(payload, ensure_ascii=False, indent=2).encode())
 
 
 def _next_document_version(directory: Path, kind: str, documents: list) -> int:
-    """Never reuse a version, even when an interrupted run left orphan files."""
+    """Account for interrupted writes and pre-reservation documents."""
     versions = {doc["version"] for doc in documents if doc["kind"] == kind}
     pattern = re.compile(rf"^{re.escape(kind)}-v(\d+)\.(?:docx|pdf|json)$")
     versions.update(
@@ -217,12 +230,7 @@ def _next_document_version(directory: Path, kind: str, documents: list) -> int:
         for path in directory.iterdir()
         if path.is_file() and (match := pattern.match(path.name))
     )
-    version = max(versions, default=0) + 1
-    while any(
-        (directory / f"{kind}-v{version}{suffix}").exists() for suffix in (".docx", ".pdf", ".json")
-    ):
-        version += 1
-    return version
+    return max(versions, default=0) + 1
 
 
 def _record_generation_usage(kind: str, usage: dict) -> None:
@@ -236,12 +244,14 @@ def _record_generation_usage(kind: str, usage: dict) -> None:
     )
 
 
-def render_cv(job, tailoring: dict, out_path: Path, *, template_bytes: bytes | None = None) -> None:
+def render_cv(job, tailoring: dict, out_path: Path, *, template_bytes: bytes | None = None, contact: dict | None = None) -> None:
+    from . import document_contact
     document = Document(
         io.BytesIO(template_bytes)
         if template_bytes is not None
         else str(config.user_path(CV_TEMPLATE, "templates"))
     )
+    replace_heading(document, contact if contact is not None else document_contact.for_document())
     count = template_count(document)
     if count != len(tailoring["strong_points"]):
         raise ValueError(f"CV template needs exactly {count} strong points")
@@ -261,9 +271,10 @@ def render_cv(job, tailoring: dict, out_path: Path, *, template_bytes: bytes | N
 
 
 def render_letter(job, paragraphs: list[str], out_path: Path) -> None:
-    identity = cv_identity()
-    name = (identity.get("name") or [tenancy.display_name()])[0]
-    contact = [line for line in identity.get("contact", []) if "Rijbewijs" not in line]
+    from . import document_contact
+    fields = document_contact.for_document()
+    name = fields["name"]
+    contact = [fields[key] for key in ("phone", "email", "linkedin") if fields[key]]
     document = Document()
     section = document.sections[0]
     section.page_width = Cm(21.0)
@@ -290,8 +301,7 @@ def render_letter(job, paragraphs: list[str], out_path: Path) -> None:
         line.runs[0].font.size = Pt(10)
 
     document.add_paragraph("")
-    city = profile.read_preferences().get("home", {}).get("label", "")
-    city = "" if city == "Nog niet ingesteld" else city
+    city = fields["place"]
     date_line = document.add_paragraph(
         f"{city + ', ' if city else ''}{now_local().strftime('%d-%m-%Y')}"
     )
@@ -332,11 +342,9 @@ def _generate_job_document(mgr: llm.ServerManager, job, kind: str) -> dict:
     profile_md = profile.read_document_excerpt(12000)
     directory = _job_dir(job)
     _job_json(job, directory)
-    version = _next_document_version(directory, kind, store.list_documents(job["id"]))
+    minimum = _next_document_version(directory, kind, store.list_documents(job["id"]))
+    version = document_versions.reserve(job["id"], kind, minimum)
     stem = f"{kind}-v{version}"
-    docx_path = directory / f"{stem}.docx"
-    if docx_path.exists():  # defensive: a version was reserved by an unexpected writer
-        raise FileExistsError(f"{docx_path.name} already exists")
 
     if kind == "resume":
         text, usage = mgr.generate(
@@ -348,41 +356,35 @@ def _generate_job_document(mgr: llm.ServerManager, job, kind: str) -> dict:
         text, usage = mgr.generate(letter_prompt(job, profile_md), agent="letter_writer")
     # Account for the paid call before parsing/rendering can fail.
     _record_generation_usage(kind, usage)
-    if kind == "resume":
-        content = parse_cv_tailoring(text, strong_count)
-        render_cv(job, content, docx_path, template_bytes=template_bytes)
-    else:
-        content = {"paragraphs": parse_letter(text)}
-        render_letter(job, content["paragraphs"], docx_path)
+    with document_versions.staging(directory) as work:
+        docx_path = work / f"{stem}.docx"
+        if kind == "resume":
+            content = parse_cv_tailoring(text, strong_count)
+            render_cv(job, content, docx_path, template_bytes=template_bytes)
+        else:
+            content = {"paragraphs": parse_letter(text)}
+            render_letter(job, content["paragraphs"], docx_path)
 
-    pdf_path = None
-    pdf_error = None
-    try:
-        pdf_path = convert_pdf(docx_path)
-    except (subprocess.SubprocessError, OSError) as exc:
-        pdf_error = f"{type(exc).__name__}"
+        pdf_path = None
+        pdf_error = None
+        try:
+            pdf_path = convert_pdf(docx_path)
+        except (subprocess.SubprocessError, OSError) as exc:
+            pdf_error = f"{type(exc).__name__}"
 
-    meta = {
-        "kind": kind,
-        "version": version,
-        "job_id": job["id"],
-        "created_at": now_iso(),
-        "usage": usage,
-        "content": content,
-        "pdf_error": pdf_error,
-    }
-    (directory / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
-    store.add_document(
-        job["id"],
-        kind,
-        version,
-        str(docx_path.relative_to(config.DATA_DIR)),
-        str(pdf_path.relative_to(config.DATA_DIR)) if pdf_path else None,
-        json.dumps(meta, ensure_ascii=False),
-    )
+        meta = {
+            "kind": kind,
+            "version": version,
+            "job_id": job["id"],
+            "created_at": now_iso(),
+            "usage": usage,
+            "content": content,
+            "pdf_error": pdf_error,
+        }
+        document_versions.publish(docx_path, pdf_path, meta)
     return {
-        "docx": str(docx_path),
-        "pdf": str(pdf_path) if pdf_path else None,
+        "docx": str(directory / docx_path.name),
+        "pdf": str(directory / pdf_path.name) if pdf_path else None,
         "version": version,
         "meta": meta,
     }

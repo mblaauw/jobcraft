@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Controleer je cv · Jobcraft{% endblock %}
+{% block main_class %} is-focused{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Wat mag de AI lezen?</h1>
+  <p class="lede">We hebben herkende contactgegevens weggehaald. Controleer ook je naam en verwijder alle privégegevens die er nog staan.</p>
+</div></div>
+<form method="post" action="/profile/cv/inlezen" class="panel form-stack" data-pending-form>
+  {% include '_csrf.html' %}
+  <input type="hidden" name="bron" value="{{ source }}">
+  <input type="hidden" name="contact_token" value="{{ contact_token }}">
+  <input type="hidden" name="base" value="{{ base }}">
+  <div class="field"><label for="cv-preview">Tekst voor de AI</label>
+    <textarea id="cv-preview" name="tekst" class="prose-edit" rows="16">{{ text }}</textarea>
+  </div>
+  <p class="small">Je controleert de indeling nog voordat je cv wordt opgeslagen. Na het opslaan kan de AI ook tips geven.</p>
+  <div class="btn-row">
+    {% if ai_available() %}<button class="button primary" name="actie" value="delen">Stuur naar de AI</button>
+    {% else %}<p>AI is niet ingesteld. Je kunt je profiel zelf bewerken.</p>{% endif %}
+    <button class="button" name="actie" value="annuleren">Annuleren</button>
+  </div>
+</form>
+{% endblock %}

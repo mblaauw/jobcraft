@@ -1,8 +1,18 @@
 {# The plan: what they want next to your proof, the story to tell, and what would make it stronger. #}
 {% set research = plan.research %}{% set strategy = plan.strategy %}
+{% if can_write %}
 <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/plan" class="plan-redo" data-pending-form data-carry="plan-form">{% include '_csrf.html' %}<span class="small muted">Klopt het plan niet meer, bijvoorbeeld na een nieuw cv?</span> <button class="button quiet small" type="submit">Maak het plan opnieuw</button></form>
+{% endif %}
+{% if plan.needs_strategy %}
+<p class="banner" role="status">Na het verwijderen van een verhaal is je eerdere advies vervallen. {% if can_write %}Maak het plan opnieuw. {% endif %}Eerdere documenten blijven bewaard.</p>
+{% else %}
+{% if can_write %}
 <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/schrijven" data-pending-form class="plan" id="plan-form">
+  <input type="hidden" name="plan_key" value="{{ plan_key }}">
   {% include '_csrf.html' %}
+{% else %}
+<div class="plan">
+{% endif %}
   <section class="plan-lead">
     <h2>Waar het om draait</h2>
     <p class="plan-problem">{{ research.real_problem }}</p>
@@ -23,12 +33,12 @@
   </section>
 
   <section aria-labelledby="angle-title">
-    <h2 id="angle-title">Kies je verhaal</h2>
+    <h2 id="angle-title">{{ 'Kies je verhaal' if can_write else 'Je verhaal' }}</h2>
     <p class="muted">Eén duidelijke lijn blijft beter hangen dan een opsomming van alles wat je kunt.</p>
     <div class="angles">
       {% for angle in strategy.angles %}
       <label class="angle">
-        <input type="radio" name="invalshoek" value="{{ angle.id }}"{% if plan.angle == angle.id %} checked{% endif %}>
+        <input type="radio" name="invalshoek" value="{{ angle.id }}"{% if plan.angle == angle.id %} checked{% endif %}{% if not can_write %} disabled{% endif %}>
         <span class="angle-body"><strong>{{ angle.title }}</strong>{% if angle.id == strategy.recommended_angle %}<span class="chip chip-lime">Onze aanrader</span>{% endif %}<span class="angle-story">{{ angle.story }}</span></span>
       </label>
       {% endfor %}
@@ -38,12 +48,12 @@
   {% if strategy.questions %}
   <section aria-labelledby="questions-title">
     <h2 id="questions-title">Maak het sterker</h2>
-    <p class="muted">Wij verzinnen niets, dus jouw details maken het verschil. Sla gerust over wat je niet weet. We bewaren je antwoorden voor je volgende sollicitaties.</p>
+    {% if can_write %}<p class="muted">Geef concrete voorbeelden en controleer de feiten in het resultaat. Sla gerust over wat je niet weet. We bewaren je antwoorden voor je volgende sollicitaties.</p>{% endif %}
     {% for question in strategy.questions %}
     <div class="field plan-question">
       <label for="q-{{ question.id }}">{{ question.question }}</label>
       <span class="hint">{{ question.why }}</span>
-      <textarea id="q-{{ question.id }}" name="antwoord_{{ question.id }}" rows="3">{{ (plan.answers or {}).get(question.id, '') }}</textarea>
+      <textarea id="q-{{ question.id }}" name="antwoord_{{ question.id }}" rows="3"{% if not can_write %} readonly{% endif %}>{{ (plan.answers or {}).get(question.id, '') }}</textarea>
     </div>
     {% endfor %}
   </section>
@@ -61,11 +71,12 @@
       {% if research.employer_facts %}
       <ul class="plain-list">{% for item in research.employer_facts %}<li>{{ item.fact }} <a class="small" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">Bron</a></li>{% endfor %}</ul>
       {% else %}
-      <p class="muted">We vonden online niets bruikbaars. De brief leunt daarom op de vacaturetekst. Weet jij iets over deze werkgever? Zet het hieronder.</p>
+      <p class="muted">We vonden online niets bruikbaars. {% if can_write %}De brief leunt daarom op de vacaturetekst. Weet jij iets over deze werkgever? Zet het hieronder.{% else %}Gebruik de vacaturetekst als bron.{% endif %}</p>
       {% endif %}
     </section>
   </div>
 
+  {% if can_write %}
   <section>
     <div class="field">
       <label for="plan-note">Nog iets dat we moeten weten voor deze sollicitatie?</label>
@@ -75,22 +86,29 @@
   </section>
 
 </form>
+{% else %}
+  {% if plan.note %}<section><h2>Je toelichting</h2><p>{{ plan.note }}</p></section>{% endif %}
+</div>
+{% endif %}
 
 {% if contact_missing %}
 <div class="banner warn plan-contact">{{ ui.icon('triangle-alert') }}<div><p><strong>Een werkgever moet je kunnen bereiken.</strong> Vul je volledige naam en een telefoonnummer of e-mailadres in, dan staan ze bovenaan je cv en brief.</p>{% include "_studio_contact.html" %}</div></div>
 {% endif %}
+{% if can_write %}
 <div class="plan-actions">
   <button class="button primary" id="studio-write" type="submit" form="plan-form" name="wat" value="both">{{ 'Schrijf opnieuw met deze keuzes' if has_documents else 'Schrijf mijn cv en brief' }}</button>
   <span class="small muted">Duurt een tot twee minuten en gaat door als je verder klikt. Elke vorige versie blijft bewaard.</span>
 </div>
+{% endif %}
 
+{% endif %}
 <div class="plan-columns plan-extras">
   {% if not contact_missing %}<details class="plan-contact-saved"><summary><h2>Jouw gegevens</h2></summary>{% include "_studio_contact.html" %}</details>{% endif %}
   <section aria-labelledby="stories-title">
     <h2 id="stories-title">Wat je ons eerder vertelde</h2>
     {% if stories %}
     <ul class="plain-list">{% for story in stories %}<li><span class="small muted">{{ story.question }}</span><br>{{ story.answer }}
-      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form">{% include '_csrf.html' %}<button class="button quiet small" type="submit">Verwijder</button></form></li>{% endfor %}</ul>
+      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form">{% include '_csrf.html' %}<input type="hidden" name="story_key" value="{{ story.key }}"><button class="button quiet small" type="submit">Verwijder</button></form></li>{% endfor %}</ul>
     {% else %}<p class="muted">Nog niets. Je antwoorden op de vragen hierboven komen hier te staan.</p>{% endif %}
   </section>
 </div>

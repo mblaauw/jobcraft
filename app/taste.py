@@ -15,13 +15,13 @@ import json
 
 import numpy as np
 
-from . import job_index, store
+from . import feedback, job_index, store
 
 NEIGHBOURS = 7
 MIN_LABELS = 3
 ROWS_AT_ONCE = 2048
 WISH_KEY = "taste_wish"
-POSITIVE_STATUSES = ("saved", "applied", "interview", "offer")
+POSITIVE_STATUSES = ("saved", "applied", "interview", "offer", "accepted")
 
 
 def wish_text(preferences: dict) -> str:
@@ -51,11 +51,13 @@ def wish_vector(preferences: dict) -> np.ndarray | None:
     return vector
 
 
-def label(job, fresh_verdict: bool) -> tuple[float, float] | None:
+def label(job, fresh_verdict: bool, reason: str | None = None) -> tuple[float, float] | None:
     """(score 0-100, weight) for what this account or its AI verdict says about a vacancy."""
     vote = job["vote"] or 0
     if vote > 0:
         return 95.0, 3.0
+    if (vote < 0 or job["status"] == "ignored") and reason and reason != "soort":
+        return None
     if vote < 0:
         return 5.0, 3.0
     if job["status"] in POSITIVE_STATUSES:
@@ -91,7 +93,11 @@ def scores(jobs, preferences: dict, is_fresh) -> dict[int, float]:
     if wish is not None and wish.shape[0] == vectors.shape[1]:
         parts.append((0.4, _percentile(vectors @ wish)))
 
-    labelled = [(position, found) for position, job in enumerate(present) if (found := label(job, is_fresh(job)))]
+    reasons = feedback.negative_reasons()
+    labelled = [
+        (position, found) for position, job in enumerate(present)
+        if (found := label(job, is_fresh(job), reasons.get(job["id"])))
+    ]
     if len(labelled) >= MIN_LABELS:
         positions = np.asarray([position for position, _ in labelled])
         values = np.asarray([found[0] for _, found in labelled], dtype=np.float32)

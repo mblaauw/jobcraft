@@ -1,25 +1,58 @@
 # Jobcraft
 
-Jobcraft finds Dutch vacancies that fit you and helps you win them. Upload a CV, tap a
-few choices and react to ten real vacancies; three minutes later you have a ranked list.
-From there it tracks your applications and writes tailored CVs and letters. It runs on
-your own machine or server, and everything personal stays in `data/`.
+Jobcraft helps people find Dutch vacancies, shortlist them and track applications.
+Start with your own vacancy or add a CV, set requirements and rate up to five examples.
+The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own server.
 
-```bash
-LLM_BASE_URL=... LLM_API_KEY=... APP_USER=owner APP_PASSWORD=dev-local \
-  uv run uvicorn app.main:app --port 8080
+| Capability | What it uses |
+| --- | --- |
+| Paste a vacancy, edit a profile, filter, vote and manage the board | Local files and SQLite |
+| Scheduled collection and reading employer pages | Network access to configured sites |
+| Similarity ranking | Optional local embedding model, bundled with the image |
+| Quick assessment | Configured System One endpoint and key |
+| Interview, CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider |
+| PDF conversion | LibreOffice, bundled with the image |
+| Optional email | Configured SMTP server |
+
+## Quick start
+
+Install Python 3.12+ and `uv`. Use a new directory for the first run. Provider keys are optional.
+
+```sh
+uv sync
+test -e .env.local || cp .env.example .env.local
+# edit .env.local: APP_USER and a unique APP_PASSWORD. Leave unused provider keys empty.
+set -a; source .env.local; set +a
+uv run uvicorn app.main:app --reload --port 8080
 ```
 
-Without an LLM key, ranking, the board and adding vacancies still work; AI assessments,
-the three questions and documents wait. Optional settings are in `.env.example`.
+Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
+account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. Their
+generated passwords are written once to `.runtime/bootstrap-accounts.json`
+(mode 0600, git-ignored). Change passwords through **Mijn account** afterwards.
 
-`docker compose up -d` runs two containers on the same data: `app` serves the site and
-only queues work; `worker` does scans, assessments, documents and digests. Either can
-restart without disturbing the other, and queued work waits. **Systeem** shows whether
-the worker is alive. The command above runs both inside one process for local use.
+`APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
+for later logins. In an existing workspace, keep the current `APP_USER` value:
+changing it renames the legacy account (its password is unchanged); other
+accounts are unaffected.
 
-**Adding an employer** takes one line in `seeds/employers.yaml`. **Adding another
-source** is configuration in `seeds/sources.yaml`; see the `vacaturebron-recon` skill.
+### Worker lifecycle
+
+Use a single combined process locally. Compose runs one web process and one
+worker sharing the data directory. Each role holds its own file lock and the
+combined process holds both. Do not remove locks to start another instance.
+
+`TASK_WORKERS` (default `4` in the app) controls the in-process task worker threads, not
+uvicorn workers. Tasks restore their persisted owner's scope; inactive or missing
+owners fail closed. Active tasks receive a heartbeat every 30 seconds. After a
+restart, tasks left running are marked interrupted so they can be retried.
+
+Shutdown stops scheduling and waits for current handlers before closing the LLM
+client and releasing the process lock. Allow enough termination grace for long
+provider calls; an external forced kill can still interrupt work. Only queued
+tasks can be cancelled; running handlers finish before their concurrency slot is
+released. This queue does not promise exactly-once external side effects after a
+crash; inspect immutable document versions before retrying interrupted work.
 
 ## Code boundaries
 
@@ -40,7 +73,7 @@ worker turns every new vacancy into a vector with a static model2vec model on th
 (`EMBED_MODEL`, baked into the image as float16 by `docker/fetch_model.py`), using only
 the words that set it apart. `taste.py` scores each vacancy by closeness to the
 functions sought and to the vacancies the account voted on, saved, ignored or had
-judged by the AI. A vote re-ranks everything in milliseconds without the model.
+judged by the AI. Votes trigger a local rerank without a new provider judgement.
 
 `store/` groups persistence by tables. Connection contexts commit/rollback **and
 close**; each enables foreign keys, WAL and a 5000 ms busy timeout. Migration 6
@@ -66,74 +99,14 @@ Ruff includes `B`, `SIM`, `RUF`. Public scoring/store/LLM/task interfaces are hi
 dynamic provider JSON remains explicit dictionaries. No extra type checker is
 required. Synthetic import/size/interface guards run in pytest.
 
-A local-first career workspace for discovering vacancies, keeping a living
-profile, ranking opportunities and generating tailored application documents.
-
-Built with FastAPI, Jinja, SQLite and a direct OpenAI-compatible LLM client. The interface
-is Dutch; the code and documentation are English.
-
-## Features
-
-- **Accounts** — local username/password login, admin user management, and strict
-  separation of profiles, conversations, votes, matches, documents and usage.
-- **Shared vacancy catalogue** — sources and vacancies are shared; personal state
-  is per account.
-- **Interview** — an LLM interviewer maintains a living profile and answer log.
-- **Two-stage matching** — cheap typed signals (System One via Runware) for every
-  vacancy; LLM verdicts only for promising or uncertain cases.
-- **Free re-ranking** — votes adjust the deterministic rank immediately and never
-  invalidate an LLM verdict.
-- **Application documents** — immutable CV and motivation-letter versions per job.
-- **Travel estimates** — e-bike/public-transport estimates from the configured
-  home base; unknown locations are not vetoed.
-
-## Quick start
-
-Requirements: Python 3.12+, `uv`, and an OpenAI-compatible LLM endpoint.
-
-```sh
-uv sync
-cp .env.example .env.local
-# edit .env.local: provider key, APP_USER, APP_PASSWORD
-set -a; source .env.local; set +a
-uv run uvicorn app.main:app --reload --port 8080
-```
-
-Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
-account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. Their
-generated passwords are written once to `.runtime/bootstrap-accounts.json`
-(mode 0600, git-ignored). Change passwords through **Mijn account** afterwards.
-
-`APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
-for later logins. In an existing workspace, keep the current `APP_USER` value:
-changing it renames the legacy account (its password is unchanged); other
-accounts are unaffected.
-
-### Worker lifecycle
-
-Run **one uvicorn process/worker per data directory**. Startup holds an exclusive
-`data/.jobcraft.lock` before database setup; a second instance exits with a clear
-error. Do not delete this lock file to bypass a running instance.
-
-`TASK_WORKERS` (default `2`) controls the in-process task worker threads, not
-uvicorn workers. Tasks restore their persisted owner's scope; inactive or missing
-owners fail closed. Active tasks receive a heartbeat every 30 seconds. After a
-restart, tasks left running are marked interrupted so they can be retried.
-
-Shutdown stops scheduling and waits for current handlers before closing the LLM
-client and releasing the process lock. Allow enough termination grace for long
-provider calls; an external forced kill can still interrupt work. Only queued
-tasks can be cancelled; running handlers finish before their concurrency slot is
-released. This queue does not promise exactly-once external side effects after a
-crash; inspect immutable document versions before retrying interrupted work.
-
 ## Data and privacy
 
-Everything personal stays on disk and is git-ignored:
+The following local state is private and git-ignored.
 
 ```
 data/
   app.db                 SQLite database (accounts, sessions, jobs, matches, usage)
+  jobs/                  original account documents and metadata
   profile/               legacy profile, preferences, answer log, history
   users/<id>/            per-account profile, jobs, templates and seed files
   templates/             CV template + identity derived from the account's CV
@@ -145,16 +118,25 @@ seed/                    optional local bootstrap material (never committed)
 Never commit `data/`, `seed/`, `.runtime/` or environment files. The repository
 also ignores databases, generated documents and common secret files.
 
-Personal data is stripped before prompts: only the public profile excerpt is
-sent for matching and document generation. The `Privé` and `Open vragen`
-sections are not used in applications. Name and contact details never enter a
-prompt: the document layout adds them afterwards.
+Matching can send the public profile excerpt, search preferences, approximate
+travel information and vacancy details to configured providers. Writing can also
+send employer research, answers, saved stories and existing draft text. Keep
+sensitive notes under `Privé` or `Open vragen`. These sections are excluded from
+the public excerpt. Review the text shown before you send a CV. Automatic
+redaction can miss identifiers in prose. Provider retention is separate from
+the local log. An original Word layout retains its original work history. Review that content before sending.
 
-Every AI call (task, model, input, output, tokens, duration) is appended to
-`ai-log/YYYY-MM-DD.jsonl` in the account's folder and removed after `AI_LOG_DAYS`
-(default 30). The folder belongs to the account, so export and deletion include it.
-`/admin/ai` lists the calls; admins read the prompts of their own account there and
-those of others only in the files on the server.
+The studio fills the contact block from saved fields. A download preview shows the beginning of the selected version. A suggestion or an
+email subscription alone does not publish an address. Check earlier downloads
+and saved versions separately. Deleting a story invalidates plans and blocks
+AI rewrites of older studio documents. Historical files remain available.
+
+AI logs under `ai-log/` keep call metadata by default. `AI_LOG_CONTENT=1` also
+records prompt, response and diagnostic text. Switching it off leaves older
+entries until deletion or expiry. The scheduler sweeps inactive accounts too.
+`AI_LOG_DAYS` defaults to 30. Account exports and backups are sensitive.
+Before upgrading, follow the [backup and restore drill](docs/backup-restore.md)
+and open restored documents from both account layouts in a disposable copy.
 
 ## Accounts
 
@@ -171,10 +153,21 @@ those of others only in the files on the server.
 3. **LLM escalation** only for unvoted, unprocessed vacancies above the rank
    threshold with uncertain signals.
 
-The verdict cache key covers preferences, the public profile and a prompt
-version; feedback and `preferences.updated_at` are excluded so voting stays free.
+Known conflicts with weekly hours or minimum monthly pay remove new jobs
+from the default list. Use the wider-search switch to inspect them. Jobs with
+unknown terms remain candidates. Explicit list filters require a mention.
+A paid verdict key covers prompt version, public profile, relevant preferences,
+vacancy content, employer, hours and travel inputs. Votes stay outside the key.
+Older keys can require a new assessment during ordinary matching.
 
-Quality check:
+The daily cost and token settings stop further matching calls once recorded
+usage reaches the threshold. They are soft limits. A final request and calls
+already in flight can exceed them. Use a provider spending limit for a hard cap.
+
+Use the quality report to compare recorded pre-vote scores with human answers.
+The newest-first, rules-only and full rankings use the same dated daily sample.
+The daily round selects informative jobs. Its results cannot establish a benefit
+for all vacancies. Old decisions without baselines are excluded from this comparison.
 
 ```sh
 uv run python scripts/matching_quality.py              # legacy account
@@ -192,7 +185,15 @@ on `/sources` scan or toggle the shared catalogue. Browser-only sources use
 
 Per job and account, generated CVs and letters live under `data/jobs/` or
 `data/users/<id>/jobs/`. Every generation creates a new immutable version
-(`kind-vN.docx` + PDF). An interrupted run never overwrites an existing version.
+(`kind-vN.docx`, metadata and a PDF if conversion succeeds). A failed render
+can leave a gap in version numbers. Store the workspace on a filesystem that
+supports SQLite locking and hard links within one directory tree.
+
+For a custom Word layout, put contact details above the profile in the body.
+Remove running header and footer text, private notes and unanswered questions.
+The layout keeps the rest of the original work history. Only confirmed contact
+fields populate the generated contact block. Check older versions separately.
+Automated name and number checks are heuristics. Verify every claim before use.
 
 The studio at `/jobs/<id>/sollicitatie` works in stages: read the vacancy and public
 employer pages (`app/employer_research.py`), make a plan with the person's evidence and
@@ -230,10 +231,15 @@ For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
 ## Tests
 
 ```sh
-uv run pytest -q
-uv run ruff check .
-node --check app/static/job-drawer.js
+scripts/check.sh
+tools=$(mktemp -d)
+npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1 axe-core@4.14.1
+"$tools/node_modules/.bin/playwright-core" install chromium --only-shell
+NODE_PATH="$tools/node_modules" uv run --frozen node scripts/browser_regression.cjs
 ```
+
+Browser checks launch a disposable local web process and remove its workspace
+on exit. Set `CHROMIUM` to an existing executable to skip the install step.
 
 Tests use temporary databases and never call paid providers. Personal data and
 the working database are not part of the repository or its history.

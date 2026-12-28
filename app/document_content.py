@@ -225,3 +225,18 @@ def letter_length_problem(content: dict) -> str:
     if words > LETTER_MAX_WORDS:
         return f"De brief is met {words} woorden te lang; mik op 170 tot 270 woorden."
     return ""
+
+
+def letter_evidence(content: dict, source: str, employer: str) -> list[str]:
+    """The employer's words can confirm the addressee, never the applicant's results."""
+    lines = letter_lines(content)
+    problems = []
+    problems += unsupported_facts(lines, source + "\n" + employer)
+    for sentence in re.split(r"(?<=[.!?])\s+", "\n".join(content["paragraphs"])):
+        # A number without clear attribution is a claim to check. A greeting
+        # or an application to the named employer is not past experience.
+        if re.search(r"\d|\b(was|waren|gaf|gaven|ben geweest|werkte|stuurde|ervaring|leidinggegeven|behaalde|managed|led|worked|were)\b", sentence, re.I):
+            for problem in unsupported_facts([sentence], source):
+                if problem not in problems:
+                    problems.append(problem.replace("je gegevens of de vacature", "je eigen gegevens"))
+    return problems

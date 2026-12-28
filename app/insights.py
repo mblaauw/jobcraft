@@ -151,20 +151,13 @@ def generate(kind: str, job) -> dict | None:
 
 @tasks.handler("insight")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
+    tenancy.require_owner(task)
     payload = json.loads(task["payload_json"])
     kind, job_id = str(payload["kind"]), int(payload["job_id"])
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        job = store.get_job(job_id)
-        result = generate(kind, job) if job else None
-        if result is None:
-            _set_status(kind, job_id, "error")
-        else:
-            _set_status(kind, job_id, "done", finished_at=datetime.now(UTC).isoformat())
+    job = store.get_job(job_id)
+    result = generate(kind, job) if job else None
+    if result is None:
+        _set_status(kind, job_id, "error")
+        return tasks.Failed(PROBLEMS["failed"])
+    _set_status(kind, job_id, "done", finished_at=datetime.now(UTC).isoformat())
     return {}

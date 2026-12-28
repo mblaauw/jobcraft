@@ -20,6 +20,12 @@ def user_id() -> str:
     return user["id"] if user else LEGACY_ID
 
 
+def require_owner(task: dict) -> None:
+    """Personal handlers may only run inside the active owner bound by the queue."""
+    if current() is None or user_id() != task.get("owner"):
+        raise RuntimeError("unknown task owner")
+
+
 def display_name() -> str:
     user = current()
     return (user.get("display_name") or user["username"]) if user else "Owner"

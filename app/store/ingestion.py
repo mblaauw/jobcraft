@@ -148,7 +148,10 @@ def upsert_job(job: dict) -> tuple[int, bool]:
                     if key in ("title", "description") and existing[key]:
                         merged_content = True
                     job[key] = existing[key]
-            if merged_content:
+            if merged_content or (
+                job.get("content_hash") == existing["content_hash"]
+                and any(job[key] != existing[key] for key in ("title", "description"))
+            ):
                 job["content_hash"] = hashlib.sha256(
                     f"{job['title']}:{job['description']}".encode()
                 ).hexdigest()

@@ -11,76 +11,29 @@ import json
 
 from . import feedback, memory, profile, store, systemone, tasks, taste, tenancy
 from . import geo as geo
+from .scoring import eligibility
 from .scoring.digests import current_digest as _current_digest
-from .scoring.digests import job_match_digest
+from .scoring.freshness import (
+    calibrated_fit,
+    current_signals,
+    fit_calibration,
+    rank_marker,
+    signals_current,
+    verdict_is_fresh,
+)
+from .scoring.freshness import effective_fit as effective_fit
+from .scoring.freshness import for_display as for_display
 from .scoring.route import HANDLED_STATUSES, OUTCOMES, Route, Thresholds, read_thresholds
 from .scoring.route import route as _route
-from .scoring.rules import rule_score
+from .scoring.rules import _row_get, rule_score
 from .scoring.signals import excluded_from_matching as excluded_from_matching
 from .scoring.signals import refresh_travel as refresh_travel
-from .scoring.signals import signals_of
+from .scoring.signals import signals_of as signals_of
 from .scoring.signals import travel_of as travel_of
 from .scoring.weights import read_weights
-
-
-def effective_fit(signals: dict | None) -> float | None:
-    """Shrink the Jev fit toward neutral when its confidence is low."""
-    if not signals or signals.get("fit") is None:
-        return None
-    confidence = max(0.0, min(1.0, float(signals.get("confidence") or 0.0)))
-    return round(50.0 + (float(signals["fit"]) - 50.0) * confidence, 1)
-
-
-def verdict_is_fresh(job, digest_base: str) -> bool:
-    """The stored hash is a per-job digest, not the base profile digest."""
-    return job["match_score"] is not None and job["profile_hash"] == job_match_digest(
-        digest_base, job
-    )
-
-
-def fit_calibration(jobs, digest: str | None) -> tuple[float, float]:
-    """Least-squares map from Jev fit to the LLM verdict scale.
-
-    Jev answers a different question than the LLM, so its 0-100 scale sits lower
-    (measured mean 14 vs 30). Calibrating before blending keeps the ranking from
-    being decided by *which* judge happened to see a job.
-    """
-    pairs: list[tuple[float, float]] = []
-    for job in jobs:
-        signals = signals_of(job)
-        if not signals or signals.get("fit") is None:
-            continue
-        if digest is not None and verdict_is_fresh(job, digest):
-            pairs.append((float(signals["fit"]), float(job["match_score"])))
-    if len(pairs) < 20:
-        return (1.0, 0.0)
-    n = len(pairs)
-    mean_x = sum(x for x, _ in pairs) / n
-    mean_y = sum(y for _, y in pairs) / n
-    variance = sum((x - mean_x) ** 2 for x, _ in pairs)
-    if variance < 1e-6:
-        return (1.0, 0.0)
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in pairs) / variance
-    slope = max(0.2, min(3.0, slope))
-    return (round(slope, 3), round(mean_y - slope * mean_x, 2))
-
-
-def calibrated_fit(signals: dict | None, calibration: tuple[float, float]) -> float | None:
-    fit = effective_fit(signals)
-    if fit is None:
-        return None
-    slope, intercept = calibration
-    return round(max(0.0, min(100.0, slope * fit + intercept)), 1)
-
+from .store.job_walk import save_rank_markers
 
 PARTS_KEY = "rank_parts"
-
-
-def _vote(job) -> int:
-    try:  # sqlite rows and plain dicts; a row without a vote counts as none
-        return int(job["vote"] or 0)
-    except (KeyError, IndexError):
-        return 0
 
 
 def blend(
@@ -117,12 +70,15 @@ def rank_for(
     calibration: tuple[float, float] = (1.0, 0.0),
     taste_score: float | None = None,
 ) -> tuple[float, dict]:
+    # Hard-filter rules also read typed_signals. Discard old facts together with old fit.
+    if signals is None and _row_get(job, "typed_signals"):
+        job = {**job, "typed_signals": None}
     rule, notes = rule_score(job, preferences, feedback_data)
     fit = calibrated_fit(signals, calibration)
     llm = None
     if digest is not None and verdict_is_fresh(job, digest):
         llm = float(job["match_score"])
-    rank = blend(rule, fit, llm, taste_score, _vote(job))
+    rank = blend(rule, fit, llm, taste_score, int(_row_get(job, "vote") or 0))
     return rank, {
         "rule": round(rule, 1),
         "fit": fit,
@@ -153,15 +109,37 @@ def after_vote(job_id: int, *, full_pass_here: bool = False) -> None:
             return
     digest = _current_digest()
     jobs = [row for row in store.light_job_states() if row["id"] in parts]
-    tastes = taste.scores(jobs, profile.read_preferences(), lambda job: verdict_is_fresh(job, digest))
+    prefs = profile.read_preferences()
+    signal_digest = systemone.signals_digest(preferences=prefs)
+    tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest))
     weights = read_weights()
     scores = {}
+    markers = {}
+    verified = dict(store.meta_like("clean_rank:"))
+    pending = False
     for job in jobs:
         rule, fit, llm = parts[job["id"]]
-        score = blend(rule, fit, llm, tastes.get(job["id"]), _vote(job), weights)
+        old_verdict = job["match_score"] is not None and not verdict_is_fresh(job, digest)
+        old_signals = job["signals_key"] and not signals_current(job, signal_digest)
+        llm = None if old_verdict else job["match_score"]
+        if old_signals or not job["signals_key"]:
+            fit = None
+        score = blend(rule, fit, llm, tastes.get(job["id"]), int(_row_get(job, "vote") or 0), weights)
+        if old_signals or old_verdict:
+            # Even the rule may contain a penalty derived from stale signals.
+            # Only carry forward a marker that a full pass already verified.
+            known = verified.get(f"clean_rank:{job['id']}")
+            if job["rank_score"] is None or known != rank_marker(job, job["rank_score"], digest, signal_digest):
+                pending = True
+                continue
+            markers[job["id"]] = rank_marker(job, score, digest, signal_digest)
         if score != job["rank_score"]:
             scores[job["id"]] = score
     store.set_rank_scores(scores)
+    save_rank_markers(markers)
+    if pending and job_id in parts:
+        owner = tenancy.user_id()
+        tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
 
 
 def after_signals(job_id: int, signals: dict) -> None:
@@ -207,7 +185,8 @@ def rerank_all(
     with memory.catalogue(), geo.remembered_home():
         refresh_travel()  # Spare the next list view this work.
         jobs = store.list_jobs_for_matching(limit)
-        calibration = fit_calibration(jobs, digest)
+        signal_digest = systemone.signals_digest(preferences=prefs)
+        calibration = fit_calibration(jobs, digest, signal_digest)
         store.meta_set(
             "fit_calibration",
             json.dumps({"slope": calibration[0], "intercept": calibration[1]}),
@@ -215,13 +194,18 @@ def rerank_all(
         tastes = taste.scores(jobs, prefs, lambda job: verdict_is_fresh(job, digest))
         scores: dict[int, float] = {}
         parts: dict[int, list] = {}
+        markers = {}
         for job in jobs:
+            signals = current_signals(job, signal_digest)
             rank, detail = rank_for(
-                job, prefs, data, signals_of(job), digest, calibration, tastes.get(job["id"])
+                job, prefs, data, signals, digest, calibration, tastes.get(job["id"])
             )
+            if (job["typed_signals"] and signals is None) or (job["match_score"] is not None and detail["llm"] is None):
+                markers[job["id"]] = rank_marker(job, rank, digest, signal_digest)
             scores[job["id"]] = rank
             parts[job["id"]] = [detail["rule"], detail["fit"], detail["llm"]]
         store.set_rank_scores(scores)
+        save_rank_markers(markers)
         store.meta_set(PARTS_KEY, json.dumps(parts, separators=(",", ":")))
         store.meta_set("queue_depth_digest", "")
         # The routed pass reads every vacancy again with its new rank; without this the
@@ -266,14 +250,17 @@ def _decide(
     thresholds: Thresholds,
     quick: bool,
     wanted: bool = False,
+    signal_digest: str | None = None,
 ) -> tuple[Route, float | None]:
     """The route for one stored job and the rank it was judged on; ranks a job without one."""
-    signals = signals_of(job)
+    prefs = preferences if preferences is not None else profile.read_preferences()
+    if not wanted and (conflicts := eligibility.conflicts(job, prefs)):
+        return Route("excluded", "limits", ", ".join(conflicts)), job["rank_score"]
+    signals = current_signals(job, signal_digest)
     handled = bool(job["vote"]) or job["status"] in HANDLED_STATUSES
     travel = {} if handled else travel_of(job)
     rank = job["rank_score"]
     if rank is None and signals is not None and signals.get("fit") is not None:
-        prefs = preferences if preferences is not None else profile.read_preferences()
         data = feedback_data if feedback_data is not None else feedback.load()
         rank = rank_for(job, prefs, data, signals, digest)[0]
     decision = _route(
@@ -309,9 +296,11 @@ def routed(
     """(route, rank, job) for every vacancy in matching: one pass that every caller shares."""
     thresholds = read_thresholds()
     quick = systemone.enabled()
+    preferences = preferences if preferences is not None else profile.read_preferences()
+    signal_digest = systemone.signals_digest(preferences=preferences)
     with memory.catalogue(), geo.remembered_home():  # the home address once, not per vacancy
         return [
-            (*_decide(job, digest, preferences, feedback_data, thresholds, quick), job)
+            (*_decide(job, digest, preferences, feedback_data, thresholds, quick, signal_digest=signal_digest), job)
             for job in store.list_jobs_for_matching()
         ]
 

@@ -9,14 +9,12 @@ import yaml
 
 from .. import feedback
 from ..contracts import JobRow
+from . import eligibility, wishes
 from . import signals as ranking
-from . import wishes
-from . import wishes as wish_rules
 
 
 def _norm(value: str | None) -> str:
     return re.sub(r"\s+", " ", (value or "").lower())
-
 
 
 # Words that name almost any job. Split off a role ("Medewerker communicatie") they match
@@ -98,49 +96,18 @@ def rule_score(
     if home_label and home_label != "nog niet ingesteld" and home_label in text:
         score += 6.0
         notes.append(f"{home} vermeld")
-    hours = preferences.get("hard_filters", {})
-    try:
-        hours_min = float(hours.get("hours_min"))
-        hours_max = float(hours.get("hours_max"))
-    except (TypeError, ValueError):
-        hours_min = hours_max = 0.0
-    offered = wishes.hours_range(text) if hours_min and hours_max else None
-    if offered:
-        # "32 tot 40 uur" fits someone who wants 24 to 32: any overlap counts.
-        if offered[0] <= hours_max and offered[1] >= hours_min:
+    low, high, _ = eligibility.limits(preferences)
+    if low or high:
+        overlap = eligibility.overlapping_hours(_row_get(job, "hours"), text, low, high)
+        if overlap:
             score += 4.0
-            notes.append(f"{int(hours_min)}-{int(hours_max)} uur vermeld")
-        elif offered[0] > hours_max:
+            notes.append(f"{int(low or 0)}-{int(high or 60)} uur vermeld")
+        elif overlap is False:
             score -= 3.0
-    filters = preferences.get("hard_filters", {})
-    noul = (ranking.signals_of(job) or {}).get("noul") or {}
+            notes.append("uren buiten je voorkeur")
+    score += signal_adjust(job, text, preferences.get("hard_filters", {}))
 
-    def probability(key: str) -> float | None:
-        try:
-            return float(noul[key])
-        except (KeyError, TypeError, ValueError):
-            return None
-
-    phone = probability("phone_sales_main")
-    if filters.get("no_phone_main"):
-        if phone is not None and phone >= 0.75:
-            score -= 15.0
-        elif phone is None and any(
-            word in text for word in hard_filter_keywords().get("no_phone_main", [])
-        ):
-            score -= 10.0
-    if filters.get("no_structural_evenings") and (probability("evening_weekend") or 0) >= 0.75:
-        score -= 12.0
-    if filters.get("no_heavy_physical") and (probability("physically_heavy") or 0) >= 0.75:
-        score -= 12.0
-    if filters.get("day_work_only"):
-        day = probability("day_hours")
-        if day is not None and day <= 0.25:
-            score -= 10.0
-    if filters.get("wants_guidance") and (probability("guidance") or 0) >= 0.75:
-        score += 4.0
-
-    wish_delta, wish_notes = wish_rules.adjust(
+    wish_delta, wish_notes = wishes.adjust(
         text, _row_get(job, "title") or "", preferences.get("wishes")
     )
     score += wish_delta
@@ -175,3 +142,34 @@ def hard_filter_keywords() -> dict:
         (Path(__file__).resolve().parent.parent / "data" / "hard_filter_keywords.yaml").read_text()
     )
 
+
+def signal_adjust(job: JobRow, text: str, filters: dict) -> float:
+    """Same typed dealbreakers in the preview and the deterministic rank."""
+    score = 0.0
+    noul = (ranking.signals_of(job) or {}).get("noul") or {}
+
+    def probability(key: str) -> float | None:
+        try:
+            return float(noul[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    phone = probability("phone_sales_main")
+    if filters.get("no_phone_main"):
+        if phone is not None and phone >= 0.75:
+            score -= 15.0
+        elif phone is None and any(
+            word in text for word in hard_filter_keywords().get("no_phone_main", [])
+        ):
+            score -= 10.0
+    if filters.get("no_structural_evenings") and (probability("evening_weekend") or 0) >= 0.75:
+        score -= 12.0
+    if filters.get("no_heavy_physical") and (probability("physically_heavy") or 0) >= 0.75:
+        score -= 12.0
+    if filters.get("day_work_only"):
+        day = probability("day_hours")
+        if day is not None and day <= 0.25:
+            score -= 10.0
+    if filters.get("wants_guidance") and (probability("guidance") or 0) >= 0.75:
+        score += 4.0
+    return score

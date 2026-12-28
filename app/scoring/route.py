@@ -26,7 +26,7 @@ LABELS = {
     "escalate": "uitgebreide beoordeling nodig",
 }
 
-HANDLED_STATUSES = ("ignored", "applied", "interview", "offer", "rejected")
+HANDLED_STATUSES = ("ignored", "applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn")
 
 
 @dataclass(frozen=True)

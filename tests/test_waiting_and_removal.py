@@ -60,9 +60,12 @@ def test_nobody_removes_a_document_of_another_account(client):  # noqa: F811
 
 
 def test_the_apply_button_says_what_happens_next(client, monkeypatch):  # noqa: F811
-    from app import profile
+    from types import SimpleNamespace
+
+    from app import profile, runtime
 
     _no_pdf(monkeypatch)
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     profile.write_profile("# Profiel\n\n## Werkervaring\nAdviseur\n", "test")
     job_id = add_job()
     first = _page(client, f"/jobs/{job_id}")

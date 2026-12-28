@@ -1,26 +1,39 @@
 # Backup and restore on the Docker host
 
-`deploy/backup.py` copies the live database with SQLite's online backup (safe while
-the app and worker write), checks the copy with `PRAGMA integrity_check`, and packs it
-with the account files: `users/` (CVs, generated documents, profiles), `profile/`,
-`vacancy-readings/` and `sources.yaml`. Caches, the meaning index and `.env.local` are
-not included; the app rebuilds the first two and the secrets stay on the host.
+Run `deploy/backup.py` on the host with Python 3.11 or newer. It takes an online
+SQLite snapshot, checks the database, and includes the following published files.
 
-Backups land next to the app folder, in `~/apps/jobcraft-backups` (mode 0700, each
-archive 0600):
+- `users/` contains member workspaces.
+- `jobs/`, `templates/` and `profile/` belong to the original account.
+- `vacancy-readings/` and `sources.yaml` support the shared catalogue.
 
-- `jobcraft-daily-<stamp>.tgz`: once a day from cron, the newest 14 are kept;
-- `jobcraft-predeploy-<stamp>.tgz`: before every `scripts/deploy_vps.sh` restart, the
-  newest 5 are kept. A failed backup stops the deploy.
+The archive omits links, hidden staging files, caches, the meaning index and
+`.env.local`. Keep the original account's external seed material and server
+configuration separately. A database upgrade backup alone cannot restore documents.
 
-The backups sit on the same disk as the app. They protect against mistakes and a bad
-deploy, not against losing the server; copy one off the host now and then:
+For each document in the database copy, the backup requires a Word file and any
+recorded PDF under the correct account's jobs directory. It records their SHA-256
+hashes in `document-sha256.json`, then reads the archive back and compares every
+referenced document before publishing it or pruning older copies. Database and
+filesystem writes can overlap. A missing, changed or empty document fails the run.
+Retry once writers finish. If it still fails, preserve earlier copies and investigate
+the missing files before attempting another deployment.
+
+Backups land next to the app folder in `~/apps/jobcraft-backups` (directory mode 0700,
+archive mode 0600).
+
+- Cron keeps the newest 14 daily `jobcraft-daily-<stamp>.tgz` archives.
+- `scripts/deploy_vps.sh` keeps the newest 5 `jobcraft-predeploy-<stamp>.tgz`
+  archives. A failed backup stops the deploy.
+
+The server and its backups share a disk. Store an additional copy in a protected
+off-host location to cover disk loss.
 
     scp 'user@host:apps/jobcraft-backups/jobcraft-daily-*.tgz' ~/jobcraft-backups/
 
 ## Daily schedule
 
-Install once, as the host user that owns `~/apps/jobcraft` (times are the host's, UTC):
+Install once as the host user that owns `~/apps/jobcraft`. The schedule uses UTC.
 
     ( crontab -l 2>/dev/null | grep -v 'deploy/backup.py'; \
       echo '30 2 * * * cd ~/apps/jobcraft && /usr/bin/python3 deploy/backup.py --label daily --keep 14 >> ../jobcraft-backups/backup.log 2>&1' ) | crontab -
@@ -31,12 +44,17 @@ Every run adds one line to `backup.log`, `backup ok: ...` or `backup mislukt: ..
 
     cd ~/apps/jobcraft && python3 deploy/backup.py --verify ../jobcraft-backups/<file>.tgz
 
-prints the integrity result, the number of files and the rows in the main tables.
+Check for exit status zero, database integrity `ok`, and the expected file and row
+counts. The embedded manifest checks for accidental damage and missing documents.
+Use archives from trusted storage only. Older archives without a manifest fail this
+check. Keep them for manual recovery and inspect them in isolation. They can lack
+the original account's generated documents even when the database is intact.
 
 ## Restore
 
-Stop the app first, so nothing writes while the files are swapped, and keep what is
-there now:
+Verify the archive before stopping the app. On a rehearsal, extract it to an empty
+private directory and open a Word file and PDF from each account layout in use.
+For a live restore, stop writers first and retain the current folder.
 
     cd ~/apps/jobcraft
     docker compose -f compose.yaml -f deploy/compose.vps.yml stop app worker
@@ -44,6 +62,7 @@ there now:
     mkdir -m 700 data && tar -xzf ../jobcraft-backups/<file>.tgz -C data
     docker compose -f compose.yaml -f deploy/compose.vps.yml up -d
 
-Always pass both `-f` files: without the overlay the app drops off the proxy network.
-The meaning index and caches are rebuilt on start. To restore one account's files
-only, extract `users/<id>` from the archive instead of the whole folder.
+Always pass both `-f` files so the app stays on the proxy network. The app rebuilds
+the meaning index and caches. To recover individual files, extract the member's
+`users/<id>` or the original account's `jobs/`, `templates/` and `profile/` to a
+separate directory. Do not send an entire backup to an individual account holder.

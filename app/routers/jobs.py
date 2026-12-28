@@ -18,6 +18,7 @@ from .. import (
     application_plan,
     applications,
     config,
+    document_contact,
     document_edits,
     feedback,
     geo,
@@ -30,16 +31,18 @@ from .. import (
     ranking,
     reach,
     store,
+    systemone,
     tasks,
     tenancy,
     vacancy_reader,
 )
+from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..runtime import get_manager
-from ..scoring import reasons
+from ..scoring import eligibility, reasons
 from ..scoring.route import LABELS as ROUTE_LABELS
 from ..util import LOCAL_TZ
-from ..web import templates
+from ..web import ai_available, templates
 from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
 from ..workflows import _doc_status, _document_lock
 from . import job_list
@@ -66,6 +69,7 @@ def jobs_page(
     dagen: str = "",
     uren: str = "",
     auto: str = "",
+    ruimer: str = "",
 ):
     sort = sort if sort in ("rank", "newest") else "rank"
     remote = "remote" if remote == "remote" else ""
@@ -75,6 +79,7 @@ def jobs_page(
     dagen = dagen if dagen in ("1", "7", "30") else ""
     uren = uren if uren in ("tot24", "24-32", "32-40") else ""
     list_filters = {
+        "ruimer": ruimer == "1",
         "remote": remote,
         "contract": contract,
         "salaris": salaris,
@@ -121,6 +126,8 @@ def jobs_page(
     page = max(1, min(pages, page))
     page_items = []
     preferences = profile.read_preferences()
+    digest = matching.current_digest()
+    signal_digest = systemone.signals_digest()
     for row in store.list_jobs_page(
         per_page,
         (page - 1) * per_page,
@@ -132,7 +139,7 @@ def jobs_page(
         within_travel=shown["settings"] if within_active else False,
         list_filters=list_filters,
     ):
-        item = dict(row)
+        item = ranking.for_display(row, digest, signal_digest)
         date = store.job_date(item)
         item["display_date"] = (
             date.astimezone(LOCAL_TZ).strftime("%d-%m-%Y") if date.year > 1 else ""
@@ -150,6 +157,7 @@ def jobs_page(
         page_items.append(item)
 
     params = {
+        "ruimer": "1" if ruimer == "1" else "",
         "status": status,
         "q": q,
         "source": source,
@@ -203,6 +211,7 @@ def jobs_page(
             "reach_stops": reach.STOPS,
             "sort": sort,
             "list_filters": params,
+            "has_limits": any(eligibility.limits(preferences)),
             "excluded": excluded,
             "page": page,
             "pages": pages,
@@ -215,7 +224,7 @@ def jobs_page(
             "match_summary": summary,
             "feedback": feedback.load(),
             "geo_home": geo_home,
-            "queue": ranking.queue_depth(matching.current_digest(), compute=False),
+            "queue": ranking.queue_depth(digest, compute=False),
             "return_to": return_to,
             "welcome": request.query_params.get("welkom") == "1",
             "new_match_total": notifications.badge_count(),
@@ -247,7 +256,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
             doc_status_recent = (datetime.now(UTC) - finished).total_seconds() < 600
         except (TypeError, ValueError):
             doc_status_recent = False
-    item = dict(job)
+    item = ranking.for_display(job)
     travel = geo.assess(
         item.get("location"),
         item.get("lat"),
@@ -255,9 +264,9 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         description=item.get("description"),
         title=item.get("title"),
     )
-    signals = ranking.signals_of(job)
+    signals = ranking.signals_of(item)
     list_return = _jobs_return_target(return_to)
-    if urlsplit(list_return).path != "/jobs":
+    if list_return != "/#vijf" and urlsplit(list_return).path != "/jobs":
         list_return = "/jobs"
     detail_return = f"/jobs/{job_id}?" + urlencode({"return_to": list_return})
     vacancy_reader.request(item)
@@ -273,6 +282,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
             "doc_status": doc_status,
             "doc_status_recent": doc_status_recent,
             "has_plan": application_plan.load(job_id) is not None,
+            "ai_limited": ai_available() and budget_reached(),
             "travel": travel,
             "list_return": list_return,
             "detail_return": detail_return,
@@ -320,16 +330,23 @@ def job_document(job_id: int, kind: str = Form(...), url: str = Form("", alias="
 
 
 @router.get("/jobs/{job_id}/documents/{document_id}/{fmt}")
-def download_document(job_id: int, document_id: int, fmt: str, inline: int = 0):
+def download_document(request: Request, job_id: int, document_id: int, fmt: str, inline: int = 0, checked: str = ""):
     document = store.get_document(document_id)
     if not document or document["job_id"] != job_id:
         raise HTTPException(status_code=404, detail="unknown document")
+    if fmt not in ("pdf", "docx") or (inline and fmt != "pdf"):
+        raise HTTPException(status_code=404, detail="unknown document format")
     relative = document["pdf_path"] if fmt == "pdf" else document["docx_path"]
     if not relative:
         raise HTTPException(status_code=404, detail="format not available")
     path = (config.DATA_DIR / relative).resolve()
     if not path.is_file() or not path.is_relative_to(config.jobs_dir().resolve()):
         raise HTTPException(status_code=404, detail="file missing")
+    if not inline and checked != str(document_id):
+        return templates.TemplateResponse(
+            request, "document_check.html",
+            {"document": document, "fmt": fmt, **document_contact.export_check(document)},
+        )
     media = (
         "application/pdf"
         if fmt == "pdf"

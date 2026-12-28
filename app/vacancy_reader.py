@@ -192,16 +192,9 @@ def view(job) -> dict:
 
 @tasks.handler("vacancy")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
+    tenancy.require_owner(task)
     payload = json.loads(task["payload_json"])
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        job = store.get_job(int(payload["job_id"]))
-        if job and worth_reading(job):
-            read_now(get_manager(), dict(job))
+    job = store.get_job(int(payload["job_id"]))
+    if job and worth_reading(job):
+        read_now(get_manager(), dict(job))
     return {}

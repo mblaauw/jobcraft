@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from test_jobs_page import add_job, client  # noqa: F401
 from test_studio import _manager
 
-from app import job_verdict, matching, runtime, store, tasks
+from app import job_verdict, matching, runtime, store, tasks, tenancy
+from app.scoring import freshness
 
 VERDICT = {"score": 72, "why": "Veel klantcontact en planning, dat sluit aan.", "concerns": ["Ook avondwerk."], "questions_for_employer": []}
 
@@ -16,7 +17,8 @@ def _run() -> int:
     done = 0
     while task := tasks.claim_next():
         if task["kind"] == job_verdict.KIND:
-            job_verdict._task(task)
+            with tenancy.scope({"id": task["owner"], "username": "fixture"}):
+                job_verdict._task(task)
             done += 1
         tasks.finish(task["id"])
     return done
@@ -25,6 +27,7 @@ def _run() -> int:
 def _ai(monkeypatch, reply):
     monkeypatch.setattr(runtime, "manager", _manager([reply]))
     monkeypatch.setattr(matching, "current_digest", lambda *args: "test")
+    monkeypatch.setattr(freshness, "current_digest", lambda *args: "test")
     monkeypatch.setattr(matching, "verdict_prompt", lambda *args: "Beoordeel deze vacature.")
 
 
@@ -45,7 +48,7 @@ def test_without_ai_nothing_is_asked_and_the_page_says_so(client, monkeypatch): 
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     job_id = add_job("Planner")
     page = client.get(f"/jobs/{job_id}").text
-    assert "Nog niet beoordeeld" in page and "Dat gebeurt vanzelf" not in page
+    assert "AI is niet ingesteld" in page and "Dat gebeurt vanzelf" not in page
     assert tasks.claim_next() is None
 
 
@@ -54,9 +57,9 @@ def test_a_failed_assessment_is_not_asked_again_on_every_visit(client, monkeypat
     job_id = add_job("Planner")
     client.get(f"/jobs/{job_id}")
     task = tasks.claim_next()
-    try:
-        job_verdict._task(task)
-    except ValueError as exc:
-        tasks.fail(task["id"], str(exc))
+    with tenancy.scope({"id": task["owner"], "username": "fixture"}):
+        result = job_verdict._task(task)
+    assert isinstance(result, tasks.Failed)
+    tasks.fail(task["id"], result.message)
     assert "lukte deze keer niet" in client.get(f"/jobs/{job_id}").text
     assert tasks.claim_next() is None

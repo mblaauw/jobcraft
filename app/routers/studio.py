@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import ValidationError
+from starlette.datastructures import FormData
 
 from .. import (
     application_plan,
-    applications,
     background_work,
     config,
     document_contact,
@@ -26,7 +26,6 @@ from .. import (
     job_verdict,
     profile,
     ranking,
-    runtime,
     store,
     tasks,
     tenancy,
@@ -35,8 +34,8 @@ from .. import (
 from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..document_content import SAVE_PROBLEM, CvContent, LetterContent, edited_cv
-from ..web import templates
-from ..workflows import _doc_status, _document_lock
+from ..web import ai_available, templates
+from ..workflows import AI_LIMIT, _doc_status, _document_lock
 
 log = logging.getLogger("jobcraft")
 
@@ -61,7 +60,10 @@ def _here(job_id: int, tab: str = "", **params) -> str:
 
 def _meta(row) -> dict:
     try:
-        return json.loads(row["meta_json"] or "{}")
+        meta = json.loads(row["meta_json"] or "{}")
+        if meta.get("review"):
+            meta["review"] = document_pipeline.checked_review(meta.get("content") or {}, meta["review"])
+        return meta
     except ValueError:
         return {}
 
@@ -88,16 +90,21 @@ def _forget_failure(job_id: int, saved: str) -> None:
             store.meta_set(f"doc_status:{job_id}", "")
 
 
-def _enqueue(job_id: int, kind: str) -> str:
+def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
     """Empty on success, otherwise what to tell the person."""
-    if not config.LLM_API_KEY and getattr(runtime.manager, "client", None) is None:
-        return "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw."
+    if not ai_available():
+        return "De AI-dienst is nu niet beschikbaar. Gebruik de handmatige stappen."
     if budget_reached():
-        return "Je daglimiet voor AI is bereikt. Morgen kan het weer."
+        return AI_LIMIT
     with _document_lock:
         before = _doc_status(job_id)
         if before.get("state") == "running":
             return ""
+        # A rejected or duplicate request must not change the draft or reusable stories.
+        if form:
+            problem = application_plan.keep_draft(job_id, form, remember=kind != "plan")
+            if problem:
+                return problem
         if kind == "both" and before.get("retry") in KINDS.values():
             kind = before["retry"]  # the other one was written last time
         store.meta_set(
@@ -126,9 +133,7 @@ def _enqueue(job_id: int, kind: str) -> str:
 @router.get("/jobs/{job_id}/sollicitatie", response_class=HTMLResponse)
 def studio(request: Request, job_id: int):
     job = _job(job_id)
-    plan = application_plan.load(job_id)
-    if plan:
-        job = applications.on_the_list(job)
+    plan, plan_key = application_plan.snapshot(job_id)
     background_work.mark_seen(job_id)
     versions = {kind: _versions(job_id, kind) for kind in KINDS.values()}
     has_documents = any(versions.values())
@@ -148,6 +153,7 @@ def studio(request: Request, job_id: int):
         {
             "job": job,
             "plan": plan,
+            "plan_key": plan_key,
             "tab": tab,
             "versions": versions,
             "has_documents": has_documents,
@@ -157,16 +163,18 @@ def studio(request: Request, job_id: int):
             "problem": request.query_params.get("probleem", ""),
             "saved": request.query_params.get("opgeslagen", ""),
             "contact": contact,
-            "contact_missing": document_contact.missing(contact),
+            "contact_missing": document_contact.missing(document_contact.for_document()),
             "contact_from_cv": document_contact.from_cv_unconfirmed(contact),
-            "contact_stale": bool(current) and current["meta"].get("contact_key") != document_contact.key(contact),
+            "contact_stale": bool(current) and current["meta"].get("contact_key") != document_contact.key(document_contact.for_document()),
             "check_points": document_pipeline.check_points((current or {}).get("meta", {}).get("review") or {}),
             "has_profile": profile.profile_exists(),
-            "stories": application_plan.stories(),
+            "ai_limited": ai_available() and budget_reached(),
+            "stories": [dict(s, key=application_plan.story_id(s)) for s in application_plan.stories()],
             "designs": document_design.DESIGNS,
             "colours": document_design.COLOURS,
             "own_layout": document_pipeline.own_layout_available(),
             "tones": document_pipeline.TONES,
+            "old_story": current and not document_pipeline.can_rewrite(current["meta"]),
             "can_preview": bool(shutil.which("pdftoppm")),
         },
     )
@@ -174,12 +182,10 @@ def studio(request: Request, job_id: int):
 
 @router.post("/jobs/{job_id}/sollicitatie/plan")
 async def make_plan(request: Request, job_id: int):
-    job = _job(job_id)
-    application_plan.keep_draft(job_id, await request.form())
+    _job(job_id)
     if not profile.profile_exists():
         return RedirectResponse(url="/start", status_code=303)
-    applications.on_the_list(job)
-    problem = await run_in_threadpool(_enqueue, job_id, "plan")
+    problem = await run_in_threadpool(_enqueue, job_id, "plan", await request.form())
     return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
 
 
@@ -188,17 +194,10 @@ async def write(request: Request, job_id: int):
     """Keep the choices from the plan, then write what was asked for."""
     _job(job_id)
     form = await request.form()
-    answers = {
-        key.removeprefix("antwoord_"): str(value)
-        for key, value in form.items()
-        if key.startswith("antwoord_")
-    }
-    if "toelichting" in form or "invalshoek" in form:  # a retry sends no choices; keep the earlier ones
-        application_plan.choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""))
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
-    problem = await run_in_threadpool(_enqueue, job_id, kind)
+    problem = await run_in_threadpool(_enqueue, job_id, kind, form)
     # The wait shows on every tab; once done, the person lands on what was written.
     tab = "plan" if problem else ("brief" if kind == "motivatie" else "cv")
     return RedirectResponse(url=_here(job_id, tab, probleem=problem), status_code=303)
@@ -211,7 +210,8 @@ def _renew(job: dict) -> int:
         if rows := _versions(job["id"], kind):
             meta = rows[0]["meta"]
             document_pipeline.save_version(
-                job, kind, meta["content"], design=meta.get("design"), colour=meta.get("colour"), review=meta.get("review")
+                job, kind, meta["content"], design=meta.get("design"), colour=meta.get("colour"), review=meta.get("review"),
+                extra={"story_revision": meta.get("story_revision", "")},
             )
             renewed += 1
     return renewed
@@ -221,10 +221,11 @@ def _renew(job: dict) -> int:
 async def save_contact(request: Request, job_id: int):
     job = _job(job_id)
     form = await request.form()
-    application_plan.keep_draft(job_id, form)
-    before = document_contact.load()
+    if problem := application_plan.keep_draft(job_id, form):
+        return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
+    before = document_contact.for_document()
     document_contact.save({key: str(form.get(key) or "") for key in document_contact.FIELDS})
-    renewed = await run_in_threadpool(_renew, job) if document_contact.load() != before else 0
+    renewed = await run_in_threadpool(_renew, job) if document_contact.for_document() != before else 0
     target = str(form.get("tab") or "")
     return RedirectResponse(
         url=_here(job_id, target if target in ("plan", "cv", "brief") else "", opgeslagen="gegevens-nieuw" if renewed else "gegevens"),
@@ -243,8 +244,11 @@ async def renew_contact(job_id: int, tab: str = Form("")):
 @router.post("/jobs/{job_id}/sollicitatie/verhaal/{index}/verwijderen")
 async def remove_story(request: Request, job_id: int, index: int):
     _job(job_id)
-    application_plan.keep_draft(job_id, await request.form())
-    application_plan.remove_story(index)
+    form = await request.form()
+    if problem := application_plan.keep_draft(job_id, form):
+        return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
+    if not application_plan.remove_story(index, str(form.get("story_key") or "")):
+        return RedirectResponse(url=_here(job_id, "plan", probleem="Het verhaal is intussen gewijzigd."), status_code=303)
     return RedirectResponse(url=_here(job_id, "plan"), status_code=303)
 
 
@@ -277,7 +281,8 @@ def restyle(job_id: int, document_id: int, design: str = Form(""), colour: str =
     if design != document_pipeline.OWN_LAYOUT:
         store.meta_set(document_pipeline.STYLE_KEY, json.dumps({"design": design, "colour": colour}))
     document_pipeline.save_version(
-        job, row["kind"], meta["content"], design=design, colour=colour, review=meta.get("review")
+        job, row["kind"], meta["content"], design=design, colour=colour, review=meta.get("review"),
+        extra={"story_revision": meta.get("story_revision", "")},
     )
     _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"])
@@ -309,9 +314,9 @@ async def save_text(request: Request, job_id: int, document_id: int):
         job,
         row["kind"],
         content,
-        design=meta.get("design"),
+        design=None if meta.get("design") == document_pipeline.OWN_LAYOUT else meta.get("design"),
         colour=meta.get("colour"),
-        extra={"edited": True},
+        extra={"edited": True, "story_revision": meta.get("story_revision", "")},
     )
     _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"], opgeslagen="tekst")
@@ -323,8 +328,11 @@ async def retone(request: Request, job_id: int, document_id: int, tone: str = Fo
     if tone not in (*document_pipeline.TONES, document_pipeline.CHECKED):
         raise HTTPException(status_code=400, detail="unknown tone")
     _job(job_id)
-    row, _meta_data = _document(job_id, document_id)
-    application_plan.keep_draft(job_id, await request.form())  # a retry from the plan carries it
+    row, meta = _document(job_id, document_id)
+    if not document_pipeline.can_rewrite(meta):
+        return _after(job_id, row["kind"], probleem=document_pipeline.OLD_STORY)
+    if problem := application_plan.keep_draft(job_id, await request.form()):
+        return _after(job_id, row["kind"], probleem=problem)
     problem = await run_in_threadpool(_enqueue, job_id, f"tone:{tone}:{document_id}")
     return _after(job_id, row["kind"], probleem=problem)
 
@@ -341,7 +349,7 @@ def job_text(request: Request, job_id: int):
 @router.get("/jobs/{job_id}/oordeel", response_class=HTMLResponse)
 def job_assessment(request: Request, job_id: int):
     """Just "Waarom dit (niet) past", for the page to swap in once the assessment is ready."""
-    job = _job(job_id)
+    job = ranking.for_display(_job(job_id))
     return templates.TemplateResponse(
         request,
         "_assessment.html",

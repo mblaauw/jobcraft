@@ -30,6 +30,12 @@ def _csrf_input(request):
     return csrf_input(request)
 
 
+def ai_available() -> bool:
+    from . import runtime
+
+    return getattr(runtime.manager, "client", None) is not None
+
+
 def _new_match_count() -> int:
     from . import notifications
 
@@ -67,6 +73,7 @@ def _judgement_reasons() -> dict:
     return judgements.REASONS
 
 
+templates.env.globals["ai_available"] = ai_available
 templates.env.globals["background_work"] = _background_work
 templates.env.globals["judgement_reasons"] = _judgement_reasons
 templates.env.globals["csrf_input"] = _csrf_input

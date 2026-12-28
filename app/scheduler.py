@@ -9,7 +9,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import digest, store, tasks
+from . import activity, ai_log, config, digest, store, tasks, tenancy
 
 log = logging.getLogger("jobcraft.scheduler")
 
@@ -98,11 +98,25 @@ def run_digest_due(now: datetime | None = None) -> bool:
 _last_prune_day: str | None = None
 
 
+def _prune_workspace_logs(now: datetime) -> None:
+    """Include inactive accounts, even when nobody writes another log entry."""
+    owners = [tenancy.LEGACY_ID]
+    users = config.DATA_DIR / "users"
+    if not users.is_symlink() and users.is_dir():
+        owners.extend(p.name for p in users.iterdir() if not p.is_symlink() and p.is_dir())
+    for owner in owners:
+        for module in (activity, ai_log):
+            try:
+                module.prune(owner, now)
+            except OSError:
+                log.warning("could not prune a workspace's %s logs", module.__name__)
+
+
 def run_prune_due(now: datetime | None = None) -> bool:
-    """Once a day per process: sign-in history older than the retention goes, and so do
-    finished queue rows and page-read marks nothing asks about any more."""
+    """Once a day, expire sign-in history, finished tasks, page reads and workspace logs."""
     global _last_prune_day
-    today = (now or datetime.now(UTC)).date().isoformat()
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    today = now.date().isoformat()
     if _last_prune_day == today:
         return False
     for prune in (store.prune_auth_events, tasks.prune, store.prune_detail_fetches):
@@ -110,6 +124,7 @@ def run_prune_due(now: datetime | None = None) -> bool:
             prune()
         except sqlite3.OperationalError as exc:  # one table busy or absent does not stop the others
             log.warning("prune %s skipped: %s", prune.__name__, exc)
+    _prune_workspace_logs(now)
     _last_prune_day = today
     return True
 

@@ -48,7 +48,52 @@ echo "== work in flight? =="
 ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && python3 deploy/inflight.py --data data" || true
 
 echo "== build + restart =="
-ssh -o BatchMode=yes "$HOST" "set -euo pipefail; cd ~/$DIR; test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }; chmod 600 .env.local; BUILD_LOG=\$(mktemp); if ! docker compose -f compose.yaml -f deploy/compose.vps.yml build > \"\$BUILD_LOG\" 2>&1; then tail -40 \"\$BUILD_LOG\"; rm -f \"\$BUILD_LOG\"; exit 1; fi; tail -3 \"\$BUILD_LOG\"; rm -f \"\$BUILD_LOG\"; docker compose -f compose.yaml -f deploy/compose.vps.yml up -d; for attempt in \$(seq 1 30); do sleep 2; if docker compose -f compose.yaml -f deploy/compose.vps.yml exec -T app curl -fsS -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null; then echo health=ok; docker compose -f compose.yaml -f deploy/compose.vps.yml ps; exit 0; fi; done; docker compose -f compose.yaml -f deploy/compose.vps.yml logs --tail=20; echo 'error: de app werd niet gezond' >&2; exit 1"
+ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && bash -se" <<'REMOTE'
+set -euo pipefail
+test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
+chmod 600 .env.local
+run_compose() {
+  docker compose -f compose.yaml -f deploy/compose.vps.yml "$@" </dev/null
+}
+BUILD_LOG=$(mktemp)
+trap 'rm -f "$BUILD_LOG"' EXIT
+if ! run_compose build > "$BUILD_LOG" 2>&1; then
+  tail -40 "$BUILD_LOG"
+  exit 1
+fi
+tail -3 "$BUILD_LOG"
+run_compose up -d
+
+# A heartbeat from the previous container can still look fresh. Wait for a new one
+# after Compose returns. The worker writes every 30 seconds into the shared DB.
+started=$(($(date +%s) + 1))
+worker_check=$(cat <<'PYTHON'
+import os, sqlite3, sys, time
+from datetime import datetime
+from pathlib import Path
+
+db = Path(os.environ["APP_DATA_DIR"]) / "app.db"
+with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1) as con:
+    row = con.execute("SELECT value FROM meta WHERE key='worker_heartbeat'").fetchone()
+beat = datetime.fromisoformat(row[0]) if row else None
+if not beat or not beat.tzinfo or beat.timestamp() < int(sys.argv[1]):
+    sys.exit(1)
+sys.exit(0 if 0 <= time.time() - beat.timestamp() < 90 else 1)
+PYTHON
+)
+for attempt in $(seq 1 60); do
+  sleep 2
+  if run_compose exec -T app curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null &&
+     run_compose exec -T --user app worker python -c "$worker_check" "$started" 2>/dev/null; then
+    echo "health=ok worker=ok"
+    run_compose ps
+    exit 0
+  fi
+done
+run_compose logs --tail=20
+echo 'error: de app of de achtergrondwerker werd niet gezond' >&2
+exit 1
+REMOTE
 
 echo "== done =="
 echo "  tunnel:  ssh -N -L 18080:127.0.0.1:18080 $HOST   (http://127.0.0.1:18080)"

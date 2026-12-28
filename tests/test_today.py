@@ -19,6 +19,7 @@ def card(job_id, status_since=None, due_days=None, cv=False, letter=False, days_
     return {
         "job": {"id": job_id, "title": f"Functie {job_id}", "company": company},
         "documents": {"cv": cv, "letter": letter},
+        "planned": True,
         "due": due,
         "days_here": days_here,
         "since": status_since or {},
@@ -29,7 +30,7 @@ def columns(**cards):
     return [{"status": status, "cards": cards.get(status, [])} for status in ("saved", "applied", "interview", "offer", "rejected")]
 
 
-def test_an_interview_comes_before_a_deadline_and_a_deadline_before_the_rest(monkeypatch):
+def test_a_near_deadline_comes_before_an_undated_interview(monkeypatch):
     monkeypatch.setattr(today.profile, "pending_draft", lambda: None)
     found = today.tasks(columns(
         saved=[card(1), card(2, due_days=1, cv=True, letter=True), card(3, due_days=-2)],
@@ -37,12 +38,12 @@ def test_an_interview_comes_before_a_deadline_and_a_deadline_before_the_rest(mon
         interview=[card(6, company="Gemeente")],
     ), TODAY)
     assert [task["title"] for task in found] == [
-        "Bereid je gesprek bij Gemeente voor",
         "Verstuur je sollicitatie voor Functie 2",
+        "Bereid je gesprek bij Gemeente voor",
         "Neem contact op met DEPT",
         "Maak je sollicitatie voor Functie 1",
     ]
-    assert found[1]["tag"] == "Reageer voor morgen" and found[1]["urgent"]
+    assert found[0]["tag"] == "Deadline morgen" and found[0]["urgent"]
 
 
 def test_never_more_than_five_things(monkeypatch):
@@ -75,12 +76,14 @@ def test_the_overview_triages_in_place(client, monkeypatch):  # noqa: F811
     from tests.test_jobs_page import add_job
 
     monkeypatch.setattr(profile, "profile_exists", lambda: True)
-    add_job("Boomverzorger", rank=90)  # asked in Vijf voor vandaag, so not listed again
+    add_job("Boomverzorger", rank=90)  # asked in the daily round, so not listed again
     job_id = add_job("Hovenier")
     page = client.get("/").text
     assert "Nieuw en kansrijk" in page and f'action="/jobs/{job_id}/status"' in page
     saved = client.post(f"/jobs/{job_id}/status", data={"status": "saved", "next": "/"}, follow_redirects=False)
     assert saved.headers["location"] == "/"
+    assert "Maak je sollicitatie voor Hovenier" not in client.get("/").text
+    client.post(f"/sollicitaties/{job_id}", data={"status": "planned"})
     assert "Maak je sollicitatie voor Hovenier" in client.get("/").text
     assert store.meta_get(today.VISIT_KEY)
 

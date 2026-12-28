@@ -20,6 +20,7 @@ def links(params: dict, status_totals: dict, source_names: dict, within: bool, s
     for key, label in (
         ("q", f"Zoekterm: {params['q']}"),
         ("source", f"Bron: {source_names.get(params['source'], params['source'])}"),
+        ("ruimer", "Ook buiten mijn uren en minimumsalaris"),
         ("remote", "Thuiswerken genoemd"),
         ("auto", "Met bedrijfsauto"),
         ("contract", f"Contract: {params['contract']}"),

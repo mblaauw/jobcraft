@@ -67,7 +67,7 @@ def notes_apart(markdown: str) -> tuple[str, str]:
 
 def contact_apart(markdown: str) -> tuple[str, dict]:
     """Contact details leave the public profile: (profile without them, what was found)."""
-    found = cv_text.contact_of(markdown)
+    found = cv_text.contact_of(profile.public_excerpt(markdown, len(markdown) + 100, skip=(profile.ANSWERS_HEADING,)))
     sections = profile.split_sections(markdown)
     changed = False
     for item in _public(sections):

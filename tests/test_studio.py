@@ -257,7 +257,7 @@ def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):  # no
     assert "Plannen lopen vast" in page and "Onze aanrader" in page and "Welk resultaat?" in page
     written = client.post(
         f"/jobs/{job_id}/sollicitatie/schrijven",
-        data={"invalshoek": "a", "antwoord_q1": "Twintig dossiers afgerond", "toelichting": "Ik ken de regio"},
+        data={"plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Twintig dossiers afgerond", "toelichting": "Ik ken de regio"},
         follow_redirects=False,
     )
     assert written.headers["location"] == f"/jobs/{job_id}/sollicitatie?tab=cv"  # lands on what was written
@@ -307,7 +307,8 @@ def test_the_admin_choice_decides_the_model(client):  # noqa: F811
         model_routes.save({"cv_writer": "ongeldig model!"})
 
 
-def test_each_call_logs_model_input_and_output():
+def test_diagnostics_opt_in_logs_model_input_and_output(monkeypatch):
+    monkeypatch.setenv("AI_LOG_CONTENT", "1")
     manager = _manager(["het antwoord"])
     manager.generate("de vraag", agent="letter_writer", ref="job:7")
     row = ai_log.recent(5)[0]
@@ -543,7 +544,7 @@ def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):  # noqa: 
     reply = client.post(
         f"/jobs/{job_id}/sollicitatie/gegevens",
         data={"name": "Sam Voorbeeld", "email": "sam@example.test", "tab": "plan",
-              "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"},
+              "plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"},
         follow_redirects=False,
     )
     assert reply.status_code == 303
@@ -580,13 +581,14 @@ def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):  # noqa: F8
     job_id = add_job(1)
     _plan(job_id)
     application_plan.add_story("Vraag?", "Oud verhaal")
-    typed = {"invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"}
+    typed = {"plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"}
     client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data=typed)
     assert application_plan.stories() == []
     assert application_plan.load(job_id)["note"] == "Dit wil ik erbij"
 
 
 def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     job_id = add_job(1)
     profile.write_profile(PROFILE, "test")
     plan = _plan(job_id)
@@ -660,7 +662,7 @@ def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # 
     document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
     row = store.list_documents(job_id)[0]
     monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
-    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"tone": "warmer", "toelichting": "Dit ook"})
+    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"plan_key": application_plan.snapshot(job_id)[1], "tone": "warmer", "toelichting": "Dit ook"})
     assert application_plan.load(job_id)["note"] == "Dit ook"
 
 
@@ -673,7 +675,7 @@ def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch)
     job_id = add_job(1)
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
-    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"antwoord_q1": "Dit moet weg", "toelichting": ""})
+    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"plan_key": application_plan.snapshot(job_id)[1], "antwoord_q1": "Dit moet weg", "toelichting": ""})
     assert application_plan.load(job_id)["answers"] == {}
     monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
     application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))

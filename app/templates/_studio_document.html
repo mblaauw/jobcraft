@@ -49,7 +49,7 @@
       <h2 id="check-title">{{ ui.icon('triangle-alert') }}Controleer dit voor je verstuurt</h2>
       <p class="small">Dit staat er wel, maar niet in je gegevens. Een recruiter kan ernaar vragen.</p>
       <ul>{% for item in check_points %}<li>{{ item }}</li>{% endfor %}</ul>
-      {% if latest %}
+      {% if latest and not old_story and ai_available() and not ai_limited %}
       <form method="post" action="{{ base }}/toon" data-pending-form>
         {% include '_csrf.html' %}<input type="hidden" name="tone" value="nagekeken">
         <button class="button small" id="studio-fix-checks" type="submit">{{ ui.icon('refresh-cw') }}Herschrijf zonder deze punten</button>
@@ -61,8 +61,8 @@
 
     {% if review.score is defined and review.score is not none %}
     <section class="rail-review" aria-labelledby="review-title">
-      <h2 id="review-title">Wat een recruiter ziet</h2>
-      <p class="review-score"><strong>{{ review.score }}</strong><span>van 100. {{ 'Die nodigt je waarschijnlijk uit.' if review.score >= 85 else ('Sterk, maar het kan scherper.' if review.score >= 70 else 'Nog niet overtuigend.') }}</span></p>
+      <h2 id="review-title">Tekstcontrole door AI</h2>
+      <p class="review-score"><strong>{{ review.score }}</strong><span>van 100. {{ 'Sterke tekst volgens de AI. Dit voorspelt geen uitnodiging.' if review.score >= 85 else ('Sterk, maar het kan scherper.' if review.score >= 70 else 'Nog niet overtuigend.') }}</span></p>
       <p class="small">{{ review.first_impression }}</p>
       {% if review.strongest %}<p class="small"><strong>Al sterk:</strong> {{ review.strongest }}</p>{% endif %}
       {% if review.score < 85 %}
@@ -72,6 +72,10 @@
     </section>
     {% endif %}
 
+    {% if meta.design == 'eigen' %}<p class="small">Je Word-sjabloon behoudt de oorspronkelijke werkervaring. Tekst aanpassen of herschrijven gebruikt de standaardopmaak om alle wijzigingen te tonen.</p>{% endif %}
+    {% if old_story %}
+    <p class="small">Deze versie kan een verwijderd verhaal bevatten. Schrijf vanuit <a href="?tab=plan">je plan</a> een nieuwe tekst om de toon te veranderen.</p>
+    {% elif ai_available() and not ai_limited %}
     <section aria-labelledby="tone-title">
       <h2 id="tone-title">Toon</h2>
       <form method="post" action="{{ base }}/toon" class="tone-row" data-pending-form>
@@ -81,6 +85,7 @@
       <p class="small muted">Maakt een nieuwe versie met AI. Duurt even en gaat door als je verder klikt.</p>
     </section>
 
+    {% endif %}
     <section aria-labelledby="look-title">
       <h2 id="look-title">Opmaak</h2>
       <form method="post" action="{{ base }}/opmaak" class="look-form" data-autosubmit data-pending-form>
@@ -90,7 +95,7 @@
           <label class="look-option"><input type="radio" name="design" value="{{ id }}"{% if meta.design == id %} checked{% endif %}><span><strong>{{ label.split(':')[0] }}</strong><span class="small muted">{{ label.split(':')[1] | trim | capitalize }}</span></span></label>
           {% endfor %}
           {% if is_cv and own_layout %}
-          <label class="look-option"><input type="radio" name="design" value="eigen"{% if meta.design == 'eigen' %} checked{% endif %}><span><strong>Mijn eigen Word-cv</strong><span class="small muted">Jouw opmaak. Alleen het profiel en de sterke punten veranderen.</span></span></label>
+          <label class="look-option"><input type="radio" name="design" value="eigen"{% if meta.design == 'eigen' %} checked{% endif %}><span><strong>Mijn eigen Word-cv</strong><span class="small muted">Je eigen inhoud met de opgeslagen contactgegevens, het nieuwe profiel en de sterke punten. Controleer je oude werkervaring.</span></span></label>
           {% endif %}
         </fieldset>
         <fieldset class="look-colours"><legend class="small">Kleur</legend>

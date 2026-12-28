@@ -76,14 +76,18 @@ def test_one_failed_document_of_two_is_named_and_only_that_one_is_redone(client,
         status = workflows._doc_status(job_id)
         assert status["state"] == "error" and status["retry"] == "motivatie"
         assert "cv is gemaakt" in status["error"] and "alleen nog je brief" in status["error"]
-        monkeypatch.setattr(studio.config, "LLM_API_KEY", "set")
+        monkeypatch.setattr(studio, "ai_available", lambda: True)
         assert studio._enqueue(job_id, "both") == ""
         assert json.loads(store.meta_get(f"doc_status:{job_id}"))["kind"] == "motivatie"
 
 
 def test_version_numbers_are_handed_out_one_at_a_time():
-    assert document_pipeline._save_lock(3, "resume") is document_pipeline._save_lock(3, "resume")
-    assert document_pipeline._save_lock(3, "resume") is not document_pipeline._save_lock(3, "motivatie")
+    from app.document_versions import reserve
+
+    assert reserve(3, "resume", 1) == 1
+    assert reserve(3, "resume", 1) == 2
+    assert reserve(3, "motivatie", 1) == 1
+    assert reserve(3, "resume", 8) == 8
 
 
 def test_a_failed_cv_reading_keeps_the_text_for_another_try(monkeypatch):

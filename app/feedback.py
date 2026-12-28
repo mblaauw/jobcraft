@@ -1,15 +1,13 @@
 """Deterministic learning from the user's up/down votes.
 
-The vote buttons write to the ``jobs.vote`` column; this module turns those
-votes into a small, transparent feedback profile:
+Account votes become a small, transparent feedback profile:
 
 - keyword sets that recur in upvoted versus downvoted jobs (contrastive, so a
   word that shows up in both classes is ignored);
 - companies and sources the user consistently likes or dislikes.
 
-The rule pre-score and the matcher prompt both consume this file, so every new
-vote changes future ranking immediately — no extra LLM call needed. The file is
-human-readable and can be inspected or reset (delete it and vote again).
+Only deterministic scoring consumes this profile. A stated constraint is
+specific to the vacancy and does not imply a dislike of similar work.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ import json
 import re
 from collections import Counter
 
-from . import config, memory, store
+from . import config, memory, store, tenancy
 from .util import now_iso
 
 FEEDBACK_FILE = config.PROFILE_DIR / "feedback.json"
@@ -274,29 +272,51 @@ def _contrast(
     return items
 
 
+def negative_reasons() -> dict[int, str]:
+    """Fetch once per pass so learning remains linear in the number of votes."""
+    with store.connect() as con:
+        rows = con.execute(
+            "SELECT key,value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'",
+            (tenancy.user_id(),),
+        ).fetchall()
+    reasons = {}
+    for key, value in rows:
+        try:
+            record = json.loads(value)
+            job_id = int(key.split(":", 1)[1])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(record, dict) and record.get("reason"):
+            reasons[job_id] = str(record["reason"])
+    return reasons
+
+
 def rebuild() -> dict:
     votes = store.list_votes()
+    reasons = negative_reasons()
+    # "Ander soort werk" says something about the work, never about the employer.
+    generic = [row for row in votes["down"] if row["id"] not in reasons]
+    work = [row for row in votes["down"] if reasons.get(row["id"]) in (None, "soort")]
     liked: Counter = Counter()
     disliked: Counter = Counter()
     for row in votes["up"]:
         liked.update(_tokens(row))
-    for row in votes["down"]:
+    for row in work:
         disliked.update(_tokens(row))
     corpus, total = _document_frequency()
 
     liked_sources: Counter = Counter(row["source_id"] or "?" for row in votes["up"])
-    disliked_sources: Counter = Counter(row["source_id"] or "?" for row in votes["down"])
+    disliked_sources: Counter = Counter(row["source_id"] or "?" for row in generic)
     payload = {
+        "reason_aware": True,
         "updated_at": now_iso(),
         "counts": {"up": len(votes["up"]), "down": len(votes["down"])},
         "liked_keywords": _contrast(liked, disliked, corpus, total),
         "disliked_keywords": _contrast(disliked, liked, corpus, total),
         "liked_companies": sorted({row["company"] for row in votes["up"] if row["company"]})[:25],
-        "disliked_companies": sorted({row["company"] for row in votes["down"] if row["company"]})[
-            :25
-        ],
+        "disliked_companies": sorted({row["company"] for row in generic if row["company"]})[:25],
         "liked_titles": [row["title"] for row in votes["up"][:15] if row["title"]],
-        "disliked_titles": [row["title"] for row in votes["down"][:15] if row["title"]],
+        "disliked_titles": [row["title"] for row in work[:15] if row["title"]],
         "liked_sources": dict(liked_sources.most_common(8)),
         "disliked_sources": dict(disliked_sources.most_common(8)),
     }
@@ -308,14 +328,16 @@ def rebuild() -> dict:
 
 def load() -> dict:
     stored = store.get_feedback_profile()
-    if stored is not None:
-        return stored
-    if not config.user_path(FEEDBACK_FILE).exists():
+    if stored is None:
+        try:
+            stored = json.loads(config.user_path(FEEDBACK_FILE).read_text())
+        except (FileNotFoundError, ValueError):
+            return rebuild()
+    if not isinstance(stored, dict):
         return rebuild()
-    try:
-        return json.loads(config.user_path(FEEDBACK_FILE).read_text())
-    except ValueError:
+    if not stored.get("reason_aware") and negative_reasons():
         return rebuild()
+    return stored
 
 
 def rule_adjust(

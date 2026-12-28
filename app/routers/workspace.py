@@ -58,13 +58,19 @@ def board_page(request: Request):
 
 @router.post("/sollicitaties/{job_id}")
 def board_update(
-    job_id: int, status: str = Form(...), deadline: str = Form(""), note: str = Form("")
+    job_id: int, status: str = Form(...), deadline: str = Form(""), note: str = Form(""),
+    reminder: str = Form("keep"),
 ):
-    _job_or_404(job_id)
-    if status not in applications.STATUSES:
+    job = _job_or_404(job_id)
+    planned = status == "planned"
+    if planned:
+        status = "saved"
+    if status not in applications.STATUSES or reminder not in applications.REMINDERS:
         raise HTTPException(status_code=400, detail="unknown status")
+    if status != job["status"]:
+        reminder = "active"  # The form shows the reminder for the stage we just left.
     store.update_job_status(job_id, status)
-    applications.save_details(job_id, deadline, note, status)
+    applications.save_details(job_id, deadline, note, status, planned=planned, reminder=reminder)
     return RedirectResponse(url="/sollicitaties", status_code=303)
 
 
@@ -77,7 +83,7 @@ def jobs_swipe(request: Request, overslaan: int = 0):
     rows = store.list_jobs_page(
         1, skip, "new", sort="rank", within_travel=True, only_unvoted=True
     )
-    job = rows[0] if rows else None
+    job = ranking.for_display(rows[0]) if rows else None
     return templates.TemplateResponse(
         request,
         "jobs_swipe.html",

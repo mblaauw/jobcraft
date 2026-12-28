@@ -18,12 +18,24 @@ MATCHING_LIMIT = 60000
 WEB_WALK_LIMIT = 20000
 
 
+def save_rank_markers(markers: dict[int, str]) -> None:
+    """Remember ranks computed without old assessments, in one transaction per pass."""
+    if not markers:
+        return
+    with connect() as con:
+        con.executemany(
+            "INSERT INTO user_meta(owner,key,value) VALUES (?,?,?) "
+            "ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
+            ((tenancy.user_id(), f"clean_rank:{job_id}", marker) for job_id, marker in markers.items()),
+        )
+
+
 def list_jobs_for_matching(limit: int | None = None) -> list:
     disabled = _disabled_user_sources()
     params: list = [tenancy.user_id(), stale_cutoff(), import_source(), *disabled]
     source_sql = (
         " AND (source_id IS NULL OR source_id NOT IN (" + ",".join("?" for _ in disabled)
-        + ") OR status IN ('saved','applied','interview','offer','rejected'))"
+        + ") OR status IN ('saved','applied','interview','offer','rejected', 'accepted', 'declined', 'withdrawn'))"
         if disabled
         else ""
     )
@@ -32,7 +44,7 @@ def list_jobs_for_matching(limit: int | None = None) -> list:
         rows = con.execute(
             "SELECT * FROM ("
             + _job_select()
-            + ") WHERE NOT (last_seen < ? AND status NOT IN ('saved','applied','interview','offer','rejected') "
+            + ") WHERE NOT (last_seen < ? AND status NOT IN ('saved','applied','interview','offer','rejected', 'accepted', 'declined', 'withdrawn') "
             "AND EXISTS (SELECT 1 FROM sources src WHERE src.id=source_id "
             "AND src.last_status='ok' AND src.last_scan_at > last_seen)) "
             "AND (source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)"

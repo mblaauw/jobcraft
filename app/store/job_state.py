@@ -95,9 +95,8 @@ def light_job_states() -> list:
     """Only what a vote re-rank needs, without the long texts, for every vacancy."""
     with connect() as con:
         return con.execute(
-            "SELECT j.id, j.content_hash, COALESCE(s.status,'new') AS status, COALESCE(s.vote,0) AS vote, "
-            "s.match_score, s.profile_hash, s.rank_score FROM jobs j "
-            "LEFT JOIN job_states s ON s.job_id=j.id AND s.owner=?",
+            "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
+            "status, vote, match_score, profile_hash, rank_score, signals_key FROM (" + _job_select() + ")",
             (tenancy.user_id(),),
         ).fetchall()
 
@@ -106,6 +105,13 @@ def set_job_vote(job_id: int, vote: int) -> None:
     """Store the account's up/down vote (1, -1 or 0) plus a learning event."""
     with connect() as con:
         _set_job_state(con, job_id, vote=vote)
+        # A reason explains only the previous negative vote. Keep the historical
+        # pre-answer rank and event log when a vote is changed or cleared.
+        con.execute(
+            "UPDATE user_meta SET value=json_remove(value,'$.reason','$.reason_at') "
+            "WHERE owner=? AND key=? AND json_valid(value)",
+            (tenancy.user_id(), f"judgement:{job_id}"),
+        )
         con.execute(
             "INSERT INTO feedback(job_id, vote, created_at,owner) VALUES (?,?,?,?)",
             (job_id, vote, now(), tenancy.user_id()),
@@ -151,7 +157,8 @@ def restamp_verdicts(old_key: Callable[[sqlite3.Row], str], new_key: Callable[[s
     """Give this account's verdicts stored under ``old_key(job)`` the key ``new_key(job)``."""
     with connect() as con:
         rows = con.execute(
-            "SELECT id, content_hash, profile_hash FROM (" + _job_select() + ") WHERE match_score IS NOT NULL",
+            "SELECT id, content_hash, title, company, location, hours, source_id, url, lat, lon, "
+            "profile_hash FROM (" + _job_select() + ") WHERE match_score IS NOT NULL",
             (tenancy.user_id(),),
         ).fetchall()
         changed = [row for row in rows if row["profile_hash"] == old_key(row)]
