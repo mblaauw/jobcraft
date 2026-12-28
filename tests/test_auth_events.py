@@ -181,3 +181,14 @@ def test_the_daily_prune_drops_sessions_that_ended_a_week_ago(env, monkeypatch):
     assert before >= 1 and scheduler.run_prune_due()
     with store.connect() as con:
         assert con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == before
+
+
+def test_an_ended_anonymous_session_goes_when_the_next_visitor_arrives(client):  # noqa: F811
+    from app.auth import sessions
+
+    with store.connect() as con:
+        con.execute("DELETE FROM auth_sessions WHERE user_id IS NULL")
+    sessions._create_session(None, -1)
+    sessions._create_session(None, 3600)
+    with store.connect() as con:
+        assert con.execute("SELECT COUNT(*) FROM auth_sessions WHERE user_id IS NULL").fetchone()[0] == 1

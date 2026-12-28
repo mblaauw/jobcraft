@@ -114,7 +114,9 @@ def _render_profile(request: Request, **edits):
 @router.post("/profile/positie")
 def profile_position():
     """Paid, on request: runs in the background, so nobody has to wait on this page."""
-    if profile.profile_exists() and not budget_reached():
+    if profile.profile_exists() and budget_reached():
+        return RedirectResponse(url="/profile?tab=positie&fout=limiet", status_code=303)
+    if profile.profile_exists():
         career_position.request()
     return RedirectResponse(url="/profile?tab=positie", status_code=303)
 

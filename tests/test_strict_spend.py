@@ -93,7 +93,7 @@ def test_no_database_lock_during_network_and_no_double_booking():
     started, release = threading.Event(), threading.Event()
 
     def hold(request):
-        assert json.loads(request.content)["max_tokens"] == 1000
+        assert 250 <= json.loads(request.content)["max_tokens"] < 1000  # the prompt's share is left out
         started.set()
         assert release.wait(5)
         return ok()

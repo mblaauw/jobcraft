@@ -27,6 +27,9 @@ def test_contact_details_are_read_from_the_top_of_a_cv_and_can_be_taken_out():
     found = cv_text.contact_of(CV_TOP + "\n## Werkervaring\n### jan 2018 – okt 2020 — Planner\n")
     assert found == {"name": "Jan de Vries", "email": "jan@voorbeeld.nl", "linkedin": "linkedin.com/in/janvries", "phone": "06 12345678"}
     assert cv_text.strip_contact("Telefoon: 06 12345678\njan@voorbeeld.nl\nPlanner van 2016 - 2017") == "Planner van 2016 - 2017"
+    # A salary range in the vacancy is no phone number; a number written with a dash still is.
+    assert cv_text.strip_contact("Salaris: 2800 - 3400 (36 uur per week)") == "Salaris: 2800 - 3400 (36 uur per week)"
+    assert cv_text.strip_contact("Bel 0612 - 345678 of 020 - 1234567") == "Bel of"
 
 
 def test_reading_a_cv_suggests_contact_details_until_the_person_saves_their_own(client):  # noqa: F811
@@ -140,7 +143,9 @@ def test_writing_takes_the_contact_details_shown_above_the_button_along(client, 
     page = client.get(f"/jobs/{job_id}/sollicitatie?tab=plan").text
     assert 'data-carry="contact-form"' in page and 'id="contact-form"' in page
     url = f"/jobs/{job_id}/sollicitatie/schrijven"
-    client.post(url, data={"wat": "both", "name": "Owner", "email": "jan@voorbeeld.nl"})
+    other = add_job("Planner", 2)
+    _plan(other)
+    client.post(f"/jobs/{other}/sollicitatie/schrijven", data={"wat": "both", "name": "Owner", "email": "jan@voorbeeld.nl"})
     assert not document_contact.confirmed()  # a username is not a name: nothing is saved
     client.post(url, data={"wat": "both", "name": "Jan de Vries", "email": "jan@voorbeeld.nl"})
     assert document_contact.for_document()["name"] == "Jan de Vries"

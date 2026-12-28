@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v7"  # v7: "Heel Nederland" is no village, a province after a town is no second office
+TRAVEL_VERSION = "travel-times-v7"  # v7: "Heel Nederland" is the country, not the villages Heel or Nederland
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -195,19 +195,13 @@ def _contains_place(text: str, place: str) -> bool:
 
 
 _COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nederland(?!\w)")
-_TOWN_AND_PROVINCE = re.compile(r"([^,]+),\s*(?:utrecht|groningen|zeeland)")
 
 
 def _place_text(text: str) -> str:
     # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
     text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
     # The country is no place to travel to (Nederland and Heel are also villages).
-    text = _COUNTRY.sub(" ", text).strip(" ,")
-    # "Amersfoort, Utrecht" is a town and its province, the way page data writes it.
-    pair = _TOWN_AND_PROVINCE.fullmatch(text)
-    if pair and PLACE_PATTERN is not None and PLACE_PATTERN.search(pair.group(1)):
-        return pair.group(1).strip()
-    return text
+    return _COUNTRY.sub(" ", text).strip(" ,")
 
 
 @lru_cache(maxsize=8192)

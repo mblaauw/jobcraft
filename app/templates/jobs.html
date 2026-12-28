@@ -21,9 +21,9 @@
 {% if match_status == "running" %}
   <div class="banner">{{ ui.icon('clock') }}<span>Je vacatures worden beoordeeld. Je kunt gewoon verder kijken; de volgorde wordt daarna bijgewerkt. <a href="{{ return_to }}">Nu vernieuwen</a></span></div>
 {% elif match_status == "error: partial" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Een deel van de beoordelingen is mislukt. De geslaagde beoordelingen blijven bewaard; de rest proberen we na de volgende scan opnieuw.</span></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Een deel van de beoordelingen is mislukt. De geslaagde beoordelingen blijven bewaard; de rest proberen we opnieuw zodra er weer vacatures zijn opgehaald.</span></div>
 {% elif match_status.startswith("error") and ai_available() %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Beoordelen is niet gelukt. We proberen het na de volgende scan weer vanzelf.</span><form method="post" action="/jobs/match" data-pending-form class="banner-action">{% include '_csrf.html' %}<input type="hidden" name="next" value="{{ return_to }}"><button class="button" type="submit">{{ ui.icon('refresh-cw') }}Opnieuw proberen</button></form></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Beoordelen is niet gelukt. We proberen het vanzelf opnieuw zodra er weer vacatures zijn opgehaald.</span><form method="post" action="/jobs/match" data-pending-form class="banner-action">{% include '_csrf.html' %}<input type="hidden" name="next" value="{{ return_to }}"><button class="button" type="submit">{{ ui.icon('refresh-cw') }}Opnieuw proberen</button></form></div>
 {% elif match_status == "interrupted" and ai_available() %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>De beoordeling is onderbroken.</span><form method="post" action="/jobs/match" data-pending-form class="banner-action">{% include '_csrf.html' %}<input type="hidden" name="next" value="{{ return_to }}"><button class="button" type="submit">{{ ui.icon('refresh-cw') }}Opnieuw proberen</button></form></div>
 {% elif match_status == "budget" %}

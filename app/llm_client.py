@@ -113,8 +113,9 @@ class OpenAICompatClient:
         if (body["model"], reasoning) not in self._refused:
             body.update(reasoning_body(reasoning))
         headers = self._session_headers(session_key)
+        room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))  # as in complete()
         reservation = ai_budget.reserve(agent)
-        body["max_tokens"] = reservation.maximum.tokens
+        body["max_tokens"] = room
         raw = None
         finished = False
         conflicting = False
@@ -179,10 +180,13 @@ class OpenAICompatClient:
                 "json_schema": {"name": "response", "schema": schema, "strict": True},
             }
         headers = self._session_headers(session_key)
+        # Asking for the whole ceiling as output let prompt plus answer pass it: the paid answer
+        # was then thrown away and the account stopped for the day.
+        room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
             reservation = ai_budget.reserve(agent)
-            body["max_tokens"] = reservation.maximum.tokens
+            body["max_tokens"] = room
             try:
                 response = self._client.post("/chat/completions", json=body, headers=headers)
             except httpx.HTTPError as exc:
@@ -198,7 +202,7 @@ class OpenAICompatClient:
                             delay = float(response.headers.get("retry-after", ""))
                         except ValueError:
                             delay = 2**attempt
-                        time.sleep((delay if 0 <= delay <= 30 else 30) + random.uniform(0, 0.25))
+                        time.sleep((min(max(delay, 0), 30) if delay == delay else 30) + random.uniform(0, 0.25))
                         continue
                     raise last_error
                 if response.status_code >= 500:

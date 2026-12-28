@@ -36,8 +36,8 @@ def landed_public(response: httpx.Response) -> bool:
     stream = response.extensions.get("network_stream")
     try:
         peer = stream.get_extra_info("server_addr") if stream is not None else None
-    except OSError:  # the connection is already gone
-        peer = None
+    except OSError:  # no way to tell where it came from
+        return False
     if not peer:
         return True
     try:
@@ -96,10 +96,19 @@ class PoliteClient:
             outgoing = httpx.Headers(headers or {})
             outgoing["User-Agent"] = USER_AGENT
             try:
-                if payload is None:
-                    response = self.client.get(url, headers=outgoing, follow_redirects=False)
-                else:
-                    response = self.client.post(url, headers=outgoing, json=payload, follow_redirects=False)
+                # Streamed, so the address is judged while the connection is open and before
+                # a byte of the body is read.
+                body = {} if payload is None else {"json": payload}
+                with self.client.stream(
+                    "GET" if payload is None else "POST", url, headers=outgoing, follow_redirects=False, **body
+                ) as response:
+                    # A feed link or redirect that lands inside the network must not become a vacancy.
+                    # shortcut: behind an outbound proxy the peer is the proxy, so nothing is checked there.
+                    if not (getproxies().keys() - {"no"}) and not landed_public(response):
+                        raise httpx.HTTPStatusError(
+                            "Source address is not public", request=response.request, response=response
+                        )
+                    response.read()
             except httpx.RequestError:
                 if attempt == self.retries:
                     raise
@@ -107,12 +116,6 @@ class PoliteClient:
                 continue
             finally:
                 self.client.cookies.clear()
-            # A feed link or redirect that lands inside the network must not become a vacancy.
-            # shortcut: behind an outbound proxy the peer is the proxy, so nothing is checked there.
-            if not getproxies() and not landed_public(response):
-                raise httpx.HTTPStatusError(
-                    "Source address is not public", request=response.request, response=response
-                )
             if (
                 response.status_code != 429 and not 500 <= response.status_code <= 599
             ) or attempt == self.retries:

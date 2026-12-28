@@ -151,3 +151,5 @@ def test_the_daily_mail_goes_to_exactly_one_address(client):  # noqa: F811
     assert not store.meta_get("digest_email") and store.meta_get("digest_enabled") != "1"
     client.post("/account/dagmail", data={"email": " a@b.test ", "enabled": "1"})
     assert store.meta_get("digest_email") == "a@b.test" and store.meta_get("digest_enabled") == "1"
+    client.post("/account/dagmail", data={"email": "a@b.test, c@d.test"})  # switching off always works
+    assert store.meta_get("digest_email") == "a@b.test" and store.meta_get("digest_enabled") == "0"

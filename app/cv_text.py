@@ -195,11 +195,20 @@ def contact_of(text: str) -> dict:
     return found
 
 
+# "2800 - 3400 (36 uur)": two amounts, neither starting with 0 as a Dutch number would.
+_AMOUNT_RANGE = re.compile(r"[1-9]\d{3,4}\s*[-\u2013]\s*[1-9]\d{3,4}(?!\d)")
+
+
+def _unless_period_or_pay(match: re.Match) -> str:
+    found = match.group(0)
+    return found if _YEAR_RANGE.search(found) or _AMOUNT_RANGE.match(found) else ""
+
+
 def strip_contact(text: str) -> str:
     """The same text without e-mail, phone numbers and LinkedIn, and without labels left empty."""
     text = _EMAIL.sub("", text)
     text = _LINKEDIN.sub("", text)
-    text = _PHONE.sub(lambda match: "" if not _YEAR_RANGE.search(match.group(0)) else match.group(0), text)
+    text = _PHONE.sub(_unless_period_or_pay, text)
     text = _CONTACT_LABEL.sub("", "\n".join(re.sub(r"[ \t]{2,}", " ", line).rstrip(" |,·•") for line in text.splitlines()))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
@@ -209,7 +218,7 @@ def redact(text: str, names: list[str] | None = None) -> str:
     text = _IDENTITY_LINE.sub("", text)
     for pattern in (_EMAIL, _URL, _POSTCODE, _STREET):
         text = pattern.sub("", text)
-    text = _PHONE.sub(lambda match: "" if not _YEAR_RANGE.search(match.group(0)) else match.group(0), text)
+    text = _PHONE.sub(_unless_period_or_pay, text)
     for name in names or []:
         text = re.sub(re.escape(name), "", text, flags=re.I)
         parts = [part for part in name.split() if len(part) > 2 and part[0].isupper()]

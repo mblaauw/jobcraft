@@ -86,11 +86,13 @@ def sources_schedule(
     auth.require_admin(request)
     # Only times the scheduler can read are kept; a typo must not silently stop the daily round.
     valid = ",".join(f"{hour:02d}:{minute:02d}" for hour, minute in scheduler.slots(times))
-    if not valid:
+    typo = any(item.strip() and not scheduler.slots(item) for item in times.split(","))
+    if typo or (not valid and enabled == "1"):
         return RedirectResponse(url="/admin/instellingen?fout=tijden", status_code=303)
-    # An unticked box is simply absent from the form.
+    # An unticked box is simply absent from the form. Switching off needs no times.
     store.meta_set("scan_schedule_enabled", "1" if enabled == "1" else "0")
-    store.meta_set("scan_schedule_times", valid)
+    if valid:
+        store.meta_set("scan_schedule_times", valid)
     target = "/admin/instellingen?opgeslagen=1" if url == "/admin/instellingen" else "/sources"
     return RedirectResponse(url=target, status_code=303)
 

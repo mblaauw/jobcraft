@@ -264,5 +264,6 @@ def still_doubted(review: dict, content: dict) -> list[str]:
     text = json.dumps(content, ensure_ascii=False).casefold()
     return [
         item for item in review.get("unsupported") or []
-        if any(quote.casefold() in text for quote in _QUOTED.findall(item))
+        # Without a phrase to look for there is no telling that it was solved, so it stays.
+        if not _QUOTED.findall(item) or any(quote.casefold() in text for quote in _QUOTED.findall(item))
     ]

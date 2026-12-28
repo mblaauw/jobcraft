@@ -292,10 +292,15 @@ def _carry_choices(earlier: dict, plan: dict) -> None:
 
 def make(mgr, job: dict, emit=lambda stage: None) -> dict:
     ref = f"job:{job['id']}"
-    emit("research")
-    pages = employer_research.gather(job)
-    research = call_json(mgr, research_prompt(job, pages), agent="doc_researcher", model=Research, ref=ref)
-    research["employer_facts"] = _sourced_facts(research["employer_facts"], pages)
+    before = load(job["id"]) or {}
+    if before.get("needs_strategy") and before.get("research"):
+        # Only a story went: what we read about the employer still stands and is not bought again.
+        pages, research = before.get("pages") or [], before["research"]
+    else:
+        emit("research")
+        pages = employer_research.gather(job)
+        research = call_json(mgr, research_prompt(job, pages), agent="doc_researcher", model=Research, ref=ref)
+        research["employer_facts"] = _sourced_facts(research["employer_facts"], pages)
     emit("strategy")
     revision = store.meta_get(REMOVED_AT) or ""
     strategy = call_json(mgr, strategy_prompt(job, research, load(job["id"])), agent="doc_strategist", model=Strategy, ref=ref, revision=revision)

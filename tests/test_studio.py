@@ -511,6 +511,12 @@ def test_cv_checks_count_what_is_really_there():
 def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):  # noqa: F811
     profile.write_profile(PROFILE, "test")
     assert "Laat me zien hoe ik overkom" in client.get("/profile?tab=positie").text
+    from app.routers import profile as profile_routes
+
+    with monkeypatch.context() as limit:  # at the daily limit the button says so instead of doing nothing
+        limit.setattr(profile_routes, "budget_reached", lambda: True)
+        assert "Je daglimiet voor AI is bereikt" in client.post("/profile/positie").text
+        assert career_position.status() != "running"
     client.post("/profile/positie")
     assert career_position.status() == "running"
     assert "We kijken naar je als een recruiter" in client.get("/profile?tab=positie").text
@@ -681,8 +687,11 @@ def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch)
     application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
     client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"plan_key": application_plan.snapshot(job_id)[1], "antwoord_q1": "Dit moet weg", "toelichting": ""})
     assert application_plan.load(job_id)["answers"] == {}
-    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
-    application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))
+    # Only the strategy is bought again; what was read about the employer is kept.
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: 1 / 0)
+    manager = _manager([STRATEGY])
+    plan = application_plan.make(manager, dict(store.get_job(job_id)))
+    assert len(manager.client.calls) == 1 and plan["research"] == RESEARCH
     assert application_plan.stories() == []
 
 

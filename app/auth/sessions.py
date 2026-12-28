@@ -31,6 +31,9 @@ def _create_session(
     csrf_token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
     with closing(store.connect()) as con, con:
+        if user_id is None:
+            # Every visit of the sign-in page starts one; they are worth nothing once ended.
+            con.execute("DELETE FROM auth_sessions WHERE user_id IS NULL AND expires_at<=?", (_iso(now),))
         con.execute(
             "INSERT INTO auth_sessions"
             " (token_hash, user_id, csrf_token, created_at, last_seen_at, expires_at, revoked,"

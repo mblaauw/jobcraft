@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -125,3 +127,16 @@ def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypat
 def test_an_answer_that_is_not_json_is_a_client_error():
     with pytest.raises(LLMError, match="not JSON"):
         _client(lambda request: httpx.Response(200, text="<html>Gateway</html>")).complete([{"role": "user", "content": "Hoi"}])
+
+
+def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content)["max_tokens"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    client = _client(handler)
+    client.complete([{"role": "user", "content": "x" * 4000}])
+    client.complete([{"role": "user", "content": "x" * 40000}])
+    assert 3000 <= seen[0] <= 3096 and seen[1] == 1024  # ceiling 4096: prompt taken off, never under a quarter

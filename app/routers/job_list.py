@@ -5,6 +5,12 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 STATUSES = (("", "Alle"), ("new", "Nieuw"), ("saved", "Bewaard"), ("applied", "Gereageerd"), ("ignored", "Genegeerd"))
+# The words of the filter's own options (jobs.html), so a chip reads like what was chosen.
+_CHIP = {
+    "vast": "Vast contract", "tijdelijk": "Tijdelijk", "freelance": "Freelance",
+    "tot24": "Tot 24 uur", "24-32": "24 tot 32 uur", "32-40": "32 tot 40 uur",
+    "1": "Laatste dag", "7": "Laatste week", "30": "Laatste maand",
+}
 
 
 def links(params: dict, status_totals: dict, source_names: dict, within: bool, stale: bool) -> tuple[list, list]:
@@ -23,10 +29,10 @@ def links(params: dict, status_totals: dict, source_names: dict, within: bool, s
         ("ruimer", "Ook buiten mijn uren en minimumsalaris"),
         ("remote", "Thuiswerken genoemd"),
         ("auto", "Met bedrijfsauto"),
-        ("contract", f"Contract: {params['contract']}"),
+        ("contract", _CHIP.get(params.get("contract"), f"Contract: {params.get('contract')}")),
         ("salaris", "Salaris genoemd"),
-        ("dagen", f"Laatste {params['dagen']} dagen"),
-        ("uren", f"Uren: {params['uren']}"),
+        ("dagen", _CHIP.get(params.get("dagen"), f"Laatste {params.get('dagen')} dagen")),
+        ("uren", _CHIP.get(params.get("uren"), f"Uren: {params.get('uren')}")),
     ):
         if params.get(key):
             chips.append({"label": label, "url": url(**{key: ""})})

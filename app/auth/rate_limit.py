@@ -44,7 +44,8 @@ def _prune_failures(now: float) -> None:
 
 def _failure_key(request: Request, username: str) -> str:
     host = request.client.host if request.client else "?"
-    return f"{host}|{username.strip().lower()}"
+    # Cut to size: the key and the log line must not grow with whatever was posted.
+    return f"{host}|{username.strip().lower()[:64]}"
 
 
 

@@ -325,8 +325,10 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
 def account_digest(email: str = Form(""), enabled: str = Form("")):
     address = email.strip()
     # One recipient: a list here would send someone's vacancies to addresses nobody checked.
-    if address and not re.fullmatch(r"[^@\s,;<>]{1,64}@[^@\s,;<>]{1,120}\.[^@\s,;<>.]{2,24}", address):
+    one = re.fullmatch(r"[^@\s,;<>]{1,64}@[^@\s,;<>]{1,190}", address)
+    if enabled == "1" and not one:
         return RedirectResponse(url="/account?dagmail=fout", status_code=303)
-    store.meta_set("digest_email", address)
-    store.meta_set("digest_enabled", "1" if enabled == "1" and address else "0")
+    if one or not address:
+        store.meta_set("digest_email", address)
+    store.meta_set("digest_enabled", "1" if enabled == "1" else "0")  # switching off always works
     return RedirectResponse(url="/account?dagmail=1", status_code=303)

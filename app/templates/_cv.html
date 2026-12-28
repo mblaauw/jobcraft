@@ -86,9 +86,9 @@
         <div class="btn-row span-all"><button class="button small primary" type="submit">Opslaan</button></div>
       </form>
       <div class="btn-row cv-role-tools">
-        {% if not loop.first %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omhoog">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar boven</button></form>{% endif %}
-        {% if not loop.last %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omlaag">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar beneden</button></form>{% endif %}
-        <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/profile/cv/functie/{{ role.id }}/verwijderen">{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><span>Deze functie gaat uit je cv. Eerdere versies blijven bewaard.</span><button class="button small danger" type="submit">Verwijder functie</button></form></details>
+        {% if not loop.first %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omhoog" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar boven</button></form>{% endif %}
+        {% if not loop.last %}<form method="post" action="/profile/cv/functie/{{ role.id }}/omlaag" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><button class="button small quiet" type="submit">Naar beneden</button></form>{% endif %}
+        <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/profile/cv/functie/{{ role.id }}/verwijderen" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="base" value="{{ cv_base }}"><span>Deze functie gaat uit je cv. Eerdere versies blijven bewaard.</span><button class="button small danger" type="submit">Verwijder functie</button></form></details>
       </div>
     </details>
     {{ notes_for(role.id, role.id) }}

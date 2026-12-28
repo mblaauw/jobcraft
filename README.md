@@ -32,7 +32,8 @@ uv run uvicorn app.main:app --reload --port 8080
 Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
 account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. The
 admin password is generated and written once to `.runtime/bootstrap-accounts.json`
-(mode 0600, git-ignored). Change passwords through **Account** afterwards.
+(mode 0600, git-ignored; in the container it is `data/runtime/bootstrap-accounts.json`).
+Change passwords through **Account** afterwards.
 
 `APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
 for later logins. In an existing workspace, keep the current `APP_USER` value:
@@ -164,7 +165,9 @@ and open restored documents from both account layouts in a disposable copy.
 - New accounts start empty: no profile, preferences, votes, matches or documents.
 - A new account can upload its own base CV (PDF or Word) through **Account**.
 - Administrators manage accounts and shared sources; admin status does **not**
-  grant access to another account's private content.
+  grant access to another account's private content. One exception to know: an
+  administrator who resets a password is shown the new one, and could sign in with it
+  until the member changes it. The reset is recorded in the sign-in activity.
 - There is no public registration and no workspace-reset endpoint.
 
 ## Matching
@@ -298,6 +301,14 @@ bind mounts it needs UID 1000 or root to read owner-only files. A root first
 installation assigns the new read-only seed directory to the app UID.
 Environment files are excluded. The remote `.env.local` is required
 and stays `0600`. A failed image build aborts before the container is recreated.
+
+Before the site is reachable by others, set in the remote `.env.local`:
+`APP_PASSWORD` (an empty one becomes the known local default unless
+`APP_COOKIE_SECURE=1`), and `APP_COOKIE_SECURE=1` when it is served over HTTPS
+(secure cookies and HSTS). `deploy/compose.vps.yml` sets `FORWARDED_ALLOW_IPS: "*"`:
+the sign-in rate limit then trusts whatever address the proxy forwards, so the proxy
+must overwrite `X-Forwarded-For` with the real client address (in nginx:
+`proxy_set_header X-Forwarded-For $remote_addr;`).
 
 For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
 `deploy/compose.vps.yml`. Set `VPS_HOST` (and optionally `VPS_DIR`,

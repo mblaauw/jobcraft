@@ -217,4 +217,6 @@ def test_a_vacancy_that_gets_no_assessment_says_why_instead_of_come_back_later(c
     ignored = add_job("Teamleider", 2)
     store.update_job_status(ignored, "ignored")
     page = client.get(f"/jobs/{ignored}").text
-    assert "al afgehandeld" in page and "daglimiet" not in page
+    assert "Je hebt deze vacature verborgen" in page and "daglimiet" not in page
+    store.update_job_status(ignored, "applied")
+    assert "Je bent met deze vacature al verder" in client.get(f"/jobs/{ignored}").text

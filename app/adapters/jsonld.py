@@ -29,25 +29,36 @@ def jsonld_jobs(raw_html: str) -> list[dict]:
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(block)
+            node = json.loads(unescape(block))
         except ValueError:
-            # Some sites escape the whole block; unescaping first would break a valid one
-            # whose description holds &quot;.
+            # Unescaping first breaks a valid block whose description holds &quot;:
+            # read it as it is, then unescape its texts.
             try:
-                node = json.loads(unescape(block))
+                node = _unescaped(json.loads(block))
             except ValueError:
                 continue
-        queue = [node]
-        for current in queue:  # grows while walked: the page's own vacancy before related ones
+        stack = [node]
+        while stack:
+            current = stack.pop()
             if isinstance(current, dict):
                 types = current.get("@type")
                 types = types if isinstance(types, list) else [types]
                 if "JobPosting" in [t for t in types if isinstance(t, str)]:
                     found.append(current)
-                queue.extend(current.values())
+                stack.extend(current.values())
             elif isinstance(current, list):
-                queue.extend(current)
+                stack.extend(current)
     return found
+
+
+def _unescaped(node):
+    if isinstance(node, str):
+        return unescape(node)
+    if isinstance(node, list):
+        return [_unescaped(item) for item in node]
+    if isinstance(node, dict):
+        return {key: _unescaped(value) for key, value in node.items()}
+    return node
 
 
 

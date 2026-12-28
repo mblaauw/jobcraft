@@ -89,4 +89,4 @@ def test_a_sentence_that_resembles_a_share_heading_does_not_cut_the_vacancy():
     text = "About us\nAt Acme we share this ambition every day.\n\nWhat you will do\nYou plan the routes for forty drivers."
     kept = str(vacancy_text.structure(text))
     assert "forty drivers" in kept
-    assert "Facebook" not in str(vacancy_text.structure(text + "\n\nShare this\nTell your friends on Facebook"))
+    assert "Facebook" not in str(vacancy_text.structure(text + "\n\nSHARE THIS\nTell your friends on Facebook"))

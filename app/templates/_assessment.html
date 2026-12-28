@@ -33,7 +33,7 @@
       {% elif job['vote'] %}
       <p class="muted">Je hebt zelf al gestemd. Daarom maken we voor deze vacature geen beoordeling met AI.</p>
       {% else %}
-      <p class="muted">Je hebt deze vacature al afgehandeld. Daarom maken we er geen beoordeling met AI voor.</p>
+      <p class="muted">{{ 'Je hebt deze vacature verborgen' if job['status'] == 'ignored' else 'Je bent met deze vacature al verder' }}. Daarom maken we er geen beoordeling met AI voor.</p>
       {% endif %}
     {% elif route and route.outcome == 'act' %}
       {% if route.code == 'sure' and grade %}
@@ -46,14 +46,14 @@
       {% elif not ai_available() %}
       <p class="muted small">AI is niet ingesteld. Je kunt zelf de vacaturetekst vergelijken met je wensen.</p>
       {% else %}
-      <p class="muted small">Een uitgebreide beoordeling kan nu niet worden gemaakt, bijvoorbeeld omdat je daglimiet voor AI is bereikt.</p>
+      <p class="muted small">{% if verdict_limited %}Je daglimiet voor AI is bereikt. Morgen kan het weer.{% else %}Een uitgebreide beoordeling kan nu niet worden gemaakt.{% endif %}</p>
       {% endif %}
     {% elif not ai_available() %}
       <p class="muted">AI is niet ingesteld. Je hebt alleen een snelle beoordeling.</p>
     {% elif signals %}
-      <p class="muted">Deze vacature heeft alleen een snelle eerste beoordeling. Een uitgebreide uitleg kan nu niet worden gemaakt, bijvoorbeeld omdat je daglimiet voor AI is bereikt.</p>
+      <p class="muted">Deze vacature heeft alleen een snelle eerste beoordeling. {% if verdict_limited %}Je daglimiet voor AI is bereikt; morgen kan er een uitgebreide uitleg komen.{% else %}Een uitgebreide uitleg kan nu niet worden gemaakt.{% endif %}</p>
     {% else %}
-      <p class="muted">Nog niet beoordeeld. Een uitleg kan nu niet worden gemaakt, bijvoorbeeld omdat je daglimiet voor AI is bereikt. Open de vacature later opnieuw.</p>
+      <p class="muted">Nog niet beoordeeld. {% if verdict_limited %}Je daglimiet voor AI is bereikt. Open de vacature morgen opnieuw.{% else %}Een uitleg kan nu niet worden gemaakt. Open de vacature later opnieuw.{% endif %}</p>
     {% endif %}
     {% if signals %}
     <h3>In het kort</h3>

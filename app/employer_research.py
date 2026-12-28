@@ -124,8 +124,10 @@ def gather(job: dict) -> list[dict]:
             for address in _site_of(job, company):
                 html = _fetch(client, address, robots)
                 text = page_text(html) if html else ""
-                # Every word of the name, not only the last: "Heijn" alone also fits a namesake.
-                if len(text) < 200 or not _mentions(text, company):
+                # A short name in full ("Albert Heijn": "Heijn" alone also fits a namesake); of a
+                # long one the last word, since sites write "UMC Utrecht" and "Philips".
+                words = _name_words(company)
+                if len(text) < 200 or not _mentions(text, " ".join(words if len(words) <= 2 else words[-1:])):
                     continue  # A parked domain or someone else with a similar name.
                 pages.append({"url": address, "title": "Website", "text": text[:PAGE_CHARS]})
                 for link in _about_links(html, address)[:4]:

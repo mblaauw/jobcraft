@@ -121,6 +121,7 @@ def context(job) -> dict:
         "route": decision,
         "grade": systemone.fit_grade(ranking.signals_of(job)),
         "can_deepen": decision is not None and decision.outcome == "act" and _can_ask(),
+        "verdict_limited": budget_reached(),  # so the page names the reason instead of guessing it
     }
 
 
@@ -130,7 +131,9 @@ def _task(task):
         return _assess(task)
     except tasks.Interrupted:
         raise
-    except Exception:
+    except Exception as exc:
+        # The kind of failure only: a validation error can hold the vacancy or the profile.
+        log.error("verdict failed (%s)", type(exc).__name__)
         return tasks.Failed("De beoordeling is mislukt. Probeer het opnieuw.")
 
 

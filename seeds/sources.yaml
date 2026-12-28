@@ -62,7 +62,7 @@ sources:
     search: ""
     enrich_details: true
     detail_cap: 60
-    revision: 2
+    revision: 3
     enabled: true
     notes: "Duurzame/groene vacaturebank met coördinaten (lat/lon) per vacature. Landelijk sinds 2026-11-05 (268 vacatures; met search=Amsterdam waren het er 45): het reisbereik verbergt wat te ver is. De API kapt teksten af op 300 tekens; de publieke vacaturepagina (geen robots.txt, JobPosting JSON-LD met 5.000+ tekens) vult ze aan, 60 per ronde, elke pagina hooguit eens per twee weken. Publieke URL: greenjobs.nl/vacature/{slug}. Andere borden op *.api.exenzo.com geprobeerd (techniek, zorg, bouw, horeca e.d.): allemaal 404."
 

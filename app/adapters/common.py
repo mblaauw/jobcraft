@@ -42,8 +42,10 @@ def safe_detail_get(client, url: str, entry: dict):
         if entry["failure_streak"] >= DETAIL_FAILURE_LIMIT:
             raise
         return None
-    if response.status_code in (401, 403, 429) or response.status_code >= 500:
-        # The site is refusing us, rate-limiting or down. Each such answer already cost the client's own
+    refused = response.status_code in (401, 403) and not entry.get("items")
+    if refused or response.status_code == 429 or response.status_code >= 500:
+        # The site is rate-limiting, down, or (when nothing was read yet this round) refusing us:
+        # a few closed pages on a round that did read others are those pages' matter. Each such answer already cost the client's own
         # retries and pauses; going on would hold the one scan slot for hours and bring nothing.
         entry["details_skipped"] = entry.get("details_skipped", 0) + 1
         entry["failure_streak"] = entry.get("failure_streak", 0) + 1

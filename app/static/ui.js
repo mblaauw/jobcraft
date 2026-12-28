@@ -46,6 +46,15 @@
   document.querySelectorAll(checked).forEach(check);
   document.addEventListener("input", (event) => check(event.target));
 
+  // A cv over 5 MB is refused by the server with a page that cannot say why; say it here.
+  document.addEventListener("change", (event) => {
+    const field = event.target;
+    if (field.type !== "file") return;
+    const big = [...field.files].some((file) => file.size > 5 * 1024 * 1024);
+    field.setCustomValidity(big ? "Het bestand mag maximaal 5 MB zijn." : "");
+    if (big) field.reportValidity();
+  });
+
   // Sending one form must not throw away what was typed in another: <form data-carry="id">
   // takes the fields of that form along.
   document.addEventListener("submit", (event) => {
@@ -63,6 +72,21 @@
       form.append(input);
     });
   });
+
+  // Each part of the profile saves on its own and reloads the page: ask before that throws
+  // away what was typed in another part. Before the handlers below, so a "no" leaves nothing busy.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    const area = form.closest("[data-guard-typed]");
+    if (!area) return;
+    const typed = (other) => [...other.querySelectorAll("textarea, input[type=text], input:not([type])")]
+      .some((field) => field.value !== field.defaultValue);
+    const lost = [...area.querySelectorAll("form")].some((other) => other !== form && typed(other));
+    if (lost && !window.confirm("Je hebt in een ander deel van deze pagina iets getypt dat nog niet is opgeslagen. Dat gaat verloren. Wil je toch doorgaan?")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
 
   // Prevent double posts and show that a change is being saved.
   const announcement = document.getElementById("jobs-action-status");

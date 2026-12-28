@@ -87,6 +87,7 @@ def login_submit(
     csrf: str = Form("", alias=CSRF_FIELD),
     next_url: str = Form("", alias="next"),
 ):
+    username = username[:64]  # twice the longest name: nothing longer is kept, logged or echoed
     session_id = getattr(request.state, "auth_session_id", None)
     session = _session_row(session_id) if session_id else None
     target = safe_next(next_url)
