@@ -39,8 +39,9 @@ from .. import (
 from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..runtime import get_manager
-from ..scoring import eligibility, reasons
+from ..scoring import eligibility, reasons, wishes
 from ..scoring.route import LABELS as ROUTE_LABELS
+from ..store import catalogue
 from ..util import LOCAL_TZ
 from ..web import ai_available, templates
 from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
@@ -109,36 +110,29 @@ def jobs_page(
         and geo.valid_coordinates(geo_home.get("lat") or 0, geo_home.get("lon") or 0)
     )
     shown = reach.from_query(request.query_params, geo_home)
-    per_status = store.job_status_counts(
-        q or None, source or None, include_stale=stale_active, list_filters=list_filters, reach=shown["settings"]
-    )
-    status_totals = {
-        key: all_jobs - far if within_active else all_jobs
-        for key, (all_jobs, far) in per_status.items()
-    }
-    excluded_by_status = (
-        {key: far for key, (_, far) in per_status.items() if far} if within_active else {}
-    )
-    excluded = excluded_by_status.get(status, 0) if status else sum(excluded_by_status.values())
-    total_filtered = status_totals.get(status, 0) if status else sum(status_totals.values())
-    per_page = max(10, min(200, per_page))
-    pages = max(1, (total_filtered + per_page - 1) // per_page)
-    page = max(1, min(pages, page))
+    with catalogue.selection(q or None, source or None, stale_active, list_filters, reuse=True) as selected:
+        per_status = selected.status_counts(shown["settings"])
+        near = {key: count - far for key, (count, far) in per_status.items()}
+        status_totals = near if within_active else {key: count for key, (count, _) in per_status.items()}
+        excluded = 0
+        if within_active:
+            excluded = per_status.get(status, (0, 0))[1] if status else sum(far for _, far in per_status.values())
+        total_filtered = status_totals.get(status, 0) if status else sum(status_totals.values())
+        per_page = max(10, min(200, per_page))
+        pages = max(1, (total_filtered + per_page - 1) // per_page)
+        page = max(1, min(pages, page))
+        rows = selected.page(per_page, (page - 1) * per_page, status, sort, shown["settings"] if within_active else False)
+        reach_view = None
+        if geo_home["configured"]:
+            counts = selected.reach_counts(
+                [shown["settings"] | reach.budgets(minutes, shown["modes"]) for minutes in reach.STOPS], status,
+            )
+            reach_view = reach.view(shown, counts, near.get(status, 0) if status else sum(near.values()))
     page_items = []
     preferences = profile.read_preferences()
     digest = matching.current_digest()
     signal_digest = systemone.signals_digest()
-    for row in store.list_jobs_page(
-        per_page,
-        (page - 1) * per_page,
-        status or None,
-        q or None,
-        source or None,
-        sort=sort,
-        include_stale=stale_active,
-        within_travel=shown["settings"] if within_active else False,
-        list_filters=list_filters,
-    ):
+    for row in rows:
         item = ranking.for_display(row, digest, signal_digest)
         date = store.job_date(item)
         item["display_date"] = (
@@ -176,15 +170,6 @@ def jobs_page(
         params |= {"reis": shown["minutes"], "met": ",".join(shown["modes"]) or "geen", "vanaf": shown["base"]}
     pager_base = "/jobs?" + urlencode(params)
     status_links, filter_chips = job_list.links(params, status_totals, source_names, within_active, stale_active)
-    reach_view = None
-    if geo_home["configured"]:
-        counts = store.reach_counts(
-            [shown["settings"] | reach.budgets(minutes, shown["modes"]) for minutes in reach.STOPS],
-            status or None, q or None, source or None, stale_active, list_filters,
-        )
-        near = {key: all_jobs - far for key, (all_jobs, far) in per_status.items()}
-        reach_view = reach.view(shown, counts, near.get(status, 0) if status else sum(near.values()))
-
     return_to = str(request.url.path)
     if request.url.query:
         return_to += f"?{request.url.query}"
@@ -193,7 +178,7 @@ def jobs_page(
         "jobs.html",
         {
             "jobs": page_items,
-            "counts": store.count_jobs(),
+            "has_jobs": bool(rows) or store.has_jobs(),
             "status_filter": status,
             "query": q,
             "source_filter": source,
@@ -270,11 +255,24 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         list_return = "/jobs"
     detail_return = f"/jobs/{job_id}?" + urlencode({"return_to": list_return})
     vacancy_reader.request(item)
+    text = item["search_text"] or ""
+    missing = []
+    if not item["company"]:
+        missing.append("werkgever")
+    if not item["location"]:
+        missing.append("locatie")
+    if eligibility.overlapping_hours(item["hours"], text, None, None) is None:
+        missing.append("uren per week")
+    if wishes.monthly_salary(text, include_starting=True) is None:
+        missing.append("maandsalaris")
     return templates.TemplateResponse(
         request,
         "job_detail.html",
         {
             "job": item,
+            "missing_fields": missing,
+            "original": catalogue.web_link(item.get("url")),
+            "alternatives": catalogue.alternate_postings(item),
             **job_verdict.context(item),
             "signals": signals,
             "documents": store.list_documents(job_id),

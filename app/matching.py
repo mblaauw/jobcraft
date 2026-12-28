@@ -6,7 +6,7 @@ import json
 import os
 
 from . import feedback, geo, llm, profile, ranking, standards, store, systemone
-from .ai_budget import budget_reached
+from .ai_budget import BudgetExceeded, budget_reached, display_limits, record_result
 from .llm_client import LLMSchemaError
 from .scoring import digests, eligibility
 
@@ -95,21 +95,18 @@ def _failed_today() -> set[int]:
 
 def _ask_system_one(job, state: str, questions: dict) -> dict:
     data, usage, _latency = systemone.decide(state, questions=questions)
-    store.record_usage(
-        None,
-        "systemone",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent="jev",
-    )
+    record_result(usage, "systemone", "jev")
     return data.get("answers") or {}
 
 
 def _systemone_calls_left() -> int:
     """Some providers report no price for these calls, so also cap them by count."""
-    daily_limit = int(os.environ.get("SYSTEMONE_DAILY_LIMIT", "80"))
+    daily_limit = display_limits().decisions
     return max(0, daily_limit - store.daily_usage_calls("systemone"))
+
+
+def can_afford_system_one() -> bool:
+    return systemone.enabled() and _systemone_calls_left() > 0 and not budget_reached(jev=True)
 
 
 def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
@@ -163,8 +160,8 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
             continue
         try:
             if facts is None:
-                if budget_reached():
-                    summary["budget_reached"] = True
+                if budget_reached(jev=True):
+                    summary["budget_reached"] = budget_reached()
                     return "budget"
                 if not _systemone_calls_left():
                     return "spent"
@@ -176,8 +173,8 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
             answers = dict(facts)
             new_key = f"facts:{fact_key}"
             if wants_fit and calls_left > 0:
-                if budget_reached():
-                    summary["budget_reached"] = True
+                if budget_reached(jev=True):
+                    summary["budget_reached"] = budget_reached()
                     return "budget"
                 if not _systemone_calls_left():
                     return "spent"
@@ -203,6 +200,8 @@ def _system_one_round(preferences, feedback_data, digest_base, summary) -> str:
             if needed:
                 summary["signals"] += 1
             consecutive_failures = 0
+        except BudgetExceeded:
+            return "spent"
         except Exception as exc:
             summary["failed"] = summary.get("failed", 0) + 1
             summary["errors"].append(f"job {job['id']} systemone: {type(exc).__name__}")
@@ -237,11 +236,11 @@ def signal_one(
     if (facts is None) + 1 > calls_left:
         return None
     if facts is None:
-        if budget_reached():
+        if budget_reached(jev=True):
             return None
         facts = _ask_system_one(job, systemone.compose_facts_state(job), systemone.facts_questions())
         store.save_job_facts(job["id"], fact_key, facts)
-    if budget_reached() or not _systemone_calls_left():
+    if budget_reached(jev=True) or not _systemone_calls_left():
         return None
     answers = dict(facts)
     answers.update(
@@ -274,14 +273,7 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
     # cannot be parsed. Record before validating the provider text.
     if summary is not None:
         summary["cost_usd"] += float(usage.get("cost_usd") or 0.0)
-    store.record_usage(
-        None,
-        "matching",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent="matcher",
-    )
+    record_result(usage, "matching", "matcher")
     verdict = _parse_verdict(text)
     reason = json.dumps(
         {
@@ -359,6 +351,9 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         try:
             judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary)
             summary["matched"] += 1
+        except BudgetExceeded:
+            summary["budget_reached"] = True
+            break
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")

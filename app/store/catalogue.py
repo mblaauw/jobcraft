@@ -1,0 +1,161 @@
+"""One private, consistent selection for the list, totals and travel controls."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from .. import tenancy
+from ..contracts import JobRow
+from .connection import connect
+from .jobs import (
+    _DUP_KEY,
+    _job_filters,
+    _job_order,
+    _job_select,
+    _too_far,
+    _travel_home_key,
+    _unique_jobs,
+)
+
+
+@contextmanager
+def selection(
+    query_text: str | None = None, source: str | None = None, include_stale: bool = False,
+    list_filters: dict | None = None, *, reuse: bool = False,
+) -> Iterator[Selection]:
+    """Reuse a narrow temporary table only for pages that query the selection several times."""
+    options = dict(list_filters or {})
+    seen_after = options.pop("seen_after", None)
+    clauses, values = _job_filters(None, query_text, source, include_stale, False, options)
+    sql = _unique_jobs(clauses, copies=reuse)
+    params = [_travel_home_key(), tenancy.user_id(), *values]
+    # Only the representative counts towards "new since", just as with votes.
+    if seen_after:
+        sql += " AND first_seen > ?"
+        params.append(seen_after)
+    with connect() as con:
+        con.execute("BEGIN")
+        if reuse:
+            con.execute("CREATE TEMP TABLE shortlist AS " + sql, params)
+            sql, params = "SELECT * FROM shortlist", []
+        yield Selection(con, sql, params, reuse)
+
+
+@dataclass
+class Selection:
+    con: sqlite3.Connection
+    sql: str
+    params: list
+    copies: bool
+
+    def status_counts(self, reach: dict | None = None, only_unvoted: bool = False) -> dict[str, tuple[int, int]]:
+        far, minutes = _too_far(reach)
+        sql = f"SELECT status, COUNT(*), COALESCE(SUM({far}),0) FROM ({self.sql})"
+        if only_unvoted:
+            sql += " WHERE COALESCE(vote,0)=0"
+        rows = self.con.execute(sql + " GROUP BY status", (*minutes, *self.params))
+        return {key: (count, distant) for key, count, distant in rows}
+
+    def reach_counts(self, reaches: list[dict], status: str | None = None) -> list[int]:
+        if not reaches:
+            return []
+        sums, params = [], []
+        for reach in reaches:
+            far, minutes = _too_far(reach)
+            sums.append(f"COALESCE(SUM(NOT {far}),0)")
+            params.extend(minutes)
+        sql = f"SELECT {', '.join(sums)} FROM ({self.sql})"
+        params.extend(self.params)
+        if status:
+            sql += " WHERE status=?"
+            params.append(status)
+        return list(self.con.execute(sql, params).fetchone())
+
+    def page(
+        self, limit: int, offset: int = 0, status: str | None = None, sort: str = "rank",
+        within_travel: bool | dict = False, only_unvoted: bool = False,
+    ) -> list[dict]:
+        clauses, params = [], list(self.params)
+        if status:
+            clauses.append("status=?")
+            params.append(status)
+        if only_unvoted:
+            clauses.append("COALESCE(vote,0)=0")
+        if within_travel:
+            far, minutes = _too_far(within_travel if isinstance(within_travel, dict) else None)
+            clauses.append("NOT " + far)
+            params.extend(minutes)
+        fields = "id, dup_count, copy_ids" if self.copies else "id, dup_count"
+        sql = f"SELECT {fields} FROM ({self.sql})"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += _job_order(sort) + " LIMIT ? OFFSET ?"
+        picked = self.con.execute(sql, (*params, limit, offset)).fetchall()
+        if not picked:
+            return []
+        # Read bodies only for visible cards. The filtered ids and their copies
+        # belong to this same read transaction, even if a scan finishes meanwhile.
+        ids = [row["id"] for row in picked]
+        by_id = self._rows(ids, "*")
+        copies = {
+            row["id"]: [i for i in json.loads(row["copy_ids"]) if i != row["id"]]
+            for row in picked if self.copies and row["dup_count"] > 1
+        }
+        urls = self._rows([i for group in copies.values() for i in group], "id,url")
+        result = []
+        for row in picked:
+            item = dict(by_id[row["id"]], dup_count=row["dup_count"])
+            if self.copies:
+                item["alternatives"] = _links(urls[i]["url"] for i in copies.get(row["id"], ()))
+            result.append(item)
+        return result
+
+    def _rows(self, ids, fields):
+        if not ids:
+            return {}
+        sql = f"SELECT {fields} FROM ({_job_select()}) WHERE id IN (SELECT value FROM json_each(?))"
+        rows = self.con.execute(sql, (tenancy.user_id(), json.dumps(ids)))
+        return {row["id"]: row for row in rows}
+
+
+def web_link(url: str | None) -> dict | None:
+    """Only show web addresses that name a real destination, never a pasted-text placeholder."""
+    if not url or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None:
+            return None
+        if parts.hostname == "import.jobcraft.invalid" or parts.port == 0:
+            return None
+    except ValueError:
+        return None
+    return {"url": url, "host": parts.hostname}
+
+
+def _links(urls):
+    return [link for url in urls if (link := web_link(url))]
+
+
+def alternate_postings(job: JobRow) -> list[dict]:
+    """The same identity and account visibility as the default list, even on a direct visit."""
+    if not (job["company"] or "").strip():
+        return []
+    clauses, params = _job_filters()
+    # Restrict the expensive text comparison to matching titles and employers.
+    clauses[:0] = ["LOWER(TRIM(title))=LOWER(TRIM(?))", "LOWER(TRIM(company))=LOWER(TRIM(?))"]
+    sql = f"""WITH candidates AS MATERIALIZED (
+        SELECT id,url,{_DUP_KEY} AS duplicate FROM ({_job_select(check_travel=True)})
+        WHERE {" AND ".join(clauses)})
+        SELECT url FROM candidates WHERE id<>? AND duplicate=(SELECT duplicate FROM candidates WHERE id=?)
+        ORDER BY id"""
+    with connect() as con:
+        rows = con.execute(sql, (
+            _travel_home_key(), tenancy.user_id(), job["title"], job["company"], *params, job["id"], job["id"],
+        ))
+        return _links(row["url"] for row in rows)

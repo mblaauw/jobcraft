@@ -7,6 +7,7 @@ import logging
 import re
 
 from . import geo, profile, ranking, reach, runtime, store, systemone
+from .ai_budget import record_result
 from .scoring import eligibility, rules, signals, wishes
 from .store.jobs import cached_recommendations
 from .workflows import _budget_reached
@@ -113,7 +114,9 @@ def catalogue_count(preferences: dict) -> int:
             job["location"], job["lat"], job["lon"], job["description"], job["title"], home_settings=home,
         ))
 
-    return store.count_catalogue(preferences, preview)
+    check_rows = (include or veto or check_signals or requested["contracts"] or requested["seniority"]
+                  or requested["remote"] != "any" or home["lat"] or home["lon"])
+    return store.count_catalogue(preferences, preview if check_rows else None)
 
 
 def hours_choice(preferences: dict) -> str:
@@ -176,17 +179,23 @@ def save_home(place: str, minutes: int, modes: list[str]) -> bool:
     if preferences["home"] != home:
         preferences["home"] = home
         profile.write_preferences(preferences)
-        ranking.refresh_travel()
+        from .web_helpers import refresh_travel_for_page
+
+        refresh_travel_for_page()
     return True
+
+
+def _reachable(rows: list) -> list:
+    """Resolve missing estimates before showing a card, including a resumed queue after a move."""
+    home = geo.home()
+    return [row for row in signals.prepare_travel(rows) if not geo.too_far(signals.travel_of(row, home))]
 
 
 def pick_swipes() -> list[int]:
     """The best fits with different employers, plus a few further down for contrast."""
-    rows = [
-        row
-        for row in store.list_jobs_page(400, 0, "new", sort="rank", within_travel=True)
-        if not row["vote"]
-    ]
+    candidates = store.list_jobs_page(store.WEB_WALK_LIMIT, 0, "new", sort="rank", within_travel=True,
+                                      only_unvoted=True)
+    rows = _reachable(candidates)
     top = max(SWIPE_COUNT - 3, 1)
     chosen: list = []
     seen: set[str] = set()
@@ -213,7 +222,7 @@ def pick_swipes() -> list[int]:
 def swipe_queue() -> list[int]:
     try:
         ids = [int(item) for item in json.loads(store.meta_get("start_swipe") or "[]")]
-        return [row["id"] for row in cached_recommendations(ids)]
+        return [row["id"] for row in _reachable(cached_recommendations(ids))]
     except (TypeError, ValueError):
         return []
 
@@ -255,14 +264,7 @@ def ask_next(exchanges: list[dict]) -> bool:
     except Exception as exc:
         log.warning("start question failed: %s", type(exc).__name__)
         return False
-    store.record_usage(
-        None,
-        "onboarding",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent="onboarding",
-    )
+    record_result(usage, "onboarding", "onboarding")
     question = " ".join(text.split())[:400]
     if not question:
         return False

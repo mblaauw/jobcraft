@@ -9,8 +9,9 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from . import config, profile, runtime, store, tasks, tenancy
+from . import profile, runtime, store, tasks, tenancy
 from .ai_budget import budget_reached as _budget_reached
+from .ai_budget import record_result
 from .util import now_iso, parse_json_object
 
 log = logging.getLogger("jobcraft")
@@ -58,7 +59,7 @@ def request(kind: str, job) -> str:
     """Empty when queued or already there; otherwise a key of PROBLEMS."""
     if load(kind, job) is not None or status(kind, job["id"]).get("state") == "running":
         return ""
-    if not config.LLM_API_KEY and getattr(runtime.manager, "client", None) is None:
+    if getattr(runtime.manager, "client", None) is None:
         return "ai"
     if _budget_reached():
         return "budget"
@@ -132,14 +133,7 @@ def generate(kind: str, job) -> dict | None:
     )
     try:
         text, usage = manager.generate(prompt, agent=KINDS[kind])
-        store.record_usage(
-            None,
-            "insight",
-            int(usage.get("input_tokens") or 0),
-            int(usage.get("output_tokens") or 0),
-            float(usage.get("cost_usd") or 0.0),
-            agent=KINDS[kind],
-        )
+        record_result(usage, "insight", KINDS[kind])
         result = _clean(kind, parse_json_object(text))
     except Exception:
         log.exception("insight %s failed", kind)

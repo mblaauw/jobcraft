@@ -172,7 +172,13 @@
       {% if job['reason_line'] %}<p class="vacancy-reason">{{ job['reason_line'] }}</p>{% endif %}
       <div class="vacancy-foot">
         {% if job['facts'] %}<span class="vacancy-facts">{% for fact in job['facts'] %}<span class="chip">{{ fact }}</span>{% endfor %}</span>{% endif %}
-        <p class="vacancy-origin">{{ job['source_name'] }}{% if job['dup_count'] and job['dup_count'] > 1 %} en {{ job['dup_count'] - 1 }} {{ 'andere plek' if job['dup_count'] == 2 else 'andere plekken' }}{% endif %}{% if job['display_date'] %}, <time datetime="{{ job['date_iso'] }}" title="Publicatiedatum, anders de dag dat we de vacature vonden">{{ job['display_date'] }}</time>{% endif %}</p>
+        {% if job.alternatives %}
+        <details class="vacancy-origin">
+          <summary>{{ job.source_name }} en {{ job.alternatives|length }} {{ 'andere plek' if job.alternatives|length == 1 else 'andere plekken' }}<span class="visually-hidden"> voor {{ job.title or 'deze vacature' }}</span></summary>
+          <ul>{% for link in job.alternatives %}<li><a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">Bekijk op {{ link.host }} {{ ui.icon('external-link', 'icon-sm') }}</a></li>{% endfor %}</ul>
+        </details>
+        {% else %}<span class="vacancy-origin">{{ job.source_name }}</span>{% endif %}
+        {% if job.display_date %}<time class="vacancy-origin" datetime="{{ job.date_iso }}" title="Publicatiedatum, anders de dag dat we de vacature vonden">{{ job.display_date }}</time>{% endif %}
       </div>
     </div>
     <div class="vacancy-actions">
@@ -196,8 +202,8 @@
   {% else %}
   <div class="empty-state">
     <h2>Geen vacatures in dit overzicht</h2>
-    <p class="muted">{% if counts.total %}Probeer een bredere zoekterm, verwijder een filter of bekijk alle vacatures.{% else %}Er zijn nog geen vacatures opgehaald. Kijk bij Bronnen welke vacaturesites meedoen.{% endif %}</p>
-    <a class="button" href="{{ '/jobs?within=0' if counts.total else '/sources' }}">{{ 'Bekijk alle vacatures' if counts.total else 'Naar bronnen' }}</a>
+    <p class="muted">{% if has_jobs %}Probeer een bredere zoekterm, verwijder een filter of bekijk alle vacatures.{% else %}Er zijn nog geen vacatures opgehaald. Kijk bij Bronnen welke vacaturesites meedoen.{% endif %}</p>
+    <a class="button" href="{{ '/jobs?within=0' if has_jobs else '/sources' }}">{{ 'Bekijk alle vacatures' if has_jobs else 'Naar bronnen' }}</a>
   </div>
   {% endfor %}
 </section>

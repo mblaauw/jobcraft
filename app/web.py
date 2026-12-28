@@ -3,8 +3,9 @@
 from datetime import UTC, datetime
 
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
 
-from . import config, profile, profile_view
+from . import config, profile, profile_view, tenancy
 from .util import LOCAL_TZ
 
 templates = Jinja2Templates(directory=str(config.TEMPLATES_DIR))
@@ -36,35 +37,44 @@ def ai_available() -> bool:
     return getattr(runtime.manager, "client", None) is not None
 
 
-def _new_match_count() -> int:
+def _owns_page(context) -> bool:
+    """The outer 500 handler can still see request.state.user after the scope has ended."""
+    user = getattr(context["request"].state, "user", None)
+    return user is not None and tenancy.current() is not None and user["id"] == tenancy.user_id()
+
+
+@pass_context
+def _new_match_count(context) -> int:
     from . import notifications
 
-    return notifications.badge_count()
+    return notifications.badge_count() if _owns_page(context) else 0
 
 
-def _open_coach_count() -> int:
+@pass_context
+def _open_coach_count(context) -> int:
     from . import cv_ai
 
-    return cv_ai.open_count()
+    return cv_ai.open_count() if _owns_page(context) else 0
 
 
 def _has_profile(user: dict) -> bool:
     """Whether the signed-in account looks for work; the rail must never take a page down."""
-    from . import profile
-
     try:
-        return profile.seeker(user)
+        return tenancy.current() is not None and user["id"] == tenancy.user_id() and profile.seeker(user)
     except Exception:
         return False
 
 
-def _background_work() -> dict:
+@pass_context
+def _background_work(context) -> dict:
     from . import background_work
 
     try:
-        return background_work.overview()
+        if _owns_page(context):
+            return background_work.overview()
     except Exception:  # A status strip must never take a page down.
-        return {"running": [], "done": []}
+        pass
+    return {"running": [], "done": []}
 
 
 def _judgement_reasons() -> dict:

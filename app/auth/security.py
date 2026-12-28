@@ -217,7 +217,13 @@ async def middleware(request: Request, call_next):
     request.state.csrf_token = (session or {}).get("csrf_token")
     request.state.auth_session_id = (session or {}).get("token_hash")
     request.state.anonymous_session = bool(session) and user is None
+    # Public pages and CSRF errors also render the signed-in navigation. Anonymous
+    # requests must clear any context inherited from the caller.
+    with _scope(user):
+        return await _dispatch(request, call_next, session, user, invalid)
 
+
+async def _dispatch(request: Request, call_next, session, user, invalid):
     invitation = request.url.path.startswith("/uitnodiging/")
     if request.url.path in PUBLIC_PATHS or invitation or request.url.path.startswith("/static/"):
         response = await call_next(request)
@@ -242,8 +248,7 @@ async def middleware(request: Request, call_next):
         return _uncached(_reject(request, 403, "CSRF-token ontbreekt of is ongeldig."))
 
     started = time.monotonic()
-    with _scope(user):
-        response = await call_next(request)
+    response = await call_next(request)
     route = getattr(request.scope.get("route"), "path", "")
     if route == "/account/verwijderen" and response.status_code == 303:
         # A final activity write would recreate the workspace the route just erased.

@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from . import cv_text, employer_research, profile, standards, store
-from .ai_budget import budget_reached
+from .ai_budget import budget_reached, record_result
 from .application_stories import (  # noqa: F401
     MAX_STORIES,
     REMOVED_AT,
@@ -103,14 +103,7 @@ def schema_for(model: type[BaseModel]) -> dict:
 
 
 def record_usage(usage: dict, agent: str) -> None:
-    store.record_usage(
-        None,
-        "documents",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent=agent,
-    )
+    record_result(usage, "documents", agent)
 
 
 _MONTHS = ("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus",

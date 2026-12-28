@@ -10,6 +10,7 @@ import re
 
 _NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,6})(?!\d)"
 _AMOUNT = re.compile(rf"(?:€|\beur(?:o)?)\s*({_NUMBER})(?:[.,]\d{{2}})?")
+_EURO_AMOUNT = re.compile(rf"€\s*({_NUMBER})(?:[.,]\d{{2}})?")
 _SUFFIX_AMOUNT = re.compile(rf"\b({_NUMBER})(?:[.,]\d{{2}})?\s+eur(?:o)?\b")
 _FROM_ONLY = re.compile(r"(?:vanaf|minimaal|ten minste|starting (?:at|from))\s*$")
 _FULL_REMOTE = re.compile(r"\b(?:volledig (?:remote|thuis)|100% (?:remote|thuis)|fully remote|remote[- ]first)\b")
@@ -74,7 +75,9 @@ def monthly_salary(text: str, *, include_starting: bool = False) -> float | None
     if "€" not in text and "eur" not in text:
         return None
     best = None
-    matches = list(_AMOUNT.finditer(text))
+    # A literal prefix lets the regex engine skip directly to € in long listings.
+    pattern = _AMOUNT if "eur" in text else _EURO_AMOUNT
+    matches = list(pattern.finditer(text))
     if " eur" in text:
         matches.extend(_SUFFIX_AMOUNT.finditer(text))
     for match in matches:

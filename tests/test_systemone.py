@@ -6,6 +6,13 @@ from app import systemone
 from tests.test_jobs_page import client  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def known_provider_caps(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALL_USD", "0.05")
+    monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "4096")
+    monkeypatch.setenv("SYSTEMONE_MAX_CALL_USD", "0.001")
+
+
 def test_questions_use_the_correct_criteria_shapes():
     # score.criteria must be an ordered array (the API returns 400 otherwise)
     assert isinstance(systemone.QUESTIONS["fit"]["criteria"], list)
@@ -158,10 +165,10 @@ def test_runware_cost_details_are_booked_as_cost_usd(monkeypatch):
     assert booked["cost_usd"] == pytest.approx(4.2252e-05)
 
 
-def test_a_usage_block_without_cost_books_zero(monkeypatch):
+def test_a_usage_block_without_cost_keeps_the_reserved_maximum(monkeypatch):
     returned, booked = _decide_with_usage(monkeypatch, {"input_tokens": 500, "output_tokens": 90})
-    assert returned["cost_usd"] == 0.0
-    assert booked["cost_usd"] == 0.0
+    assert returned["cost_usd"] == 0.001
+    assert booked["cost_usd"] == 0.001
     assert systemone.usage_with_cost(None) == {"cost_usd": 0.0}
     assert systemone.usage_with_cost({"cost": "not a number", "cost_details": None})["cost_usd"] == 0.0
 

@@ -11,6 +11,7 @@ import json
 
 from . import feedback, memory, profile, store, systemone, tasks, taste, tenancy
 from . import geo as geo
+from .contracts import JobRow, RankDetail
 from .scoring import eligibility
 from .scoring.digests import current_digest as _current_digest
 from .scoring.freshness import (
@@ -27,6 +28,7 @@ from .scoring.route import HANDLED_STATUSES, OUTCOMES, Route, Thresholds, read_t
 from .scoring.route import route as _route
 from .scoring.rules import _row_get, rule_score
 from .scoring.signals import excluded_from_matching as excluded_from_matching
+from .scoring.signals import prepare_travel
 from .scoring.signals import refresh_travel as refresh_travel
 from .scoring.signals import signals_of as signals_of
 from .scoring.signals import travel_of as travel_of
@@ -62,14 +64,14 @@ def blend(
 
 
 def rank_for(
-    job,
+    job: JobRow,
     preferences: dict,
     feedback_data: dict,
     signals: dict | None = None,
     digest: str | None = None,
     calibration: tuple[float, float] = (1.0, 0.0),
     taste_score: float | None = None,
-) -> tuple[float, dict]:
+) -> tuple[float, RankDetail]:
     # Hard-filter rules also read typed_signals. Discard old facts together with old fit.
     if signals is None and _row_get(job, "typed_signals"):
         job = {**job, "typed_signals": None}
@@ -183,8 +185,11 @@ def rerank_all(
     data = feedback_data if feedback_data is not None else feedback.load()
     digest = digest or _current_digest(prefs)
     with memory.catalogue(), geo.remembered_home():
-        refresh_travel()  # Spare the next list view this work.
+        if not limit:
+            refresh_travel()
         jobs = store.list_jobs_for_matching(limit)
+        if limit:
+            jobs = prepare_travel(jobs)
         signal_digest = systemone.signals_digest(preferences=prefs)
         calibration = fit_calibration(jobs, digest, signal_digest)
         store.meta_set(
@@ -211,6 +216,10 @@ def rerank_all(
         # The routed pass reads every vacancy again with its new rank; without this the
         # two copies of the catalogue are alive together and the pass needs twice the memory.
         del jobs, tastes
+        # Queue after publishing the partial cache. Even a very fast worker must have the last write.
+        if limit and len(scores) >= limit:
+            owner = tenancy.user_id()
+            tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
         if limit or not route:  # a partial pass in a request: the worker's full pass routes everything
             return len(scores)
         decided = routed(digest, prefs, data)

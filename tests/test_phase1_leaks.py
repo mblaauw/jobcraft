@@ -201,7 +201,7 @@ def test_browser_errors_are_friendly_and_api_stays_json(client):  # noqa: F811
 def test_crash_shows_a_page_without_internals(client, monkeypatch):  # noqa: F811
     from app import main
 
-    monkeypatch.setattr(main.store, "count_jobs", lambda: 1 / 0)
+    monkeypatch.setattr(main.store, "has_jobs", lambda: 1 / 0)
     quiet = TestClient(main.app, raise_server_exceptions=False, cookies=client.cookies)
     response = quiet.get("/jobs", headers={"accept": "text/html"})
     assert response.status_code == 500

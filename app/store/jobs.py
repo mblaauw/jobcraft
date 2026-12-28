@@ -38,7 +38,7 @@ def travel_key(home_key: str, job: JobRow | dict) -> str:
     ])
 
 
-def _job_select(owner: str | None = None) -> str:
+def _job_select(owner: str | None = None, *, check_travel: bool = False) -> str:
     owner = owner or tenancy.user_id()
     public = (
         "id", "source_id", "url", "title", "company", "location", "hours", "description",
@@ -59,7 +59,11 @@ def _job_select(owner: str | None = None) -> str:
     for name, default in defaults.items():
         fallback = "j." + name if owner == tenancy.LEGACY_ID else default
         fields.append(f"COALESCE(s.{name},{fallback}) AS {name}")
-    fields.extend(["s.travel_key AS travel_key", "s.travel_json AS travel_json"])
+    travel = "s.travel_json"
+    if check_travel:
+        # A move, a new description or changed coordinates make the old estimate unknown.
+        travel = f"CASE WHEN s.travel_key IS NOT NULL AND s.travel_key={TRAVEL_KEY_SQL} THEN s.travel_json END"
+    fields.extend(["s.travel_key AS travel_key", travel + " AS travel_json"])
     return (
         "SELECT "
         + ",".join(fields)
@@ -99,24 +103,33 @@ def import_source(owner: str | None = None) -> str:
     return f"import:{owner or tenancy.user_id()}"
 
 
+def _travel_home_key(home: dict | None = None) -> str:
+    from ..scoring.signals import _home_key
+
+    return _home_key(home if home is not None else geo.home())
+
+
 # The same vacancy on several sites counts once; the one you acted on stays visible.
-_UNIQUE_JOBS = """SELECT * FROM (
-  SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
-    ROW_NUMBER() OVER (PARTITION BY dup_key ORDER BY status='new', vote=0,
-      COALESCE(rank_score,-1) DESC, id) AS dup_rank,
-    COUNT(*) OVER (PARTITION BY dup_key) AS dup_count
-  FROM (SELECT v.id, v.status, v.vote, v.rank_score, v.match_score, v.posted_at, v.first_seen,
-      v.travel_json, CASE WHEN TRIM(COALESCE(company,''))='' THEN 'id:'||id
-      ELSE LOWER(TRIM(title))||'|'||LOWER(TRIM(company))||'|'||
-        LOWER(COALESCE(json_extract(travel_json,'$.place'),COALESCE(location,'')))||'|'||
-        LOWER(TRIM(COALESCE(hours,'')))||'|'||hex(body_id(search_text))
-      END AS dup_key FROM ({select}) v {where})
-) WHERE dup_rank=1"""
+_DUP_KEY = """CASE WHEN TRIM(COALESCE(company,''))='' THEN 'id:'||id
+    ELSE LOWER(TRIM(title))||'|'||LOWER(TRIM(company))||'|'||
+      LOWER(COALESCE(json_extract(travel_json,'$.place'),COALESCE(location,'')))||'|'||
+      LOWER(TRIM(COALESCE(hours,'')))||'|'||hex(body_id(search_text)) END"""
 
 
-def _unique_jobs(clauses: list[str]) -> str:
-    where = "WHERE " + " AND ".join(clauses) if clauses else ""
-    return _UNIQUE_JOBS.format(select=_job_select(), where=where)
+def _unique_jobs(clauses: list[str], *, copies: bool = False) -> str:
+    # A shared window orders each group only once. Keep bodies out of the sort.
+    extra = ", json_group_array(id) OVER duplicates AS copy_ids" if copies else ""
+    # SQLite otherwise inlines dup_key and computes each body hash twice for the two frames.
+    return f"""WITH candidates AS MATERIALIZED (
+      SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
+        {_DUP_KEY} AS dup_key FROM ({_job_select(check_travel=True)}) WHERE {" AND ".join(clauses)})
+      SELECT * FROM (
+      SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
+        ROW_NUMBER() OVER duplicates AS dup_rank, COUNT(*) OVER duplicates AS dup_count{extra}
+      FROM candidates
+      WINDOW duplicates AS (PARTITION BY dup_key ORDER BY status='new', vote=0,
+        COALESCE(rank_score,-1) DESC, id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) WHERE dup_rank=1"""
 
 
 MAX_SEARCH_WORDS = 8
@@ -132,7 +145,8 @@ def _job_filters(
     preferences: dict | None = None,
 ) -> tuple[list[str], list]:
     preferences = preferences if preferences is not None else _preferences()
-    clauses, params = list_filter_clauses(list_filters, preferences)
+    clauses = ["(source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)"]
+    params = [import_source()]
     if status:
         clauses.append("status=?")
         params.append(status)
@@ -146,9 +160,6 @@ def _job_filters(
         escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         clauses.append("search_text LIKE ? ESCAPE '\\'")
         params.append(f"%{escaped}%")
-    # Pasted vacancies are private: the jobs table itself is shared between accounts.
-    clauses.append("(source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)")
-    params.append(import_source())
     disabled_sources = _disabled_user_sources(preferences.get("home") or {})
     if disabled_sources:
         # Never what someone is working on: a source that falls out of reach after a move, or
@@ -166,7 +177,9 @@ def _job_filters(
             "AND src.last_status='ok' AND src.last_scan_at > last_seen))"
         )
         params.append(stale_cutoff())
-    return clauses, params
+    # Run text parsers only on rows visible to this account.
+    conditions, values = list_filter_clauses(list_filters, preferences)
+    return clauses + conditions, params + values
 
 
 def _job_order(sort: str) -> str:
@@ -218,23 +231,10 @@ def job_status_counts(
     reach: dict | None = None,
 ) -> dict[str, tuple[int, int]]:
     """Per status: (unique jobs, unique jobs known to be outside the travel range)."""
-    list_filters = dict(list_filters or {})
-    seen_after = list_filters.pop("seen_after", None)  # asked after folding, as in the list itself
-    clauses, filters = _job_filters(None, query_text, source, include_stale, False, list_filters)
-    far_sql, far_params = _too_far(reach)
-    outer = [*(["COALESCE(vote,0)=0"] if only_unvoted else []), *(["first_seen > ?"] if seen_after else [])]
-    sql = (
-        f"SELECT status, COUNT(*) AS n, COALESCE(SUM({far_sql}),0) AS far FROM ("
-        + _unique_jobs(clauses)
-        + ")"
-        + (" WHERE " + " AND ".join(outer) if outer else "")
-        + " GROUP BY status"
-    )
-    with connect() as con:
-        rows = con.execute(
-            sql, (*far_params, tenancy.user_id(), *filters, *([seen_after] if seen_after else []))
-        ).fetchall()
-    return {row["status"]: (row["n"], row["far"]) for row in rows}
+    from .catalogue import selection
+
+    with selection(query_text, source, include_stale, list_filters) as selected:
+        return selected.status_counts(reach, only_unvoted)
 
 
 def list_jobs_page(
@@ -250,51 +250,10 @@ def list_jobs_page(
     list_filters: dict | None = None,
 ) -> list:
     """One page of full rows; ordering touches no descriptions, so it stays cheap at scale."""
-    # "Not judged yet" and "arrived since" are asked of the vacancy that stands for all its
-    # copies, after the copies are folded: the one you acted on stands for them, so the same
-    # vacancy on a second site does not come back as new after a thumbs down on the first.
-    list_filters = dict(list_filters or {})
-    seen_after = list_filters.pop("seen_after", None)
-    clauses, filters = _job_filters(None, query_text, source, include_stale, False, list_filters)
-    outer: list[str] = []
-    outer_params: list = []
-    if status:
-        outer.append("status=?")
-        outer_params.append(status)
-    if only_unvoted:
-        outer.append("COALESCE(vote,0)=0")
-    if seen_after:
-        outer.append("first_seen > ?")
-        outer_params.append(seen_after)
-    if within_travel:
-        # True: the account's own reach; a dict: budgets this list was given.
-        far_sql, far_params = _too_far(within_travel if isinstance(within_travel, dict) else None)
-        outer.append("NOT " + far_sql)
-        outer_params.extend(far_params)
-    sql = "SELECT id, dup_count FROM (" + _unique_jobs(clauses) + ")"
-    if outer:
-        sql += " WHERE " + " AND ".join(outer)
-    sql += _job_order(sort) + " LIMIT ? OFFSET ?"
-    with connect() as con:
-        picked = con.execute(
-            sql, (tenancy.user_id(), *filters, *outer_params, limit, offset)
-        ).fetchall()
-        ids = [row["id"] for row in picked]
-        if not ids:
-            return []
-        rows = con.execute(
-            "SELECT * FROM ("
-            + _job_select()
-            + ") WHERE id IN ("
-            + ",".join("?" for _ in ids)
-            + ")",
-            (tenancy.user_id(), *ids),
-        ).fetchall()
-    by_id = {row["id"]: {**dict(row), "dup_count": 1} for row in rows}
-    for row in picked:
-        if row["id"] in by_id:
-            by_id[row["id"]]["dup_count"] = row["dup_count"]
-    return [by_id[job_id] for job_id in ids if job_id in by_id]
+    from .catalogue import selection
+
+    with selection(query_text, source, include_stale, list_filters) as selected:
+        return selected.page(limit, offset, status, sort, within_travel, only_unvoted)
 
 
 def cached_recommendations(ids: list[int]) -> list[sqlite3.Row]:
@@ -304,36 +263,46 @@ def cached_recommendations(ids: list[int]) -> list[sqlite3.Row]:
     clauses, params = _job_filters("new", only_unvoted=True)
     far, minutes = _too_far(None)
     clauses.extend(["NOT " + far, "id IN (SELECT value FROM json_each(?))"])
-    sql = "SELECT * FROM (" + _job_select() + ") WHERE " + " AND ".join(clauses)
+    sql = "SELECT * FROM (" + _job_select(check_travel=True) + ") WHERE " + " AND ".join(clauses)
     with connect() as con:
-        rows = con.execute(sql, (tenancy.user_id(), *params, *minutes, json.dumps(ids)))
+        rows = con.execute(sql, (_travel_home_key(), tenancy.user_id(), *params, *minutes, json.dumps(ids)))
         by_id = {row["id"]: row for row in rows}
     return [by_id[i] for i in ids if isinstance(i, int) and i in by_id]
 
 
-def count_catalogue(preferences: dict, preview: Callable[[JobRow], bool]) -> int:
-    """Stream only the unjudged vacancies that represent their duplicates on the list."""
+def count_catalogue(preferences: dict, preview: Callable[[JobRow], bool] | None = None) -> int:
+    """Count in SQLite unless proposed choices require additional checks on the folded rows."""
     clauses, params = _job_filters(preferences=preferences)
     ids = "SELECT id FROM (" + _unique_jobs(clauses) + ") WHERE status='new' AND COALESCE(vote,0)=0"
-    sql = "SELECT * FROM (" + _job_select() + ") WHERE id IN (" + ids + ")"
     owner = tenancy.user_id()
+    home = preferences.get("home") or {}
+    key = _travel_home_key(home)
     with connect() as con:
-        rows = con.execute(sql, (owner, owner, *params))
+        if preview is None:
+            return con.execute("SELECT COUNT(*) FROM (" + ids + ")", (key, owner, *params)).fetchone()[0]
+        # Only unlocated or changed vacancies need the original text to estimate travel.
+        fields = "title,search_text,company,hours,content_hash,location,typed_signals,signals_key"
+        if home.get("lat") or home.get("lon"):
+            fields += ",lat,lon,travel_json,travel_key,CASE WHEN travel_json IS NULL THEN description END AS description"
+        sql = f"SELECT {fields} FROM ({_job_select(check_travel=True)}) WHERE id IN ({ids})"
+        rows = con.execute(sql, (key, owner, key, owner, *params))
         return sum(1 for job in rows if preview(job))
 
 
-def jobs_missing_travel(home_key: str, limit: int | None = None) -> list:
+def jobs_missing_travel(home_key: str, limit: int | None = None, *, after: int | None = None) -> list:
     """Jobs whose stored travel estimate belongs to another home or vacancy version.
 
-    With a limit, the best-ranked first: those are the ones a list shows."""
+    A page wants the highest ranks. A worker uses an ID cursor over bounded batches."""
+    by_id = after is not None
     with connect() as con:
         return con.execute(
             "SELECT j.id,j.location,j.lat,j.lon,j.description,j.title,j.content_hash FROM jobs j "
             "LEFT JOIN job_states s ON s.job_id=j.id AND s.owner=? "
-            "WHERE s.travel_key IS NULL OR s.travel_key <> "
-            f"{TRAVEL_KEY_SQL}"
-            + (" ORDER BY COALESCE(s.rank_score,-1) DESC, j.id DESC LIMIT ?" if limit else ""),
-            (tenancy.user_id(), home_key, *([limit] if limit else [])),
+            "WHERE (j.source_id IS NULL OR j.source_id NOT LIKE 'import:%' OR j.source_id=?) "
+            f"AND (s.travel_key IS NULL OR s.travel_key <> {TRAVEL_KEY_SQL})"
+            + (" AND j.id > ? ORDER BY j.id" if by_id else " ORDER BY COALESCE(s.rank_score,-1) DESC, j.id DESC")
+            + (" LIMIT ?" if limit else ""),
+            (tenancy.user_id(), import_source(), home_key, *([after] if by_id else []), *([limit] if limit else [])),
         ).fetchall()
 
 
@@ -386,7 +355,10 @@ def count_jobs() -> dict:
 def has_jobs() -> bool:
     """Whether there is anything at all, without counting it."""
     with connect() as con:
-        return con.execute("SELECT EXISTS (SELECT 1 FROM jobs) AS found").fetchone()["found"] == 1
+        return bool(con.execute(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)",
+            (import_source(),),
+        ).fetchone()[0])
 
 
 def count_jobs_by_source() -> dict[str, int]:

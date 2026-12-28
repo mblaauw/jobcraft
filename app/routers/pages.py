@@ -15,6 +15,7 @@ from fastapi.responses import (
 )
 
 from .. import (
+    ai_budget,
     applications,
     auth,
     config,
@@ -198,8 +199,8 @@ def admin_page(request: Request):
     today_row = next((row for row in overview["days"] if row["day"] == today), {"tokens": 0, "cost": 0.0})
     # Both limits hold per account and the token limit leaves Jev out: measure them that way.
     per_owner = store.usage_today_per_owner()
-    token_limit = int(os.environ.get("AI_DAILY_TOKEN_LIMIT", "500000") or 0)
-    jev_limit = int(os.environ.get("SYSTEMONE_DAILY_LIMIT", "80") or 0)
+    token_limit = ai_budget.display_limits().tokens
+    jev_limit = ai_budget.display_limits().decisions
     busiest = max((row["tokens"] for row in per_owner), default=0)
     # Matching leaves max(0, limit - calls): a limit of 0 or less stops Jev for every account.
     if jev_limit <= 0:
@@ -211,7 +212,7 @@ def admin_page(request: Request):
         "token_limit": token_limit,
         "share": round(busiest / token_limit * 100) if token_limit else 0,
         "priced": any(row["cost"] for row in overview["kinds"]),
-        # Gateways that report no price book $0; say so rather than show a total that looks complete.
+        "held": sum(row["held"] for row in overview["kinds"]),
         "unpriced": any(row["unpriced"] for row in overview["kinds"]),
         "cost_today": float(today_row["cost"]),
         "cost_period": sum(float(row["cost"]) for row in overview["days"]),
@@ -238,9 +239,9 @@ def admin_settings(request: Request):
             "schedule_last_fire": store.meta_get("scheduler_last_fire"),
             "smtp": bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM")),
             "digest_time": os.environ.get("DIGEST_TIME", "08:30"),
-            "token_limit": int(os.environ.get("AI_DAILY_TOKEN_LIMIT", "500000") or 0),
-            "budget": float(os.environ.get("MATCH_DAILY_BUDGET_USD", "0.50") or 0),
-            "jev_limit": int(os.environ.get("SYSTEMONE_DAILY_LIMIT", "80") or 0),
+            "token_limit": ai_budget.display_limits().tokens,
+            "budget": ai_budget.display_limits().money / ai_budget.DENOMINATOR,
+            "jev_limit": ai_budget.display_limits().decisions,
             "ai_log_days": int(os.environ.get("AI_LOG_DAYS", "30") or 30),
             "auth_log_days": store.auth_events.retention_days(),
             "paths": {

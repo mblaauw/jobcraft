@@ -64,11 +64,8 @@ def role_reasoning(role: str) -> str:
 
 
 def workspace_dir() -> Path:
-    return (
-        DATA_DIR
-        if tenancy.user_id() == tenancy.LEGACY_ID
-        else DATA_DIR / "users" / tenancy.user_id()
-    )
+    owner = tenancy.user_id()
+    return DATA_DIR if owner == tenancy.LEGACY_ID else DATA_DIR / "users" / owner
 
 
 def profile_dir() -> Path:

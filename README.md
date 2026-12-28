@@ -9,8 +9,8 @@ The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own
 | Paste a vacancy, edit a profile, filter, vote and manage the board | Local files and SQLite |
 | Scheduled collection and reading employer pages | Network access to configured sites |
 | Similarity ranking | Optional local embedding model, bundled with the image |
-| Quick assessment | Configured System One endpoint and key |
-| Interview, CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider |
+| Quick assessment | System One endpoint, key and verified cost ceiling |
+| Interview, CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider with verified cost and token ceilings |
 | PDF conversion | LibreOffice, bundled with the image |
 | Optional email | Configured SMTP server |
 
@@ -160,14 +160,51 @@ A paid verdict key covers prompt version, public profile, relevant preferences,
 vacancy content, employer, hours and travel inputs. Votes stay outside the key.
 Older keys can require a new assessment during ordinary matching.
 
-The daily cost and token settings stop further matching calls once recorded
-usage reaches the threshold. They are soft limits. A final request and calls
-already in flight can exceed them. Use a provider spending limit for a hard cap.
+### Spending limits
+
+Before enabling AI, set the same limits on the web process and worker. Missing or
+invalid ceilings disable the affected provider. Local filters, voting, editing and
+the application board work without either provider.
+
+| Setting | Meaning per account, UTC admission day |
+| --- | --- |
+| `MATCH_DAILY_BUDGET_USD` | Shared by both providers across all features. Default $0.50. Zero permits only verified free calls. |
+| `AI_DAILY_TOKEN_LIMIT` | LLM input and output combined. Default 500,000. Zero disables this daily token check. |
+| `SYSTEMONE_DAILY_LIMIT` | System One attempts. Default 80. Zero stops them. |
+| `LLM_MAX_CALL_USD`, `SYSTEMONE_MAX_CALL_USD` | Guaranteed maximum billed USD per HTTP attempt for each provider, including fees. Use zero only for guaranteed free service. |
+| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. |
+
+Use upstream limits that cover every model available to administrators. The LLM
+client also sends the token ceiling as an output bound. This alone cannot bound
+the whole request. Leave the provider disabled if you cannot verify its maxima.
+Use a provider account limit for the invoice, especially with other consumers.
+
+Every attempt, including a retry, fallback or admin probe, reserves its maximum
+in SQLite before sending. Concurrent processes share the ledger. A final response
+can return unused headroom separately for cost and tokens. Missing usage retains
+the unknown amount. Timeouts, crashes and interrupted streams leave the maximum
+counted for that day. Conflicting stream reports also retain the maximum.
+Admin totals include these holds. A reported overrun records
+the charge and blocks further calls for that account for the day. Check the
+provider contract before resuming. Old records may omit unknown charges. For an
+upgrade, drain old workers and start both roles on a fresh UTC day.
+
+### Measuring catalogue performance
+
+Run `uv run python scripts/bench_vote.py --jobs 10000 --repeat 4` for a disposable
+offline catalogue. Run each size in a fresh process. The web pass ranks up to 400
+jobs and queues the rest. The full pass measures all rows separately. Peak RSS
+includes fixture creation, the test client and prior operations in the process.
+See [the implementation plan](plan.md) for the comparison and regression checks.
+
+### Evaluating usefulness
 
 Use the quality report to compare recorded pre-vote scores with human answers.
 The newest-first, rules-only and full rankings use the same dated daily sample.
 The daily round selects informative jobs. Its results cannot establish a benefit
 for all vacancies. Old decisions without baselines are excluded from this comparison.
+Use the [offline shortlist study](docs/shortlist-evaluation.md) for a blinded,
+consent-based comparison on a frozen pool.
 
 ```sh
 uv run python scripts/matching_quality.py              # legacy account

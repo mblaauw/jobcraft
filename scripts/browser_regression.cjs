@@ -12,23 +12,24 @@ const axe = require("axe-core");
 
 const seed = `
 import socket, uvicorn
-from app import applications, profile, store
+from app import applications, profile, store, tenancy
 from app.util import now_local
 
-profile.ensure_dirs()
-store.init_db()
-store.meta_set("start_finished_at", "2026-01-01")
-profile.write_profile("## Over mij\\nPlanner", "browser")
-for n, status in enumerate(["new"] * 8 + ["saved", "interview", "rejected", "ignored", "offer"]):
-    title = f"Planner {n}"
-    job, _ = store.upsert_job(dict(source_id="test", url=f"https://example.test/{n}",
-        title=title, company=f"Testbedrijf {n}", location="Utrecht", hours="24 uur",
-        description="Plan de dag en begeleid het team. " * 25, content_hash=title))
-    store.set_rank_scores({job: 90 - n})
-    if status != "new":
-        store.update_job_status(job, status)
-    if status == "saved":
-        applications.save_details(job, now_local().date().isoformat(), "", status)
+with tenancy.legacy_scope():
+    profile.ensure_dirs()
+    store.init_db()
+    store.meta_set("start_finished_at", "2026-01-01")
+    profile.write_profile("## Over mij\\nPlanner", "browser")
+    for n, status in enumerate(["new"] * 8 + ["saved", "interview", "rejected", "ignored", "offer"]):
+        title = f"Planner {n}"
+        job, _ = store.upsert_job(dict(source_id="test", url=f"https://example.test/{n}",
+            title=title, company=f"Testbedrijf {n}", location="Utrecht", hours="24 uur",
+            description="Plan de dag en begeleid het team. " * 25, content_hash=title))
+        store.set_rank_scores({job: 90 - n})
+        if status != "new":
+            store.update_job_status(job, status)
+        if status == "saved":
+            applications.save_details(job, now_local().date().isoformat(), "", status)
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config("app.main:app", log_level="error"))
@@ -135,6 +136,47 @@ async function check(browser, baseURL, password) {
   await page.locator('.detail-back a[href="/#vijf"]').press("Enter");
   await page.waitForURL("**/#vijf");
   await page.locator("#vijf").waitFor();
+  // Profile and onboarding share the counter. Only onboarding has travel inputs.
+  await visit("/profile?tab=zoek");
+  const requested = [];
+  let release;
+  const stalled = new Promise(resolve => { release = resolve; });
+  const countPath = "**/start/keuzes/teller";
+  await page.route(countPath, async route => {
+    requested.push(new URLSearchParams(route.request().postData()).get("roles"));
+    if (requested.length === 1) await stalled;
+    await route.fulfill({ json: { count: requested.length, place_known: true } });
+  });
+  const firstCount = page.waitForRequest(r => r.url().endsWith("/teller"));
+  await page.fill("#wish-roles", "Planner");
+  await firstCount;
+  await page.fill("#wish-roles", "Analist");
+  await page.waitForTimeout(425);  // past the debounce, with the first request still open
+  await page.fill("#wish-roles", "Adviseur");
+  await page.waitForTimeout(425);
+  assert.deepEqual(requested, ["Planner"]);
+  release();
+  await page.waitForFunction(() => document.querySelector("#start-count").textContent === "2");
+  assert.deepEqual(requested, ["Planner", "Adviseur"]);
+  // An unresponsive preview must eventually yield to the latest edit.
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith("/teller")) return fetch(url, options);
+      window.fetch = fetch;
+      window.countStalled = true;
+      return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("timeout")));
+      });
+    };
+  });
+  await page.fill("#wish-roles", "Analist");
+  await page.waitForFunction(() => window.countStalled);
+  await page.fill("#wish-roles", "Beheerder");
+  await page.waitForFunction(() => document.querySelector("#start-count").textContent === "3",
+    null, { timeout: 15000 });  // allow the application's 10-second timeout to fire
+  assert.deepEqual(requested, ["Planner", "Adviseur", "Beheerder"]);
+  await page.unroute(countPath);
   await visit("/start/keuzes");
   await page.route("**/start/keuzes/teller", route => route.fulfill({ status: 503 }));
   await page.fill("#choice-roles", "Analist");

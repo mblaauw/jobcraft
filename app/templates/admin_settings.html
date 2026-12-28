@@ -46,7 +46,7 @@
     <div class="setting-body">
       <dl class="stats">
         <div><dt>Tokens per account per dag</dt><dd>{% if token_limit %}{{ ui.number(token_limit) }}{% else %}geen{% endif %}</dd></div>
-        <div><dt>Dollars per account per dag</dt><dd>{% if budget %}${{ "%.2f" | format(budget) }}{% else %}geen{% endif %}</dd></div>
+        <div><dt>Dollars per account per dag</dt><dd>${{ budget }}</dd></div>
         <div><dt>Snelle beoordelingen per dag</dt><dd>{{ ui.number(jev_limit) }}</dd></div>
       </dl>
     </div>

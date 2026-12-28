@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import memory, store, tenancy
+from .contracts import ClaimedTask
 
 LLM_KINDS = ("match", "consolidate", "document")
 # Whole rounds that are safe to start over, so a restart puts them back in the queue once.
@@ -82,7 +83,7 @@ def _follow_up(con: sqlite3.Connection, task_id: int) -> None:
     )
 
 
-def claim_next() -> dict | None:
+def claim_next() -> ClaimedTask | None:
     with store.connect() as con:
         row = con.execute(
             "UPDATE tasks SET status='running', started_at=?, heartbeat_at=?, "
@@ -236,7 +237,7 @@ def latest(kind: str, *, owner: str | None = None, key: str | None = None) -> di
     return dict(row) if row else None
 
 
-type Handler = Callable[[dict], dict | Failed | None]
+type Handler = Callable[[ClaimedTask], dict | Failed | None]
 _HANDLERS: dict[str, Handler] = {}
 _STOP = threading.Event()
 _WORKERS: list[threading.Thread] = []

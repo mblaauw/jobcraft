@@ -23,6 +23,7 @@ from app import (
     profile,
     profile_check,
     store,
+    tenancy,
 )
 
 
@@ -83,7 +84,7 @@ def test_processes_contending_for_same_number_publish_distinct_documents(tmp_pat
     script = """
 import sys, time
 from pathlib import Path
-from app import store, docs, document_pipeline
+from app import store, docs, document_pipeline, tenancy
 root, marker = Path(sys.argv[1]), sys.argv[2]
 original = docs._next_document_version
 def overlap(*args):
@@ -96,8 +97,9 @@ def overlap(*args):
     raise RuntimeError("writers failed to overlap")
 docs._next_document_version = overlap
 docs.convert_pdf = lambda path: None
-document_pipeline.save_version(dict(store.get_job(int(sys.argv[3]))), "motivatie",
-    {"salutation": "Beste lezer,", "paragraphs": ["Unieke versie " + marker, "Groet."]})
+with tenancy.legacy_scope():
+    document_pipeline.save_version(dict(store.get_job(int(sys.argv[3]))), "motivatie",
+        {"salutation": "Beste lezer,", "paragraphs": ["Unieke versie " + marker, "Groet."]})
 """
     env = {**os.environ, "APP_DATA_DIR": str(config.DATA_DIR), "APP_RUNTIME_DIR": str(config.RUNTIME_DIR),
            "APP_SEED_DIR": str(config.SEED_DIR)}
@@ -323,7 +325,7 @@ def test_parallel_same_section_edits_preserve_the_first_winner():
         return language
 
     with ThreadPoolExecutor(2) as pool:
-        results = list(pool.map(edit, ("Duits", "Frans")))
+        results = list(pool.map(tenancy.capture(edit), ("Duits", "Frans")))
     assert [result for result in results if result] == cv_model.load()["languages"]
 
 

@@ -15,8 +15,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from . import application_plan, config, profile, store, tasks, tenancy, vacancy_text
-from .ai_budget import budget_reached
+from . import application_plan, config, profile, runtime, store, tasks, tenancy, vacancy_text
+from .ai_budget import budget_reached, display_limits
 from .document_content import _numbers
 from .runtime import get_manager
 
@@ -93,13 +93,13 @@ def _save(content_hash: str, reading: dict) -> None:
 
 def _room_left() -> bool:
     """Tidy text may never use up the budget a CV or letter needs later that day."""
-    limit = int(os.environ.get("AI_DAILY_TOKEN_LIMIT", "500000") or 0)
+    limit = display_limits().tokens
     return not budget_reached() and (limit <= 0 or store.daily_usage_tokens() < limit * READING_SHARE)
 
 
 def worth_reading(job) -> bool:
     return bool(
-        config.LLM_API_KEY
+        getattr(runtime.manager, "client", None) is not None
         and (job["content_hash"] or "").isalnum()
         and len(job["description"] or "") >= _TOO_SHORT
         and load(job) is None

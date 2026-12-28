@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from . import ai_budget
+
 log = logging.getLogger("jobcraft.llm")
 
 # How hard a model may think before it answers. Reasoning models think by default, which on a
@@ -59,26 +61,6 @@ class Completion:
     parsed: Any | None = None
 
 
-def _usage(payload: dict, model: str) -> dict[str, Any]:
-    raw = payload.get("usage") or {}
-    input_tokens = int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0)
-    output_tokens = int(raw.get("completion_tokens") or raw.get("output_tokens") or 0)
-    cost = raw.get("cost_usd")
-    if cost is None:
-        slug = model.replace("/", "-").replace(".", "-").upper()
-        try:
-            price_in = float(os.environ.get(f"LLM_PRICE_{slug}_IN", "0") or 0)
-            price_out = float(os.environ.get(f"LLM_PRICE_{slug}_OUT", "0") or 0)
-        except ValueError:
-            price_in = price_out = 0.0
-        cost = (input_tokens * price_in + output_tokens * price_out) / 1_000_000
-    return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cost_usd": float(cost or 0.0),
-    }
-
-
 class OpenAICompatClient:
     def _session_headers(self, session_key: str | None) -> dict:
         # Only the OpenCode gateway uses this; other providers need not see session keys.
@@ -120,6 +102,7 @@ class OpenAICompatClient:
         model: str | None = None,
         session_key: str | None = None,
         reasoning: str | None = None,
+        agent: str = "llm",
     ) -> Iterator[dict[str, Any]]:
         body: dict[str, Any] = {
             "model": model or self.model,
@@ -130,6 +113,11 @@ class OpenAICompatClient:
         if (body["model"], reasoning) not in self._refused:
             body.update(reasoning_body(reasoning))
         headers = self._session_headers(session_key)
+        reservation = ai_budget.reserve(agent)
+        body["max_tokens"] = reservation.maximum.tokens
+        raw = None
+        finished = False
+        conflicting = False
         with self._client.stream(
             "POST", "/chat/completions", json=body, headers=headers
         ) as response:
@@ -147,19 +135,27 @@ class OpenAICompatClient:
                     continue
                 payload_text = text[5:].strip()
                 if payload_text == "[DONE]":
+                    finished = True
                     break
                 try:
                     payload = json.loads(payload_text)
                 except json.JSONDecodeError:
                     continue
-                if payload.get("usage"):
-                    yield {"type": "usage", "usage": _usage(payload, body["model"])}
+                usage = payload.get("usage")
+                if usage:
+                    if isinstance(usage, dict):
+                        reservation.check_progress(usage)
+                    # Multiple differing reports might be deltas. Only refund on an unambiguous final bill.
+                    if raw is not None and usage != raw:
+                        conflicting = True
+                    raw = usage
                 choices = payload.get("choices") or []
                 if not choices:
                     continue
                 delta = (choices[0].get("delta") or {}).get("content")
                 if delta:
                     yield {"type": "token", "text": delta}
+        yield {"type": "usage", "usage": reservation.settle(raw, complete=finished and not conflicting)}
 
     def complete(
         self,
@@ -169,6 +165,7 @@ class OpenAICompatClient:
         schema: dict | None = None,
         session_key: str | None = None,
         reasoning: str | None = None,
+        agent: str = "llm",
     ) -> Completion:
         extra = {} if (model or self.model, reasoning) in self._refused else reasoning_body(reasoning)
         body: dict[str, Any] = {
@@ -184,6 +181,8 @@ class OpenAICompatClient:
         headers = self._session_headers(session_key)
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            reservation = ai_budget.reserve(agent)
+            body["max_tokens"] = reservation.maximum.tokens
             try:
                 response = self._client.post("/chat/completions", json=body, headers=headers)
             except httpx.HTTPError as exc:
@@ -204,20 +203,21 @@ class OpenAICompatClient:
                     # A model that does not take this reasoning setting answers without it,
                     # rather than failing someone's verdict or letter over a tuning knob.
                     log.warning("model %s refused reasoning=%s; asking again without it", body["model"], reasoning)
-                    completion = self.complete(messages, model=model, schema=schema, session_key=session_key)
+                    completion = self.complete(messages, model=model, schema=schema, session_key=session_key, agent=agent)
                     self._refused.add((body["model"], str(reasoning)))  # it was the setting: skip it next time
                     return completion
                 elif response.status_code >= 400:
                     raise LLMError(f"LLM-provider HTTP {response.status_code}")
                 else:
                     payload = response.json()
+                    usage = reservation.settle(payload.get("usage"))
                     choices = payload.get("choices") or []
                     if not choices:
                         raise LLMError("LLM response has no choices")
                     text = (choices[0].get("message") or {}).get("content") or ""
                     return Completion(
                         text=text,
-                        usage=_usage(payload, body["model"]),
+                        usage=usage,
                         model=body["model"],
                     )
             if attempt < self.max_retries:

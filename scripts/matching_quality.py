@@ -168,33 +168,33 @@ def judged_report(owner: str, digest: str | None = None, signal_digest: str | No
     with tenancy.scope({"id": owner}):
         digest = digest or current_digest()
         signal_digest = signal_digest or systemone.signals_digest()
-    statuses = (*POSITIVE_STATUSES, "ignored")
-    with store.connect() as con:
-        rows = con.execute(
-            f"SELECT vote, status, {store.jobs.ASSESSMENT_COLUMNS} FROM ("
-            + store.jobs._job_select(owner)
-            + ") WHERE vote != 0 OR status IN (" + ",".join("?" for _ in statuses) + ")",
-            (owner, *statuses),
-        ).fetchall()
-        ranked = con.execute(
-            "SELECT id FROM (" + store.jobs._job_select(owner) + ") WHERE rank_score IS NOT NULL "
-            "ORDER BY rank_score DESC LIMIT 10",
-            (owner,),
-        ).fetchall()
-        reasons = con.execute(
-            "SELECT value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'", (owner,)
-        ).fetchall()
-    judged = []
-    for stored in rows:
-        row = freshness.for_display(stored, digest, signal_digest)
-        signals = _object(row["typed_signals"])
-        judged.append({
-            "id": row["id"],
-            "good": row["vote"] > 0 or row["status"] in POSITIVE_STATUSES,
-            "matcher": row["match_score"],
-            "jev": signals.get("fit"),
-            "sure": signals.get("fit") is not None and not signals.get("escalate", True),
-        })
+        statuses = (*POSITIVE_STATUSES, "ignored")
+        with store.connect() as con:
+            rows = con.execute(
+                f"SELECT vote, status, {store.jobs.ASSESSMENT_COLUMNS} FROM ("
+                + store.jobs._job_select(owner)
+                + ") WHERE vote != 0 OR status IN (" + ",".join("?" for _ in statuses) + ")",
+                (owner, *statuses),
+            ).fetchall()
+            ranked = con.execute(
+                "SELECT id FROM (" + store.jobs._job_select(owner) + ") WHERE rank_score IS NOT NULL "
+                "ORDER BY rank_score DESC LIMIT 10",
+                (owner,),
+            ).fetchall()
+            reasons = con.execute(
+                "SELECT value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'", (owner,)
+            ).fetchall()
+        judged = []
+        for stored in rows:
+            row = freshness.for_display(stored, digest, signal_digest)
+            signals = _object(row["typed_signals"])
+            judged.append({
+                "id": row["id"],
+                "good": row["vote"] > 0 or row["status"] in POSITIVE_STATUSES,
+                "matcher": row["match_score"],
+                "jev": signals.get("fit"),
+                "sure": signals.get("fit") is not None and not signals.get("escalate", True),
+            })
     good = sum(row["good"] for row in judged)
     print(f"\njudged by the person: {len(judged)} ({good} good, {len(judged) - good} not)")
     if len(judged) < ENOUGH or good < ENOUGH_GOOD:

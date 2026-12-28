@@ -22,8 +22,13 @@
     </ul>
     <a id="detail-jump" class="small" href="#detail-text-title">Ga naar de vacaturetekst</a>
     {% if facts %}<ul class="traits">{% for fact in facts %}<li class="chip chip-lime">{{ fact }}</li>{% endfor %}</ul>{% endif %}
-    {# Only web links: a source that sends javascript: or data: gets no link at all. #}
-    {% if 'import.jobcraft.invalid' not in job['url'] and (job['url'] or '').lower().startswith(('http://', 'https://')) %}<a id="detail-original" class="small" href="{{ job['url'] }}" target="_blank" rel="noopener">Bekijk de originele vacature {{ ui.icon('external-link', 'icon-sm') }}</a>{% endif %}
+    {% if original %}<a id="detail-original" class="small" href="{{ original.url }}" target="_blank" rel="noopener noreferrer">Bekijk de originele vacature {{ ui.icon('external-link', 'icon-sm') }}</a>{% endif %}
+    {% if alternatives %}
+    <details class="small">
+      <summary>Deze vacature op andere sites ({{ alternatives|length }})</summary>
+      <ul>{% for link in alternatives %}<li><a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">Bekijk op {{ link.host }} {{ ui.icon('external-link', 'icon-sm') }}</a></li>{% endfor %}</ul>
+    </details>
+    {% endif %}
   </div>
   {% include "_detail_stamp.html" %}
 </header>
@@ -84,6 +89,14 @@
 
   <section class="panel job-text" data-detail-section="text" aria-labelledby="detail-text-title">
     <h2 id="detail-text-title" tabindex="-1">De vacature</h2>
+    {% set characters = (job.description or '')|trim|length %}
+    <p class="small muted" data-extraction-evidence>
+      {% if not characters %}Geen vacaturetekst beschikbaar.
+      {% else %}{{ 'Zelf toegevoegd' if (job.source_id or '').startswith('import:') else 'Opgehaald' }} · {{ characters }} {{ 'teken' if characters == 1 else 'tekens' }}.
+      {% if characters < 500 %}De tekst is kort en kan onvolledig zijn.{% endif %}{% endif %}
+      {% if missing_fields %}Niet herkend: {{ missing_fields|join(', ') }}.{% endif %}
+      {% if original and characters < 500 %}Controleer de gegevens op {{ original.host }}.{% endif %}
+    </p>
     {{ vacancy_ui.body(job, vacancy) }}
   </section>
 

@@ -25,6 +25,7 @@ from . import (
     sources,
     store,
     tasks,
+    tenancy,
 )
 
 log = logging.getLogger("jobcraft")
@@ -46,7 +47,7 @@ def services(role: str) -> Iterator[None]:
     """Start what this role owns. Only a role with the worker runs or resets background work."""
     global manager
     background = role != "web"
-    with runtime_lock.exclusive_data_dir(config.DATA_DIR, role):
+    with tenancy.scope(None), runtime_lock.exclusive_data_dir(config.DATA_DIR, role):
         manager = None
         try:
             source_http.STOPPING.clear()
@@ -55,15 +56,16 @@ def services(role: str) -> Iterator[None]:
                 if store.load_token_df() is None:
                     feedback.refresh_document_frequency()
                 auth.init_auth()
-                profile.ensure_dirs()
-                interview_state.ensure_state()
                 sources.ensure_sources_file()
                 store.sync_sources(sources.load_sources())
-                try:
-                    if not docs.CV_TEMPLATE.exists():
-                        docs.ensure_templates()
-                except Exception as exc:
-                    log.warning("document templates unavailable: %s", exc)
+                with tenancy.legacy_scope():
+                    profile.ensure_dirs()
+                    interview_state.ensure_state()
+                    try:
+                        if not docs.CV_TEMPLATE.exists():
+                            docs.ensure_templates()
+                    except Exception as exc:
+                        log.warning("document templates unavailable: %s", exc)
             logging.getLogger("httpx").setLevel(logging.WARNING)
             if background:
                 store.recover_interrupted_work()
@@ -71,10 +73,8 @@ def services(role: str) -> Iterator[None]:
             if not config.APP_SKIP_LLM:
                 manager = llm.ServerManager()
                 manager.start()
-                if manager.client is None:
-                    log.warning("LLM features disabled: set LLM_BASE_URL and LLM_API_KEY.")
-                else:
-                    log.info("LLM client ready for %s", manager.base_url)
+                if manager.client is not None:
+                    log.info("LLM client ready")
             if background:
                 tasks.start_workers(
                     int(os.environ.get("TASK_WORKERS", "4")), resolve_owner=_resolve_task_owner

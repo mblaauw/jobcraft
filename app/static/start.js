@@ -8,11 +8,21 @@
   const appRoot = new URL(document.querySelector('link[href*="static/app.css"]').href).pathname.split("static/")[0];
   let timer = null;
   let latest = 0;
+  let active = false;
+  let queued = 0;
 
   async function refresh(ticket) {
+    if (active) {
+      queued = ticket;
+      return;
+    }
+    active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
       const response = await fetch(appRoot + "start/keuzes/teller", {
         method: "POST",
+        signal: controller.signal,
         body: new URLSearchParams(new FormData(form)),
       });
       if (!response.ok) throw new Error("count unavailable");
@@ -26,13 +36,21 @@
       if (ticket !== latest) return;
       count.textContent = "Onbekend hoeveel";
       if (note) note.textContent = "Tellen lukt nu niet. Je kunt je keuzes wel opslaan.";
+    } finally {
+      window.clearTimeout(timeout);
+      active = false;
+      const next = queued;
+      queued = 0;
+      if (next && next === latest) refresh(next);
     }
   }
 
   function later() {
-    const salary = form.elements.salary.value;
-    document.getElementById("salary-summary").textContent = salary ? "· vanaf € " + salary : "";
-    document.getElementById("travel-summary").textContent = form.elements.minutes.value + " min";
+    const salary = form.elements.salary?.value;
+    const pay = document.getElementById("salary-summary");
+    const travel = document.getElementById("travel-summary");
+    if (pay) pay.textContent = salary ? "· vanaf € " + salary : "";
+    if (travel && form.elements.minutes) travel.textContent = form.elements.minutes.value + " min";
     window.clearTimeout(timer);
     count.textContent = "…";
     timer = window.setTimeout(refresh, 350, ++latest);

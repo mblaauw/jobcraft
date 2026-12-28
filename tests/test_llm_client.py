@@ -6,6 +6,13 @@ import pytest
 from app.llm_client import LLMAuthError, LLMError, OpenAICompatClient
 
 
+@pytest.fixture(autouse=True)
+def known_provider_caps(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALL_USD", "0.05")
+    monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "4096")
+    monkeypatch.setenv("SYSTEMONE_MAX_CALL_USD", "0.001")
+
+
 def _client(handler, *, retries=0):
     client = OpenAICompatClient(
         base_url="https://llm.example/v1",

@@ -28,6 +28,7 @@ from . import (
     store,
     tenancy,
 )
+from .ai_budget import record_result
 from .cv_templates import (  # noqa: F401
     PROFILE_HEADINGS,
     STRONG_HEADINGS,
@@ -234,14 +235,7 @@ def _next_document_version(directory: Path, kind: str, documents: list) -> int:
 
 
 def _record_generation_usage(kind: str, usage: dict) -> None:
-    store.record_usage(
-        None,
-        "documents",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent=("cv_writer" if kind == "resume" else "letter_writer"),
-    )
+    record_result(usage, "documents", "cv_writer" if kind == "resume" else "letter_writer")
 
 
 def render_cv(job, tailoring: dict, out_path: Path, *, template_bytes: bytes | None = None, contact: dict | None = None) -> None:

@@ -58,7 +58,10 @@ AUTO_PATTERN = re.compile(
 
 
 def employer_transport(text: str) -> bool:
-    for clause in re.split(r"[.!?;\n]", text.lower()):
+    text = text.lower()
+    if "auto" not in text:
+        return False
+    for clause in re.split(r"[.!?;\n]", text):
         for match in AUTO_PATTERN.finditer(clause):
             before, after = clause[: match.start()], clause[match.end() :]
             negated_before = re.search(
@@ -131,7 +134,10 @@ def fully_remote(location: str | None, text: str | None) -> bool:
     """Work that names no office to travel to: "Remote - Netherlands", or "volledig thuis"."""
     from .scoring.wishes import remote_kind
 
-    return bool(_REMOTE_PLACE.search(_norm(location))) or remote_kind((text or "").lower()) == "Volledig thuis"
+    if _REMOTE_PLACE.search(_norm(location)):
+        return True
+    lower = (text or "").lower()
+    return ("remote" in lower or "thuis" in lower) and remote_kind(lower) == "Volledig thuis"
 
 
 def reach_line(settings: dict) -> str:

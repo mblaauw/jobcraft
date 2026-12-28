@@ -14,8 +14,8 @@ log = logging.getLogger("jobcraft")
 # binds leaves the oldest live vacancies unranked and unassessed. In the worker 28,318
 # rows peak near 760 MB (2026-11-14); keep full walks out of the 768 MB web process.
 MATCHING_LIMIT = 60000
-# A pass that must run inside a web request keeps the newest this many (about 600 MB).
-WEB_WALK_LIMIT = 20000
+# First swipe only. Keep the synchronous walk as small as the list it supplies.
+WEB_WALK_LIMIT = 400
 
 
 def save_rank_markers(markers: dict[int, str]) -> None:

@@ -15,6 +15,7 @@ import secrets
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import cv_text, profile, store
+from .contracts import CvData, CvPoint, CvRole
 from .util import now_iso
 from .workspace_edits import editing
 
@@ -62,7 +63,7 @@ def _clean(items) -> list[str]:
     return [str(item).strip() for item in items or [] if str(item).strip()]
 
 
-def from_read(read: dict, source: str = "cv") -> dict:
+def from_read(read: dict, source: str = "cv") -> CvData:
     """The AI's reading, with an id on everything and a source on every point."""
     return {
         "summary": str(read.get("summary") or "").strip(),
@@ -84,7 +85,7 @@ def from_read(read: dict, source: str = "cv") -> dict:
     }
 
 
-def _stored() -> dict | None:
+def _stored() -> CvData | None:
     try:
         data = json.loads(store.meta_get(KEY) or "null")
     except ValueError:
@@ -103,7 +104,7 @@ def profile_digest() -> str:
     return digest(_profile_sections())
 
 
-def _plain_roles(text: str) -> list[dict]:
+def _plain_roles(text: str) -> list[CvRole]:
     """Free text from a replacement or restore. Never infer employers or dates."""
     roles = []
     for block in text.split("\n\n"):
@@ -121,7 +122,7 @@ def _plain_roles(text: str) -> list[dict]:
 class Snapshot(dict):
     """Keep the original section text in memory only, even when the caller edits in place."""
 
-    def __init__(self, data: dict):
+    def __init__(self, data: CvData):
         super().__init__(data)
         self.original = sections(data)
 
@@ -158,7 +159,7 @@ def digest(data: dict | None) -> str:
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def role_line(role: dict) -> str:
+def role_line(role: CvRole) -> str:
     where = ", ".join(part for part in (role.get("organisation"), role.get("place")) if part)
     head = " — ".join(part for part in (role.get("period"), role.get("title")) if part)
     return f"{head} | {where}" if where else head
@@ -181,7 +182,7 @@ def sections(data: dict) -> dict[str, str]:
 
 
 @editing()
-def save(data: dict, note: str, *, replacing: bool = False) -> None:
+def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None:
     """Store the CV and write its sections into the profile text as a new version."""
     editing = "updated_at" in data and not replacing
     previous = load()
@@ -202,11 +203,11 @@ def save(data: dict, note: str, *, replacing: bool = False) -> None:
     store.meta_set(KEY, json.dumps(data, ensure_ascii=False))
 
 
-def find_role(data: dict, role_id: str) -> dict | None:
+def find_role(data: CvData | Snapshot, role_id: str) -> CvRole | None:
     return next((role for role in data.get("roles") or [] if role["id"] == role_id), None)
 
 
-def find_point(data: dict, point_id: str) -> tuple[dict, dict] | None:
+def find_point(data: CvData | Snapshot, point_id: str) -> tuple[CvRole, CvPoint] | None:
     for role in data.get("roles") or []:
         for point in role["points"]:
             if point["id"] == point_id:
@@ -214,7 +215,7 @@ def find_point(data: dict, point_id: str) -> tuple[dict, dict] | None:
     return None
 
 
-def points_from_lines(old: list[dict], text: str) -> list[dict]:
+def points_from_lines(old: list[CvPoint], text: str) -> list[CvPoint]:
     """Edited lines keep their source when unchanged; new or changed lines are the person's own."""
     known = {point["text"]: point for point in old}
     result = []

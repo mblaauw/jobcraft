@@ -32,6 +32,7 @@ from . import (
     vacancy_reader,  # noqa: F401  (registers its task)
 )
 from .ai_budget import budget_reached as _budget_reached
+from .ai_budget import record_result
 from .llm_client import LLMAuthError, LLMRateLimited
 from .runtime import get_manager
 
@@ -112,7 +113,7 @@ def _run_match() -> tasks.Failed | None:
         summary: dict = {}
         status = "done"
         for _ in range(max(1, int(os.environ.get("MATCH_AUTO_ROUNDS", "3")))):
-            if _budget_reached():
+            if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
                 break
             current = matching.match_jobs(runtime.manager)
@@ -266,14 +267,7 @@ def _run_bootstrap() -> tasks.Failed | None:
         effective_full = full or not incremental_ready
         prompt = profile.build_consolidation_prompt(full=effective_full)
         text, usage = mgr.generate(prompt, agent=config.AGENT_WRITER)
-        store.record_usage(
-            None,
-            "consolidation",
-            int(usage.get("input_tokens") or 0),
-            int(usage.get("output_tokens") or 0),
-            float(usage.get("cost_usd") or 0.0),
-            agent="writer",
-        )
+        record_result(usage, "consolidation", "writer")
         try:
             data = profile.parse_consolidation(text)
         except Exception as exc:

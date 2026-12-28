@@ -31,7 +31,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import ai_log, profile
+from . import ai_budget, ai_log, profile
 from .scoring.digests import vacancy_inputs
 from .scoring.route import read_thresholds
 
@@ -185,7 +185,7 @@ def api_key() -> str:
 def enabled() -> bool:
     if os.environ.get("SYSTEMONE_ENABLED", "1") in {"0", "false", "no"}:
         return False
-    return bool(api_key())
+    return bool(api_key()) and ai_budget.configured(jev=True)
 
 
 def confidence_threshold() -> float:
@@ -221,16 +221,7 @@ def usage_with_cost(raw: dict | None) -> dict:
     Jev call reads `cost_usd`, so the shape is settled here and nowhere else.
     """
     usage = dict(raw or {})
-    details = usage.get("cost_details") if isinstance(usage.get("cost_details"), dict) else {}
-    for value in (usage.get("cost_usd"), usage.get("cost"), details.get("upstream_inference_cost")):
-        try:
-            cost = float(value)
-        except (TypeError, ValueError):
-            continue
-        break
-    else:
-        cost = 0.0
-    usage["cost_usd"] = cost
+    usage["cost_usd"] = (ai_budget.reported_price(usage) or 0) / ai_budget.DENOMINATOR
     return usage
 
 
@@ -250,6 +241,7 @@ def decide(
     }
     start = time.perf_counter()
     try:
+        reservation = ai_budget.reserve("jev", jev=True)
         response = httpx.post(
             endpoint(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -262,7 +254,7 @@ def decide(
     if response.status_code >= 400:
         raise SystemOneError(f"HTTP {response.status_code}: {response.text[:200]}")
     data = response.json()
-    usage = usage_with_cost(data.get("usage"))
+    usage = reservation.settle(data.get("usage"))
     ai_log.record(
         "systemone",
         str(payload["model"]),

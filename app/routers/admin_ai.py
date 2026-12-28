@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import time
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import ai_log, auth, config, model_routes, runtime, store, tenancy
+from .. import ai_budget, ai_log, auth, config, model_routes, runtime, store, tenancy
 from ..auth.users import _list_users
 from ..llm_client import LLMError
 from ..web import templates
@@ -56,11 +55,13 @@ def ai_page(request: Request):
         "admin_ai.html",
         {
             "overview": overview,
-            # Many gateways report no price: then dollars say nothing and tokens are the brake.
+            "llm_bound": ai_budget.configured(),
+            "probe_ready": ai_budget.configured() and not ai_budget.budget_reached() and bool(getattr(runtime.manager, "client", None)),
+            "jev_bound": ai_budget.configured(jev=True),
             "priced": any(row["cost"] for row in overview["kinds"]),
-            "token_limit": int(os.environ.get("AI_DAILY_TOKEN_LIMIT", "500000") or 0),
+            "token_limit": ai_budget.display_limits().tokens,
             "stages": [{"label": label, "roles": [roles[role] for role in ids]} for label, ids in model_routes.STAGES],
-            "available": model_routes.available_models(),
+            "available": model_routes.available_models() if ai_budget.configured() else [],
             "reasoning_options": model_routes.REASONING,
             "calls": ai_log.recent(150, agent=agent, owner=owner, model=model),
             "labels": {role: label for role, label, _about in model_routes.ROLES} | {"systemone": "Snelle beoordeling (Jev)"},
@@ -95,7 +96,14 @@ def test_model(role: str = Form("")):
     """One tiny call, so a typo or a closed model shows here and not on someone's application."""
     if role not in {item[0] for item in model_routes.ROLES}:
         raise HTTPException(status_code=400, detail="unknown task")
-    manager = runtime.get_manager()
+    if not ai_budget.configured() or ai_budget.budget_reached():
+        return RedirectResponse(url="/admin/ai?fout=Controleer+de+AI-limieten+voor+deze+test.", status_code=303)
+    try:
+        manager = runtime.get_manager()
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        return RedirectResponse(url="/admin/ai?fout=De+AI-dienst+is+niet+beschikbaar.", status_code=303)
     model = model_routes.model_for(role)
     started = time.monotonic()
     try:
@@ -105,7 +113,7 @@ def test_model(role: str = Form("")):
             model=model,
             ref="admin-test",
         )
-    except (LLMError, AttributeError) as exc:
+    except (LLMError, AttributeError, ai_budget.BudgetExceeded) as exc:
         return RedirectResponse(
             url=f"/admin/ai?fout={model}+werkt+niet:+{type(exc).__name__}", status_code=303
         )

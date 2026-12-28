@@ -2,11 +2,10 @@
 
 ## Active delivery checkpoint · audit remediation
 
-Approved work comes from the full audit against `cb036fd` and the request to implement it.
-Local branch `fix/audit-trust-and-usability`. Start 17:52 UTC, window through 19:22 UTC.
-Zero new spend. Synthetic data only. No schema migration, deployment, remote writes or release.
-Primary owns integration and acceptance. Bounded units are general_recovery (archives),
-general_matching (eligibility) and general_board (timeline). Review the frozen diff with explore.
+The original audit covered `cb036fd`. The first remediation pass landed locally at
+`5364216` with 1,139 tests. The follow-up on `fix/audit-trust-and-usability` starts
+with strict spending controls and catalogue performance, then closes the engineering
+items below. Synthetic data only. No paid calls, migration, deployment or release.
 
 ### Execution order and acceptance
 
@@ -74,56 +73,88 @@ back a database or regenerate old documents implicitly.
 | P1.4 and P2 | `tests/test_audit_ui.py`, `scripts/browser_regression.cjs` | Wrong focused job, dead return link, hidden controls or false claim of AI availability |
 | P1.5 | `tests/test_audit_operations.py`, `test_auth_events.py` | False success, unbound owner, dormant log retention, deletion residue or web-only readiness |
 
-### Local implementation status
+### Follow-up implementation and regression gates
 
-| Work | Implemented and exercised locally | Remaining verification |
-| --- | --- | --- |
-| P0.1–3 | Public projection before import, confirmed fields for publication, version allocation shared by worker and web, validated archive and member export | Inspect historical files separately and run the restore drill on the target filesystem before rollout |
-| P0.4–5 | Profile revisions and owner locks, plan snapshot and removal checks through publication, review bound to output text | Reviewers should check unsupported claims and names manually. No accuracy or hiring guarantee |
-| P1.1–2 | Read-only preview, shared interval filters, explicit wider search, refreshed signals and ranks, reason-specific learning, matched quality comparisons | Test accuracy on a held-out sample before changing ranking weights |
-| P1.3–4 | Milestone history, deadline-first tasks, completion and deferral, voluntary training, manual workflow | Check real applicants' ability to complete a task unaided |
-| P1.5 | Worker and failure visibility, daily checks between calls, metadata-only logs by default, inactive-account retention | Validate deployment against a fresh worker. Provider-side limits remain necessary for a hard cap |
-| P2–3 | F1–20 covered across browser and pytest cases, reduced initial form, one setup guide, documented storage and resource assumptions | Measure the effect on time to first useful shortlist and memory under load |
+1. **Spending · release gate.** Reserve maximum dollars and LLM tokens or one
+   System One attempt in a SQLite write transaction before every HTTP attempt.
+   Release the lock before network I/O. Use independent settlement for known fields,
+   retain uncertain charges and stop on provider overruns. Show pending holds in
+   admin and disable unbounded providers. See [settings and rollout](README.md#spending-limits).
+   `tests/test_strict_spend.py` covers process races, abandonment, owner and UTC
+   boundaries, precise totals, retries, fallbacks, interrupted streams, independent
+   allowances and admin probes. Provider mocks exercise the actual HTTP adapters.
+2. **Catalogue performance · interactive paths.** Share one filtered selection
+   across list controls. Fetch bodies only as needed. Keep the pre-save count
+   read-only and coalesce overlapping requests. Bound interactive ranking to 400
+   jobs and defer full ranking to the owner’s worker. Compute travel in resumable
+   batches and reuse equivalent routes. Protect selection, eligibility, missing
+   estimates, preview, foreign rows and worker completion with
+   `tests/test_catalogue_performance.py`, `tests/test_catalogue_limits.py`,
+   `tests/test_geo.py` and the browser suite. No persistent cache migration.
+3. **Source clarity.** Show safe alternate posting links within visible duplicate
+   groups. Distinguish extraction gaps such as missing text or hours from known
+   facts. Exercise absent links, conflicting evidence and visibility in
+   `tests/test_catalogue_performance.py`.
+4. **Account ownership and maintenance.** Require explicit scope for personal
+   operations. Bind startup, worker jobs and maintenance scripts to an account.
+   Check absent contexts, cross-owner access, public routes and the original
+   account in `tests/test_explicit_ownership.py`. Use typed CV, task and ranking
+   contracts at their producers and check returned fields in `tests/test_catalogue_limits.py`.
+5. **Product evidence.** The [offline study](docs/shortlist-evaluation.md)
+   freezes a single eligible pool, hides scores during review and compares first-ten
+   usefulness, exclusions, unknowns, time to three roles, claim support, correction
+   time and interview outcomes. Test consent, frozen inputs, missing observations
+   and denominators in `tests/test_shortlist_evaluation.py`. Keep weights unchanged
+   pending held-out results. Solicited votes alone cannot establish user benefit.
 
-The first full pass uncovered inconsistent provider failure counts. The second passed
-1,114 tests. Review then extended regression coverage to first and even Word page
-headers and footers, flattened privacy headings, deletion during rendering or retone,
-old tabs, short contracts, explicit hour ranges and stale rule penalties after voting.
-The third review found two more privacy cases. Word tables flatten to pipe-separated
-rows and accented letters have multiple Unicode representations. Use the same
-normalized privacy labels for both imports and test the preview and provider input.
-The third full run passed 1,132 tests. Seven new assertions failed on that tree.
-All 85 focused tests passed with the correction. Run the full gate again on the
-corrected tree. The final privacy change is self-reviewed after the three rounds.
+### Reproducible performance comparison
 
-Baseline passed 959 tests. Implementation now covers the three original release
-blockers, the two additional document gates and the interface and operational
-regressions. Local verification uses the quality gate, Chromium, a synthetic ranking
-report and the container smoke test in a separate clean directory. Keep review tied to
-the staged tree. Deploy and data migration are outside this task.
+Run the current `scripts/bench_vote.py` against each revision in a fresh process
+with `--jobs 10000 --repeat 4`. Jobs have about 2,200 characters each. List, preview
+and vote are warm medians. Travel and ranking are single passes. These are local
+synthetic observations, unsuitable as production guarantees or CI time thresholds.
 
-**Before any rollout** the operator should verify a fresh backup and restore, check
-storage for hard-link support and inspect any previously generated files that may
-contain unintended contacts. Do not silently rewrite history. New cache keys may
-cause assessments to refresh when normal paid work resumes. Daily limits use posted
-costs. For a strict cap use a provider limit or implement atomic reservations against
-known maximum charges before enabling concurrent spending.
+| Operation | Baseline 5364216 | Follow-up |
+| --- | ---: | ---: |
+| Vacancy list | 1,362 ms | 251 ms |
+| Proposed preferences, 3,000 matches on both | 1,175 ms | 364 ms |
+| Refresh travel, all jobs | 1,089 ms | 227 ms |
+| Interactive rank, 10,000 then 400 jobs | 684 ms | 86 ms |
+| Full rank, all 10,000 jobs, routing off | 685 ms | 489 ms |
+| Apply a vote | 41 ms | 38 ms |
+| Peak RSS through interactive rank | 252 MiB | 182 MiB |
+| Peak RSS including full rank | 252 MiB | 245 MiB |
 
-**Evidence still needed for product decisions** (requires consenting participants).
-Freeze one eligible pool and compare newest first, deterministic rules and full rank.
-Record the first ten picks, false exclusions including unknown terms, minutes to
-shortlist three acceptable roles, unsupported claims per draft, correction time and
-interviews per submitted application. Separate solicited daily judgements from
-unprompted actions. Report sample sizes and missing outcomes. Keep weights unchanged
-until the held-out comparison is reproducible. The synthetic gate checks calculation
-and isolation only. No user study, live scans, paid inference or deployment is implied.
+At 1,000 jobs, list time fell from 172 to 51 ms and preview from 120 to 35 ms
+with 300 matches each. Peak memory including full rank stayed near 138 MiB.
+Full ranking still scales with catalogue size. Recheck with representative workload
+and concurrent accounts before sizing a deployment.
 
-**Follow-up engineering** after measuring catalogue latency and peak memory under
-representative load. Persist parsed evidence only if profiling warrants a migration.
-Expose alternate posting links with evidence about extraction quality. Replace the
-legacy implicit scope for startup and maintenance scripts after enumerating callers.
-The queue already binds active owners explicitly. Further type conversion can proceed
-module by module while preserving the import and size guards.
+### Operational and research work outside local acceptance
+
+- Before rollout, verify a fresh backup and isolated restore on the target filesystem,
+  including hard links. Check worker readiness. Inspect historical documents for
+  unintended contacts separately. Never silently replace immutable outputs.
+- Verify provider-enforced ceilings across every enabled route and drain old workers
+  at a UTC boundary. Upgrading cannot recover unreported prior charges. Cache changes
+  can cause assessments to refresh when normal paid work resumes.
+- With consent, measure unaided task completion and run the shortlist study on a
+  held-out sample. Inspect names and unsupported claims manually. Synthetic tests
+  establish calculation and isolation only.
+
+### Review corrections
+
+The first full run passed 1,234 tests. Independent review identified missing
+provider readiness checks, partial reports hiding overruns, unchecked commutes
+in swipe queues and an unbound stale-score projection. The next run passed 1,243
+tests. The final regression cases cover a usage report arriving just before a
+stream disconnect, a second report contradicting the first and a stalled count
+followed by an edit. The browser check allows time for the request to expire.
+
+---
+
+The sections below preserve earlier project history. Their dates, open items and
+authorizations apply to those past milestones only.
 
 ## Historical checkpoint · P6
 
