@@ -51,7 +51,7 @@ sources:
   - id: greenjobs
     scope: national
     regions: []
-    name: Greenjobs.nl (Exenzo API)
+    name: Greenjobs.nl
     kind: exenzo-json
     base_url: https://greenjobs.api.exenzo.com
     path: /api/public/v1/jobs

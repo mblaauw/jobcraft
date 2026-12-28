@@ -24,6 +24,17 @@
       <p class="muted">AI is niet ingesteld. De rangschikking gebruikt je voorkeuren en stemmen. <a id="assessment-jump" href="#detail-text-title">Vergelijk zelf de vacature met je wensen.</a></p>
     {% elif verdict.failed %}
       <p class="muted">Het beoordelen lukte deze keer niet. Open de vacature morgen opnieuw, dan proberen we het nog een keer.</p>
+    {% elif route and route.outcome == 'excluded' %}
+      {# Nothing will be asked for these, so do not promise that a later visit helps. #}
+      {% if route.code == 'too_far' %}
+      <p class="muted">Deze vacature ligt buiten je reisbereik, dus een beoordeling maken we niet. Je reisbereik pas je aan bij <a href="/profile?tab=zoek">Wat ik zoek</a>.</p>
+      {% elif route.code == 'limits' %}
+      <p class="muted">Deze vacature valt buiten je wensen ({{ route.reason }}), dus een beoordeling maken we niet. Je wensen pas je aan bij <a href="/profile?tab=zoek">Wat ik zoek</a>.</p>
+      {% elif job['vote'] %}
+      <p class="muted">Je hebt zelf al gestemd. Daarom maken we voor deze vacature geen beoordeling met AI.</p>
+      {% else %}
+      <p class="muted">Je hebt deze vacature al afgehandeld. Daarom maken we er geen beoordeling met AI voor.</p>
+      {% endif %}
     {% elif route and route.outcome == 'act' %}
       {% if route.code == 'sure' and grade %}
       <p class="verdict-why">Volgens de snelle beoordeling past dit <strong>{{ grade }}</strong> bij je.{% if signals.get('grade_confidence') is not none %} Gewicht voor dit oordeel: {{ "%.0f" | format(signals.grade_confidence * 100) }}%.{% endif %} Een uitgebreide uitleg is daarom niet gemaakt.</p>

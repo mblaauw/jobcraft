@@ -130,3 +130,19 @@ def test_applications_are_counted_once_per_vacancy_not_per_click(client):  # noq
     client.post(f"/sollicitaties/{second}", data={"status": "applied"})
     client.post(f"/sollicitaties/{second}", data={"status": "applied", "note": "gebeld"})
     assert store.meta_get("counter:applications") == "2"
+
+
+def test_writing_takes_the_contact_details_shown_above_the_button_along(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    profile.write_profile(PROFILE, "test")
+    job_id = add_job()
+    _plan(job_id)
+    page = client.get(f"/jobs/{job_id}/sollicitatie?tab=plan").text
+    assert 'data-carry="contact-form"' in page and 'id="contact-form"' in page
+    url = f"/jobs/{job_id}/sollicitatie/schrijven"
+    client.post(url, data={"wat": "both", "name": "Owner", "email": "jan@voorbeeld.nl"})
+    assert not document_contact.confirmed()  # a username is not a name: nothing is saved
+    client.post(url, data={"wat": "both", "name": "Jan de Vries", "email": "jan@voorbeeld.nl"})
+    assert document_contact.for_document()["name"] == "Jan de Vries"
+    client.post(url, data={"wat": "both"})  # without the script nothing is carried or cleared
+    assert document_contact.for_document()["email"] == "jan@voorbeeld.nl"

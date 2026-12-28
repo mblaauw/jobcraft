@@ -174,6 +174,11 @@ async def write(request: Request, job_id: int):
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
+    # The page carries along the details shown above the button; complete ones count as checked,
+    # so a first CV does not come out without a name.
+    carried = {key: str(form.get(key) or "") for key in document_contact.FIELDS}
+    if "name" in form and not document_contact.missing(carried):
+        document_contact.save(carried)
     problem = await run_in_threadpool(_enqueue, job_id, kind, form)
     # The wait shows on every tab; once done, the person lands on what was written.
     tab = "plan" if problem else ("brief" if kind == "motivatie" else "cv")

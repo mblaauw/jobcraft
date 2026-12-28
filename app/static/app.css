@@ -1201,7 +1201,8 @@ details.stage > summary:hover h2 { color: var(--moss); }
 .start-overview { list-style: none; counter-reset: start; margin: 0 0 var(--sp-4); padding: 0; display: grid; gap: 14px; }
 .start-overview li { counter-increment: start; position: relative; padding-left: 40px; line-height: 1.5; }
 .start-overview li::before { content: counter(start); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--lime-soft); color: var(--ink); font-size: var(--fs-xs); font-weight: 720; }
-.start-count { position: sticky; top: 8px; z-index: 2; display: inline-flex; align-items: baseline; gap: 6px; width: fit-content; margin: 0 0 var(--sp-4); padding: 6px 14px; border-radius: var(--r-pill); background: var(--band); color: var(--on-forest); font-size: var(--fs-sm); box-shadow: var(--shadow); }
+/* Right-aligned: the choices wrap from the left, so the live count does not cover them while scrolling. */
+.start-count { position: sticky; top: 8px; z-index: 2; display: flex; align-items: baseline; gap: 6px; width: fit-content; margin: 0 0 var(--sp-4) auto; padding: 6px 14px; border-radius: var(--r-pill); background: var(--band); color: var(--on-forest); font-size: var(--fs-sm); box-shadow: var(--shadow); }
 .start-count strong { font-size: 1.15em; font-weight: 740; color: var(--lime); font-variant-numeric: tabular-nums; }
 .swipe-card { padding: var(--sp-6); }
 .swipe-card h2 { margin: 0 0 4px; font-size: var(--fs-xl); letter-spacing: -0.02em; }

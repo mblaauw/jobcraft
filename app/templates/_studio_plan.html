@@ -7,7 +7,7 @@
 <p class="banner" role="status">Na het verwijderen van een verhaal is je eerdere advies vervallen. {% if can_write %}Maak het plan opnieuw. {% endif %}Eerdere documenten blijven bewaard.</p>
 {% else %}
 {% if can_write %}
-<form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/schrijven" data-pending-form class="plan" id="plan-form">
+<form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/schrijven" data-pending-form data-carry="contact-form" class="plan" id="plan-form">
   <input type="hidden" name="plan_key" value="{{ plan_key }}">
   {% include '_csrf.html' %}
 {% else %}

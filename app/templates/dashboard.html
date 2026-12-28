@@ -69,7 +69,7 @@
   <div class="today-new">
     <section class="today-block" id="nieuw" aria-labelledby="new-title">
       <div class="panel-head">
-        <h2 id="new-title">Nieuw en kansrijk</h2>
+        <h2 id="new-title">{{ 'Nieuw en kansrijk' if has_profile else 'Nieuwe vacatures' }}</h2>
         {% if fresh %}<span class="small subtle">{{ fresh }} nieuw sinds je vorige bezoek</span>{% endif %}
       </div>
       {% if matches %}

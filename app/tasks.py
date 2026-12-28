@@ -64,7 +64,10 @@ def claim_next() -> ClaimedTask | None:
             "  SELECT 1 FROM tasks running WHERE running.kind='scan' AND running.status='running')) "
             "AND (kind NOT IN ('match','consolidate','document') OR owner IS NULL OR NOT EXISTS ("
             "  SELECT 1 FROM tasks running WHERE running.owner=t.owner "
-            "  AND running.kind IN ('match','consolidate','document') AND running.status='running')) "
+            "  AND running.kind IN ('match','consolidate','document') AND running.status='running' "
+            # Someone is watching the screen for a document; a background match round of
+            # minutes must not hold it up. Spending is reserved per attempt, so both may run.
+            "  AND NOT (t.kind='document' AND running.kind='match'))) "
             "ORDER BY id LIMIT 1) AND status='queued' RETURNING *",
             (store.now(), store.now()),
         ).fetchone()

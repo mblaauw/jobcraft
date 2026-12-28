@@ -32,6 +32,15 @@ def test_one_llm_task_per_owner_but_other_owners_run():
     assert blocked["id"] == second
 
 
+def test_a_document_someone_waits_for_does_not_queue_behind_their_match_round():
+    match = tasks.enqueue("match", owner="a", dedupe_key="match:a")
+    assert tasks.claim_next()["id"] == match
+    document = tasks.enqueue("document", owner="a", dedupe_key="doc:a")
+    tasks.enqueue("consolidate", owner="a", dedupe_key="profile:a")
+    assert tasks.claim_next()["id"] == document
+    assert tasks.claim_next() is None  # the profile is not rewritten under either of them
+
+
 def test_worker_dispatches_handler_and_records_failure():
     seen = []
 

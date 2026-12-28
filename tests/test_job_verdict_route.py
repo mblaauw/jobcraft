@@ -7,7 +7,7 @@ import json
 from test_job_verdict import VERDICT, _ai, _run
 from test_jobs_page import add_job, client  # noqa: F401
 
-from app import job_verdict, matching, ranking, store, systemone, tasks
+from app import job_verdict, judgements, matching, ranking, store, systemone, tasks
 
 SURE = {"fit": 80, "confidence": 0.9, "escalate": False}
 UNSURE = {"fit": 50, "confidence": 0.4, "escalate": True}
@@ -205,3 +205,16 @@ def test_a_vote_outside_the_last_full_pass_queues_it_and_stays_instant(client, m
     assert task["kind"] == "rerank"  # the rest follows in the worker
     ranking.after_signals(outside, SURE)  # the worker routes on the new rank next
     assert full == [1]
+
+
+def test_a_vacancy_that_gets_no_assessment_says_why_instead_of_come_back_later(client, monkeypatch):  # noqa: F811
+    _ai(monkeypatch, VERDICT)
+    voted = add_job("Planner")
+    judgements.vote_on(voted, 1)
+    page = client.get(f"/jobs/{voted}").text
+    assert tasks.latest(job_verdict.KIND, owner="legacy") is None
+    assert "Je hebt zelf al gestemd" in page and "daglimiet" not in page and "later opnieuw" not in page
+    ignored = add_job("Teamleider", 2)
+    store.update_job_status(ignored, "ignored")
+    page = client.get(f"/jobs/{ignored}").text
+    assert "al afgehandeld" in page and "daglimiet" not in page

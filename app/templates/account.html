@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>Account</h1>
-    <p class="lede">{% if seeker %}Je inloggegevens en het basis-CV waarop Jobcraft je sollicitaties bouwt.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
+    <p class="lede">{% if seeker and account.id != 'legacy' %}Je inloggegevens en het basis-CV waarop Jobcraft je sollicitaties bouwt.{% elif seeker %}Je inloggegevens, je dagelijkse mail en wat Jobcraft over je bewaart.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
   </div>
 </div>
 
