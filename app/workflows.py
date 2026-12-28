@@ -125,7 +125,7 @@ def _run_match() -> tasks.Failed | None:
             if current.get("budget_reached"):
                 status = "budget"
                 break
-            if not (current.get("matched") or current.get("signals")):
+            if current.get("incomplete_fit") or not (current.get("matched") or current.get("signals")):
                 break
         if summary:
             summary["finished_at"] = datetime.now(UTC).isoformat()
@@ -188,7 +188,7 @@ def _doc_status(job_id: int) -> dict:
         # run, and "probeer het opnieuw" would have someone start it a second time.
         owner = tenancy.user_id()
         if age > DOC_STALE_SECONDS and not tasks.waiting("document", owner, f"document:{owner}:{job_id}:"):
-            return {"state": "error", "kind": status.get("kind"), "error": "Dit duurde te lang. Probeer het opnieuw."}
+            return {"state": "error", "kind": status.get("kind"), "started_at": stamp, "error": "Dit duurde te lang. Probeer het opnieuw."}
     return status
 
 
@@ -213,7 +213,7 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
 
     try:
         if _budget_reached():
-            store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": AI_LIMIT}))
+            store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": AI_LIMIT, "started_at": started}))
             return tasks.Failed(AI_LIMIT)
         job = store.get_job(job_id)
         if not job:
@@ -263,7 +263,7 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
                 f"Probeer het opnieuw: dan schrijven we alleen nog je {names[exc.failed[0]]}."
             )
             retry = {"retry": exc.failed[0]}  # what is there is not written, and paid for, twice
-        store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, **retry}))
+        store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, "started_at": started, **retry}))
         return tasks.Failed(message, {"partial": True, **retry} if retry else None)
 
 

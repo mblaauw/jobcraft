@@ -665,7 +665,7 @@ def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # 
     _plan(job_id)
     document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
     row = store.list_documents(job_id)[0]
-    monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"plan_key": application_plan.snapshot(job_id)[1], "tone": "warmer", "toelichting": "Dit ook"})
     assert application_plan.load(job_id)["note"] == "Dit ook"
 
@@ -736,3 +736,33 @@ def test_after_a_removal_an_old_story_line_is_not_carried_over(monkeypatch):
     reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
     plan = application_plan.make(_manager([RESEARCH, reworded]), dict(store.get_job(job_id)))
     assert plan["angle"] == "b" and len(plan["strategy"]["angles"]) == 2
+
+
+def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, monkeypatch):  # noqa: F811
+    from bs4 import BeautifulSoup
+
+    from app import tasks
+
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    job_id = add_job(1)
+    profile.write_profile(PROFILE, "test")
+    _plan(job_id)
+    key = f"doc_status:{job_id}"
+    failed = {"state": "error", "kind": "both", "retry": "motivatie", "error": "brief", "started_at": "one"}
+    store.meta_set(key, json.dumps(failed))
+    url = f"/jobs/{job_id}/sollicitatie"
+    html = BeautifulSoup(client.get(url).text, "html.parser")
+    form = html.select_one("#studio-retry").find_parent("form")
+    values = {item["name"]: item["value"] for item in form.select("input")}
+    assert values["wat"] == "motivatie"
+    response = client.post(form["action"], data=values, follow_redirects=False)
+    assert "tab=brief" in response.headers["location"]
+    task = tasks.claim_next()
+    assert json.loads(task["payload_json"])["kind"] == "motivatie"
+    tasks.finish(task["id"])
+    before = application_plan.snapshot(job_id)
+    for status in [{"state": "done"}, {**failed, "started_at": "next"}]:
+        store.meta_set(key, json.dumps(status))
+        retry = client.post(form["action"], data={**values, "plan_key": before[1], "toelichting": "oud"})
+        assert "al afgehandeld" in retry.text and tasks.open_count() == 0
+        assert before == application_plan.snapshot(job_id)

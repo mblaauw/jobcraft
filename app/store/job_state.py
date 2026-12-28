@@ -46,12 +46,23 @@ def update_job_signals(
     signals_json: str,
     signals_key: str,
     confidence: float,
+    *,
+    expected_vote: int | None = None,
 ) -> None:
     with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute(
+            f"SELECT vote FROM ({_job_select()}) WHERE id=? AND {VISIBLE_SOURCE}",
+            (tenancy.user_id(), job_id, import_source()),
+        ).fetchone()
+        if row is None:
+            return
+        # A vote made during the provider call owns the new rank. Retain the answer.
+        unchanged = expected_vote is None or int(row["vote"] or 0) == expected_vote
         _set_job_state(
             con,
             job_id,
-            rank_score=rank_score,
+            **({"rank_score": rank_score} if unchanged else {}),
             typed_signals=signals_json,
             signals_key=signals_key,
             signal_confidence=confidence,

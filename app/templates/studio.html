@@ -26,7 +26,8 @@
   {% if again and has_profile and plan and can_write %}
   <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/{{ again }}" data-pending-form data-carry="plan-form" class="banner-action">
     {% include '_csrf.html' %}
-    {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ failed[0] }}">{% endif %}
+    <input type="hidden" name="retry_key" value="{{ retry_key }}">
+    {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ status.retry or failed[0] }}">{% endif %}
     <button class="button small" id="studio-retry" type="submit">Probeer opnieuw</button>
   </form>
   {% endif %}

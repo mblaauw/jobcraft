@@ -10,6 +10,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
+from ..store.ingestion import sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
@@ -137,13 +138,11 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
     # page reads over rounds (known pages are still marked as listed) and `delay` paces them.
     budget = int(source.get("detail_cap") or 0) or None
     pause = float(source.get("delay", 0.4))
-    seen: set[str] = set()
+    selected = list(dict.fromkeys(selected))[:max(0, limit)]
+    if budget and 0 < budget < len(selected):
+        offset = sitemap_offset(source["id"], len(selected), budget)
+        selected = selected[offset:] + selected[:offset]
     for url in selected:
-        if url in seen:
-            continue
-        seen.add(url)
-        if len(seen) > limit:
-            break
         if _skip_recent_detail(url, entry, summary):
             continue
         if budget is not None:

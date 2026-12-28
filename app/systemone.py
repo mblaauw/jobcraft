@@ -272,21 +272,27 @@ def _fit_scale(questions: dict | None = None) -> int:
     return max(1, len(criteria) - 1)
 
 
-def _side_certainty(fit: dict, scale: int) -> float | None:
-    """How sure Jev is whether it fits at all: "goed" versus "uitstekend" is no doubt.
-
-    The chance on the likelier side of the middle grade; without probabilities, the
-    confidence Jev gives for its single answer.
-    """
+def _number(raw, maximum: float = 1.0) -> float | None:
+    """A missing or malformed answer is not a confident zero."""
+    if isinstance(raw, bool):
+        return None
     try:
-        chances = {int(grade): float(chance) for grade, chance in (fit.get("probabilities") or {}).items()}
-    except (TypeError, ValueError):
-        chances = {}
-    if chances:
-        low = sum(chance for grade, chance in chances.items() if grade * 2 < scale)
-        high = sum(chance for grade, chance in chances.items() if grade * 2 > scale)
-        return max(low, high)
-    return float(fit["confidence"]) if "confidence" in fit else None
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if 0 <= value <= maximum else None
+
+
+def _side_certainty(fit: dict, scale: int) -> float | None:
+    """Probability on the likelier side of the middle, else single-answer confidence."""
+    raw = fit.get("probabilities")
+    if isinstance(raw, dict) and raw:
+        chances = [_number(raw.get(str(i), 0)) for i in range(scale + 1)]
+        if None not in chances and 0.999 <= sum(chances) <= 1.001:
+            low = sum(chance for i, chance in enumerate(chances) if i * 2 < scale)
+            high = sum(chance for i, chance in enumerate(chances) if i * 2 > scale)
+            return min(1.0, max(low, high))
+    return _number(fit.get("confidence"))
 
 
 def fit_grade(signals: dict | None) -> str:
@@ -302,29 +308,23 @@ def fit_grade(signals: dict | None) -> str:
 
 
 def signals_from_answers(answers: dict, questions: dict | None = None) -> dict:
-    fit = answers.get("fit") or {}
-    category = answers.get("category") or {}
+    fit = answers.get("fit") if isinstance(answers.get("fit"), dict) else {}
+    category = answers.get("category") if isinstance(answers.get("category"), dict) else {}
     confidences: list[float] = []
     scale = _fit_scale(questions)
-    fit_value = None
-    if fit:
-        try:
-            fit_value = round(float(fit.get("score", 0)) / scale * 100, 1)
-        except (TypeError, ValueError):
-            fit_value = None
-        if "confidence" in fit:
-            confidences.append(float(fit["confidence"]))
-    if "confidence" in category:
-        confidences.append(float(category["confidence"]))
+    score = _number(fit.get("score"), scale)
+    fit_value = round(score / scale * 100, 1) if score is not None else None
+    for answer in (fit, category):
+        if (certainty := _number(answer.get("confidence"))) is not None:
+            confidences.append(certainty)
 
     noul: dict[str, float] = {}
     for key, answer in answers.items():
         if not isinstance(answer, dict) or answer.get("type") != "noul":
             continue
-        try:
-            probability = float(answer.get("noul", 0.5))
-        except (TypeError, ValueError):
-            probability = 0.5
+        probability = _number(answer.get("noul"))
+        if probability is None:
+            continue
         noul[key] = round(probability, 3)
         confidences.append(max(probability, 1 - probability))
 
@@ -338,12 +338,9 @@ def signals_from_answers(answers: dict, questions: dict | None = None) -> dict:
     grade_confidence = None
     if fit_value is not None and isinstance(fit.get("probabilities"), dict):
         grade = round(fit_value / 100 * scale)
-        try:
-            chance = float(fit["probabilities"][str(grade)])
-            if 0 <= chance <= 1:
-                grade_confidence = round(chance, 3)
-        except (KeyError, TypeError, ValueError):
-            pass
+        chance = _number(fit["probabilities"].get(str(grade)))
+        if chance is not None:
+            grade_confidence = round(chance, 3)
     return {
         "version": question_version(questions if questions is not None else QUESTIONS),
         "fit": fit_value,

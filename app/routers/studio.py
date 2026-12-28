@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -86,6 +87,10 @@ def _forget_failure(job_id: int, saved: str) -> None:
             store.meta_set(f"doc_status:{job_id}", "")
 
 
+def _retry_key(status: dict) -> str:
+    return hashlib.sha256(json.dumps(status, sort_keys=True).encode()).hexdigest()
+
+
 def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
     """Empty on success, otherwise what to tell the person."""
     if not ai_available():
@@ -94,11 +99,16 @@ def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
         return AI_LIMIT
     with _document_lock:
         before = _doc_status(job_id)
+        if form and "retry_key" in form and (
+            before.get("state") != "error" or form["retry_key"] != _retry_key(before)
+            or kind != (before.get("retry") or before.get("kind"))
+        ):
+            return "Deze poging is al afgehandeld. Controleer de nieuwste versie."
         if before.get("state") == "running":
             return ""
         # A rejected or duplicate request must not change the draft or reusable stories.
         if form:
-            problem = application_plan.keep_draft(job_id, form, remember=kind != "plan")
+            problem = application_plan.keep_draft(job_id, form, remember=kind in ("both", "resume", "motivatie"))
             if problem:
                 return problem
         if kind == "both" and before.get("retry") in KINDS.values():
@@ -136,6 +146,7 @@ def studio(request: Request, job_id: int):
             "has_documents": has_documents,
             "current": current,
             "status": status,
+            "retry_key": _retry_key(status),
             "running": status.get("state") == "running",
             "problem": request.query_params.get("probleem", ""),
             "saved": request.query_params.get("opgeslagen", ""),
@@ -313,9 +324,7 @@ async def retone(request: Request, job_id: int, document_id: int, tone: str = Fo
     row, meta = _document(job_id, document_id)
     if not document_pipeline.can_rewrite(meta):
         return _after(job_id, row["kind"], probleem=document_pipeline.OLD_STORY)
-    if problem := application_plan.keep_draft(job_id, await request.form()):
-        return _after(job_id, row["kind"], probleem=problem)
-    problem = await run_in_threadpool(_enqueue, job_id, f"tone:{tone}:{document_id}")
+    problem = await run_in_threadpool(_enqueue, job_id, f"tone:{tone}:{document_id}", await request.form())
     return _after(job_id, row["kind"], probleem=problem)
 
 

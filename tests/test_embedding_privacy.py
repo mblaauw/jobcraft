@@ -60,7 +60,7 @@ def test_replacing_weights_or_tokenizer_invalidates_both_caches(world, tmp_path,
     monkeypatch.setattr(job_index, "model_available", lambda: False)
     assert job_index.load() is None and taste.wish_vector(prefs) is None
     monkeypatch.setattr(job_index, "model_available", lambda: True)
-    monkeypatch.setattr(job_index, "embed", lambda texts: np.ones((len(texts), 8)))
+    monkeypatch.setattr(job_index, "embed", lambda texts, **kw: np.ones((len(texts), 8)))
     add("Adviseur", "project", 2)
     assert job_index.refresh() == 2 and job_index.load().vectors.shape == (2, 8)
     assert taste.wish_vector(prefs).shape == (8,)
@@ -90,7 +90,7 @@ def test_failed_refresh_leaves_previous_file_but_ignores_changed_or_private_rows
     with store.connect() as con:
         con.execute("UPDATE jobs SET content_hash='different' WHERE id=?", (first,))
         con.execute("UPDATE jobs SET source_id='import:legacy' WHERE id=?", (second,))
-    monkeypatch.setattr(job_index, "embed", lambda _: np.array([[np.nan]]))
+    monkeypatch.setattr(job_index, "embed", lambda _, **kw: np.array([[np.nan]]))
     with pytest.raises(ValueError):
         job_index.refresh()
     assert path.read_bytes() == original
@@ -148,7 +148,9 @@ def test_truly_local_benchmark_builds_vectors_reuses_them_and_votes_without_touc
     assert result["embeddings"] and result["dimensions"] == 3 and result["embedded_rows"] == 20
     assert result["routed_rows"] == result["worker_routes"] == 20 and result["vote_post_ms"] > 0
     assert result["vote_worker_ms"] > 0 and result["before_worker_peak_mib"] <= result["peak_mib"]
-    assert len(result["final_ranks"]) == 64
+    assert len(result["final_ranks"]) == len(result["route_history"]) == 64
+    assert result["index_peak_mib"] <= result["peak_mib"]
+    assert result["top_wait"]["of"] <= 20
     assert result["unchanged_index_ms"] > 0 and result["model_child_peak_mib"] > 0
     off = json.loads(_bench("--labels", "5").stdout)
     assert "embedded_rows" not in off and off["matches"] == result["matches"]
@@ -225,6 +227,16 @@ def test_mapped_encoder_matches_model2vec_for_empty_unknown_truncated_and_batche
     assert actual.dtype == np.float32
     np.testing.assert_array_equal(actual, standard.encode(texts).astype(np.float32))
 
+    calls.clear()
+    compact = io.BytesIO()
+    embed_child.encode(mapped, texts, compact, catalogue=True)
+    assert calls == [4, 4, 4, 3]
+    compact.seek(0)
+    saved = np.load(compact, allow_pickle=False)
+    assert saved.dtype == np.float16
+    expected = actual / (np.linalg.norm(actual, axis=1, keepdims=True) + 1e-9)
+    np.testing.assert_array_equal(saved, expected.astype(np.float16))
+
 
 def test_weighted_model_uses_standard_loader_and_vocab_mismatch_fails(tmp_path):
     from model2vec import StaticModel
@@ -257,3 +269,27 @@ def test_index_stays_half_precision_without_changing_wish_or_neighbour_scores(wo
     current = taste.scores(jobs, prefs, lambda _: False)
     monkeypatch.setattr(job_index, "load", lambda: (index.ids, index.vectors.astype(np.float32)))
     assert current == taste.scores(jobs, prefs, lambda _: False)
+
+
+def test_compact_keys_reuse_existing_unicode_snapshots(world):  # noqa: F811
+    add("Planner", "Test", 1)
+    assert job_index.refresh() == 1
+    path = job_index._index_file()
+    with np.load(path, allow_pickle=False) as data:
+        prior = dict(data)
+    assert prior["keys"].dtype == np.dtype("S64")
+    previous = job_index.load().keys
+    prior["keys"] = prior["keys"].astype("U64")
+    np.savez(path, **prior)
+    assert job_index.load().keys == previous
+    assert job_index.refresh() == 0
+
+
+def test_validation_never_allocates_a_catalogue_sized_mask(monkeypatch):
+    sizes = []
+    finite = np.isfinite
+    monkeypatch.setattr(np, "isfinite", lambda batch: sizes.append(len(batch)) or finite(batch))
+    rows = np.zeros((5000, 4), dtype=np.float16)
+    rows[-1, -1] = np.inf
+    assert not job_index._finite(rows)
+    assert sum(sizes) == len(rows) and max(sizes) <= 2048

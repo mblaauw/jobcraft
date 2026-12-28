@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -82,6 +83,7 @@ def _render_profile(request: Request, **edits):
     if tab == "zoek":
         wishes = {
             "choices": onboarding.choices_context(profile.read_preferences()),
+            "home_revision": _home_revision,
             "wish_sections": [item for item in profile.split_sections(current) if item["heading"] in WISH_HEADINGS],
         }
     return templates.TemplateResponse(
@@ -180,6 +182,10 @@ def profile_save_draft(
     return RedirectResponse(url="/profile?saved=draft", status_code=303)
 
 
+def _home_revision(home: dict) -> str:
+    return hashlib.sha256(json.dumps(home, sort_keys=True).encode()).hexdigest()
+
+
 @router.post("/profile/home")
 @editing()
 def profile_home(
@@ -190,7 +196,12 @@ def profile_home(
     car_minutes: int = Form(0),
     lat: str = Form(""),
     lon: str = Form(""),
+    original_home: str = Form(""),
 ):
+    preferences = profile.read_preferences()
+    previous = preferences["home"]
+    if original_home and original_home != _home_revision(previous):
+        return RedirectResponse(url="/profile?tab=zoek&error=home_changed#reisbereik", status_code=303)
     label = " ".join(place.split()) or "Nog niet ingesteld"
     known = label.lower() in geo.PLACES
     if known:
@@ -205,7 +216,11 @@ def profile_home(
         raise HTTPException(status_code=400, detail="Vul geldige breedte- en lengtecoördinaten in.")
     if coords is not None and not geo.valid_coordinates(*coords):
         raise HTTPException(status_code=400, detail="Vul geldige breedte- en lengtecoördinaten in.")
-    preferences = profile.read_preferences()
+    # The collapsed form includes the old coordinates even after a place edit.
+    if not known and (not place.strip() or (
+        label.casefold() != previous["label"].casefold() and coords == (previous["lat"], previous["lon"])
+    )):
+        coords = None
     preferences["home"] = {
         "label": label,
         "lat": coords[0] if coords else 0.0,
@@ -249,8 +264,7 @@ async def profile_wishes(request: Request):
         preferences = profile.read_preferences()
         roles, tracks_changed = onboarding.apply_choices(preferences, form)
         profile.write_preferences(preferences)
-        if roles:
-            profile.merge_sections({onboarding.ROLES_HEADING: ", ".join(roles)}, note="wat ik zoek")
+        onboarding.save_roles(roles, tracks_changed, "wat ik zoek")
     _assess_soon("match" if tracks_changed else "rerank")
     return RedirectResponse(url="/profile?tab=zoek&saved=zoek", status_code=303)
 

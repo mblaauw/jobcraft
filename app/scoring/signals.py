@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
+from functools import lru_cache
 
 from .. import geo, store
 from ..contracts import JobRow
@@ -60,7 +62,8 @@ def travel_of(job: JobRow, settings: dict | None = None) -> dict:
         cached = _job_value(job, "travel_json") if same_row else store.get_job_travel(job_id, key)
         if cached:
             try:
-                found = json.loads(cached)
+                parsed = json.loads(cached)
+                found = parsed if isinstance(parsed, dict) else None
             except ValueError:
                 found = None
     if found is None:
@@ -68,6 +71,30 @@ def travel_of(job: JobRow, settings: dict | None = None) -> dict:
         if job_id is not None:
             store.set_job_travel(job_id, key, json.dumps(found, ensure_ascii=False))
     return geo.judge(found, settings)
+
+
+def batch_travel() -> Callable[[JobRow], dict]:
+    """Reuse identical estimates only within this account and home snapshot."""
+    settings = geo.home()
+    home_key = _home_key(settings)
+
+    @lru_cache(maxsize=256)
+    def judge(raw: str) -> dict:
+        times = json.loads(raw)
+        if not isinstance(times, dict):
+            raise ValueError("Malformed travel cache")
+        return geo.judge(times, settings)
+
+    def travel(job: JobRow) -> dict:
+        raw = _job_value(job, "travel_json")
+        if raw and _job_value(job, "travel_key") == store.travel_key(home_key, job):
+            try:
+                return judge(raw)
+            except ValueError:
+                pass
+        return travel_of(job, settings)
+
+    return travel
 
 
 TRAVEL_CURRENT = "travel_current"

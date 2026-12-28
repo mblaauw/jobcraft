@@ -149,6 +149,10 @@ def backup(data: Path, dest: Path, label: str, keep: int, *, prepare=None) -> Pa
         copy = Path(work) / "app.db"
         _copy_database(database, copy, prepare)
         manifest = _manifest(copy, data)
+        # Directory removal may fail after an account deletion has committed.
+        # Only the database snapshot determines which member folders belong here.
+        with closing(sqlite3.connect(copy)) as con:
+            owners = {str(row[0]) for row in con.execute("SELECT id FROM users")}
         # Clean recovery uses only the document registry. Unassigned job snapshots
         # and JSON sidecars duplicate sensitive material and can predate tenancy.
         registered = set(json.loads(manifest))
@@ -162,6 +166,8 @@ def backup(data: Path, dest: Path, label: str, keep: int, *, prepare=None) -> Pa
             archive.addfile(info, io.BytesIO(manifest))
             def include(entry):
                 parts = PurePosixPath(entry.name).parts
+                if parts[0] == "users" and len(parts) >= 2 and parts[1] not in owners:
+                    return None
                 local = parts[2:] if parts[0] == "users" else parts
                 if prepare and local[:1] == ("jobs",) and entry.name not in registered and entry.name not in folders:
                     return None

@@ -354,6 +354,7 @@ def test_import_interrupted_by_edit_cannot_appear_successful(client, monkeypatch
     with tenancy.scope({"id": tenancy.LEGACY_ID}):
         outcome = cv_ai._task_import({"kind": "cv_import", "owner": tenancy.LEGACY_ID})
     assert isinstance(outcome, tasks.Failed)
+    assert cv_ai.text_waiting()
     assert cv_ai.status()["state"] == "error" and "Recente wijziging" in profile.read_profile()
 
 

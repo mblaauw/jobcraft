@@ -1,6 +1,69 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint · vote latency, model memory and queue recovery
+## Active delivery checkpoint · full rerank and follow-up audit
+
+### Priority and acceptance
+
+- **P0.** Preserve account isolation, voting authority and paid work. A late Jev
+  answer keeps the current vote's rank. The studio binds retries to the failed
+  attempt and submits only the missing document. Backups filter member folders
+  against the copied user registry, including inactive accounts and excluding
+  deleted accounts. No live cleanup or database migration is needed.
+- **P1.** Rank and record routes from one snapshot. Reuse eligibility and
+  commute inputs, bound the top 200 queue calculation, stream labels and skip
+  unchanged score writes. Normalize index batches before half-precision
+  transfer and keep reading existing Unicode-key caches.
+- **P1.** Publish CV, insight and career tasks with their initial state.
+  Preserve edits through slow imports, recheck changed CVs before provider
+  use and before saving, and keep queued work visible. Clear stranded match
+  and consolidation flags on terminal failure or cancellation. A missing fit
+  can be retried on a later match run without buying the shared facts again.
+- **P1.** Clear removed roles from public profile input. Reject stale commute
+  forms and drop old coordinates after a move to an unknown location.
+- **P2.** Rotate capped sitemap reads so an unusable first page cannot
+  monopolize the source's detail allowance.
+
+### Offline comparison against effbaa4
+
+Run the current `scripts/bench_vote.py` on both trees in separate processes.
+Use `--route --repeat 4 --labels 1500 --model /path/to/potion-multilingual-128M`
+with `--jobs 25000` and `--jobs 60000`. The 256-dimensional model runs locally
+on synthetic vacancies. The POST column is a median of four votes. Each worker
+time is one coalesced queued task after those votes, excluding queue delay.
+
+| Jobs | Version | Vote POST | Full rank and route | Vote worker | Index peak | Parent peak | Model child peak |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | effbaa4 | 8.0 ms | 3.02 s | 3.12 s | 189 MiB | 228 MiB | 828 MiB |
+| 25,000 | Updated | 6.6 ms | 1.36 s | 1.40 s | 154 MiB | 180 MiB | 828 MiB |
+| 60,000 | effbaa4 | 6.9 ms | 7.89 s | 7.53 s | 262 MiB | 266 MiB | 835 MiB |
+| 60,000 | Updated | 6.5 ms | 3.65 s | 3.10 s | 198 MiB | 216 MiB | 833 MiB |
+
+Final rank and ordered route history checksums, match counts, coverage and
+top-of-list wait counts matched at each size. Index peak measures parent RSS
+through the first reuse check. Parent and child peaks occur at different
+times. Tokenizer loading still dominates the disposable model process.
+A second run alongside the test suite also matched both baseline checksums.
+With that concurrent load, the 60,000-job task took 3.86 s at 235 MiB parent
+peak and the 25,000-job task took 1.75 s at 188 MiB.
+Regression tests enforce work bounds and output equivalence independently
+of timings. Local gates use fake providers and isolated application data.
+
+### Review corrections
+
+- Preserve the original personal question snapshot for partial answers.
+  Retry eligibility depends on the presence of a usable score. A new quick
+  answer refreshes hard-filter penalties before checking the paid threshold.
+- Count every provider attempt against its batch before sending it. A timeout
+  or invalid response cannot reopen that slot. Ignore unrequested fields,
+  reject boolean scores and preserve a legitimate zero.
+- Keep slow work visible, release cancelled document attempts immediately
+  and distinguish repeated budget failures. A retry sent through CV preview
+  still belongs to the same failed import.
+- Consolidate duplicate role sections without dropping nested private text.
+  Detect changes to every saved commute setting. Rebuild invalid cached
+  travel objects on demand.
+
+## Previous delivery · vote latency, model memory and queue recovery
 
 - Large catalogues now persist a provisional score, the vote and one owner-scoped
   rerank together. The existing web walk limit is 400 vacancies. Small selections

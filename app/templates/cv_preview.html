@@ -6,10 +6,12 @@
   <h1>Wat mag de AI lezen?</h1>
   <p class="lede">We hebben herkende contactgegevens weggehaald. Controleer ook je naam en verwijder alle privégegevens die er nog staan.</p>
 </div></div>
+{% if problem %}<p class="banner warn" role="alert">{{ problem }}</p>{% endif %}
 <form method="post" action="/profile/cv/inlezen" class="panel form-stack" data-pending-form>
   {% include '_csrf.html' %}
   <input type="hidden" name="bron" value="{{ source }}">
   <input type="hidden" name="contact_token" value="{{ contact_token }}">
+  {% if attempt %}<input type="hidden" name="attempt" value="{{ attempt }}">{% endif %}
   <input type="hidden" name="base" value="{{ base }}">
   <div class="field"><label for="cv-preview">Tekst voor de AI</label>
     <textarea id="cv-preview" name="tekst" class="prose-edit" rows="16">{{ text }}</textarea>

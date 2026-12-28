@@ -40,7 +40,7 @@ def _last_values(con, kind: str) -> dict[int, str]:
         "SELECT job_id, value FROM job_events WHERE id IN ("
         "SELECT MAX(id) FROM job_events WHERE owner=? AND kind=? GROUP BY job_id)",
         (tenancy.user_id(), kind),
-    ).fetchall()
+    )
     return {row["job_id"]: row["value"] for row in rows}
 
 
@@ -48,9 +48,9 @@ def record_routes(routes: dict[int, str]) -> None:
     """Store each vacancy's route only when it differs from the last one stored."""
     with connect() as con:
         last = _last_values(con, "route")
-        changed = {job_id: value for job_id, value in routes.items() if last.get(job_id) != value}
-        for job_id, value in changed.items():
-            _add(con, job_id, "route", value, previous=last.get(job_id))
+        for job_id, value in routes.items():
+            if last.get(job_id) != value:
+                _add(con, job_id, "route", value, previous=last.get(job_id))
 
 
 def list_job_events(job_id: int | None = None, kind: str | None = None) -> list[dict]:

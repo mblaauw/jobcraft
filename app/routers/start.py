@@ -232,13 +232,13 @@ async def start_count(request: Request):
 @router.post("/start/keuzes")
 async def start_choices_save(request: Request):
     form = await request.form()
-    preferences = profile.read_preferences()
-    roles, tracks_changed = onboarding.apply_choices(preferences, form)
-    if home := onboarding.home_from_form(form):
-        preferences["home"] = home
-    profile.write_preferences(preferences)
-    if roles or not profile.profile_exists():
-        profile.merge_sections({onboarding.ROLES_HEADING: ", ".join(roles) or "Staat nog open."})
+    with editing():
+        preferences = profile.read_preferences()
+        roles, tracks_changed = onboarding.apply_choices(preferences, form)
+        if home := onboarding.home_from_form(form):
+            preferences["home"] = home
+        profile.write_preferences(preferences)
+        onboarding.save_roles(roles, tracks_changed, "snelle start")
     if store.meta_get("start_finished_at"):  # Later edit from the profile page: back to the list.
         _assess_soon("match" if tracks_changed else "rerank")
         return RedirectResponse(url="/jobs", status_code=303)

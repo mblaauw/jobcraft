@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 _NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,6})(?!\d)"
-_AMOUNT = re.compile(rf"(?:€|\beur(?:o)?)\s*({_NUMBER})(?:[.,]\d{{2}})?")
+_EUR_AMOUNT = re.compile(rf"eur(?:o)?\s*({_NUMBER})(?:[.,]\d{{2}})?")
 _EURO_AMOUNT = re.compile(rf"€\s*({_NUMBER})(?:[.,]\d{{2}})?")
 _SUFFIX_AMOUNT = re.compile(rf"\b({_NUMBER})(?:[.,]\d{{2}})?\s+eur(?:o)?\b")
 _FROM_ONLY = re.compile(r"(?:vanaf|minimaal|ten minste|starting (?:at|from))\s*$")
@@ -34,6 +34,7 @@ _RANGE_END = re.compile(
 )
 # A training budget or a bonus is money, but not what the job pays a month.
 _ALLOWANCE = r"(?:\w*budget|\w*bonus|(?:reiskosten|thuiswerk|onkosten|internet|telefoon)\w*vergoeding)"
+_ALLOWANCE_HINT = re.compile("budget|bonus|vergoeding|waarde", re.I)
 _NOT_PAY_BEFORE = re.compile(
     # Only when the amount belongs to that word: "opleidingsbudget van € 2.000", "bonus: € 500".
     # Not "onze bonusregeling en een salaris van € 3.500".
@@ -66,7 +67,9 @@ _NOT_JOB_HOURS_AFTER = re.compile(
 
 def is_pay_context(text: str, start: int, end: int) -> bool:
     """Keep the same rule for salary facts, score adjustments and hard exclusions."""
-    return not (_NOT_PAY_BEFORE.search(text[max(0, start - 60) : start]) or _NOT_PAY_AFTER.match(text, end))
+    before = text[max(0, start - 60) : start]
+    return not ((_ALLOWANCE_HINT.search(before) and _NOT_PAY_BEFORE.search(before))
+                or _NOT_PAY_AFTER.match(text, end))
 
 
 def monthly_salary(text: str, *, include_starting: bool = False, normalized: bool = False) -> float | None:
@@ -76,10 +79,16 @@ def monthly_salary(text: str, *, include_starting: bool = False, normalized: boo
         return None
     best = None
     # A literal prefix lets the regex engine skip directly to € in long listings.
-    pattern = _AMOUNT if "eur" in text else _EURO_AMOUNT
-    matches = list(pattern.finditer(text))
-    if " eur" in text:
-        matches.extend(_SUFFIX_AMOUNT.finditer(text))
+    matches = list(_EURO_AMOUNT.finditer(text))
+    if "eur" in text:
+        # A regex beginning with a word boundary scans every character even
+        # for ordinary words ending in -eur. Find the literal, then check it.
+        for match in _EUR_AMOUNT.finditer(text):
+            prior = text[match.start() - 1] if match.start() else ""
+            if not prior.isalnum() and prior != "_":
+                matches.append(match)
+        if " eur" in text:
+            matches.extend(_SUFFIX_AMOUNT.finditer(text))
     for match in matches:
         before = text[max(0, match.start() - 60) : match.start()]
         if not is_pay_context(text, match.start(), match.end()):
@@ -155,13 +164,17 @@ def seniority_of(title: str) -> str | None:
 
 
 def adjust(text: str, title: str, wishes: dict | None) -> tuple[float, list[str]]:
+    pay = monthly_salary(text) if (wishes or {}).get("salary_min") else None
+    return score_wishes(text, title, wishes, pay)
+
+
+def score_wishes(text: str, title: str, wishes: dict | None, pay: float | None) -> tuple[float, list[str]]:
     wishes = wishes or {}
     delta = 0.0
     notes: list[str] = []
 
     minimum = wishes.get("salary_min")
     if minimum:
-        pay = monthly_salary(text)
         if pay is not None and pay < minimum:
             delta -= 12.0
             notes.append("salaris onder je wens")

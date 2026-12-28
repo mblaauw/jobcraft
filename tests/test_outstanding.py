@@ -230,3 +230,17 @@ def test_board_naming_itself_is_not_the_employer(client, monkeypatch):  # noqa: 
     _scan_html_listing(pages, source, entry, summary)
     with store.connect() as con:
         assert con.execute("SELECT company FROM jobs").fetchone()["company"] == ""
+
+
+def test_a_non_job_page_cannot_monopolise_a_capped_source(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.adapters.jsonld.time.sleep", lambda _: None)
+    root = "https://example.test/"
+    source = {"id": "board", "sitemap_url": root + "map", "detail_cap": 1}
+    store.sync_sources([{"id": "board", "kind": "sitemap-jsonld"}])
+    board = Pages({root + "map": f"<loc>{root}about</loc><loc>{root}job</loc>",
+                   root + "about": "<h1>About</h1>",
+                   root + "job": _page("Planner", "Test " * 80)})
+    for expected in [0, 1]:
+        entry, summary = _entry()
+        _scan_sitemap_jsonld(board, source, entry, summary)
+        assert summary["new"] == expected

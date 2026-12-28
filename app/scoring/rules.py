@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -54,13 +55,37 @@ def _row_get(row, key: str, default=None):
 
 
 
-def rule_score(
-    job: JobRow, preferences: dict, feedback_data: dict | None = None
-) -> tuple[float, list[str]]:
-    """Fast deterministic pre-score in 0..100 with short reason notes."""
-    text = _row_get(job, "search_text") or _norm(
+@dataclass(slots=True)
+class Facts:
+    text: str
+    overlap: bool | None
+    pay: float | None
+    travel: dict
+    conflicts: bool
+
+
+def facts(job: JobRow, preferences: dict, travel: dict, *, stored: bool = False) -> Facts:
+    """Parse once for both rank and route. Stored search text is already lowercase."""
+    search = _row_get(job, "search_text")
+    text = search or _norm(
         " ".join([job["title"] or "", job["company"] or "", job["description"] or ""])
     )
+    low, high, minimum = eligibility.limits(preferences)
+    overlap = eligibility.overlapping_hours(_row_get(job, "hours"), text, low, high) if low or high else None
+    pay = wishes.monthly_salary(text, normalized=stored) if minimum else None
+    conflicts = overlap is False or (pay is not None and pay < minimum)
+    if stored and not search:
+        # Legacy rows without search text exclude the company from hard limits.
+        conflicts = bool(eligibility.conflicts(job, preferences))
+    return Facts(text, overlap, pay, travel, conflicts)
+
+
+def rule_score(
+    job: JobRow, preferences: dict, feedback_data: dict | None = None, known: Facts | None = None,
+) -> tuple[float, list[str]]:
+    """Fast deterministic pre-score in 0..100 with short reason notes."""
+    inputs = known or facts(job, preferences, ranking.travel_of(job))
+    text = inputs.text
     score = 40.0
     notes: list[str] = []
 
@@ -98,7 +123,7 @@ def rule_score(
         notes.append(f"{home} vermeld")
     low, high, _ = eligibility.limits(preferences)
     if low or high:
-        overlap = eligibility.overlapping_hours(_row_get(job, "hours"), text, low, high)
+        overlap = inputs.overlap
         if overlap:
             score += 4.0
             notes.append(f"{int(low or 0)}-{int(high or 60)} uur vermeld")
@@ -107,13 +132,13 @@ def rule_score(
             notes.append("uren buiten je voorkeur")
     score += signal_adjust(job, text, preferences.get("hard_filters", {}))
 
-    wish_delta, wish_notes = wishes.adjust(
-        text, _row_get(job, "title") or "", preferences.get("wishes")
+    wish_delta, wish_notes = wishes.score_wishes(
+        text, _row_get(job, "title") or "", preferences.get("wishes"), inputs.pay
     )
     score += wish_delta
     notes.extend(wish_notes)
 
-    travel = ranking.travel_of(job)
+    travel = inputs.travel
     if ranking.geo.too_far(travel):
         score -= 25.0
         notes.append(f"te ver: {travel['label']}")
@@ -127,7 +152,7 @@ def rule_score(
         notes.append("mobiel werk met auto")
 
     fb_delta, fb_notes = feedback.rule_adjust(
-        text, _row_get(job, "company"), _row_get(job, "source_id"), feedback_data
+        text, _row_get(job, "company"), _row_get(job, "source_id"), feedback_data, normalized=known is not None
     )
     score += fb_delta
     notes.extend(fb_notes)

@@ -61,11 +61,11 @@ def _index_file() -> Path:
     return config.DATA_DIR / "index" / "public-vacancies.npz"
 
 
-def embed(texts: list[str]) -> np.ndarray:
+def embed(texts: list[str], *, catalogue: bool = False) -> np.ndarray:
     """Unit vectors, one row per text, made by the model in a child process."""
     with _model_lock, tempfile.TemporaryFile() as output:
         subprocess.run(
-            [sys.executable, "-m", "app.embed_child", model_path()],
+            [sys.executable, "-m", "app.embed_child", model_path()] + (["--catalogue"] if catalogue else []),
             input=json.dumps(texts).encode(),
             stdout=output, stderr=subprocess.PIPE,
             env={**os.environ, "HF_HUB_OFFLINE": "1"},
@@ -75,6 +75,8 @@ def embed(texts: list[str]) -> np.ndarray:
         )
         output.seek(0)
         vectors = np.load(output, allow_pickle=False)
+    if catalogue:
+        return vectors
     # np.linalg.norm squares its input. Bound that temporary and reuse the writable
     # decode buffer instead of materializing a second catalogue-sized matrix.
     for start in range(0, len(vectors), 2048):
@@ -134,6 +136,11 @@ class Index:
         return (self.ids, self.vectors)[number]
 
 
+def _finite(vectors: np.ndarray) -> bool:
+    """Bound the validation mask even for a full catalogue rebuild."""
+    return all(np.isfinite(vectors[i:i + 2048]).all() for i in range(0, len(vectors), 2048))
+
+
 def load() -> Index | None:
     """An atomic snapshot. Ignore retired, corrupt or incompatible caches until refresh."""
     path = _index_file()
@@ -156,11 +163,13 @@ def load() -> Index | None:
             width = data["width"].item()
             if (ids.ndim != 1 or ids.dtype != np.int64 or not len(ids) or np.any(ids < 1)
                     or np.any(ids[1:] <= ids[:-1]) or hashes.shape != ids.shape or keys.shape != ids.shape
-                    or hashes.dtype.kind != "U" or keys.dtype.kind != "U" or not isinstance(vocab, str)
+                    or hashes.dtype.kind != "U" or keys.dtype.kind not in ("U", "S") or not isinstance(vocab, str)
                     or type(width) is not int or width < 1 or vectors.shape != (len(ids), width)
-                    or vectors.dtype != np.float16 or not np.isfinite(vectors).all()):
+                    or vectors.dtype != np.float16 or not _finite(vectors)):
                 return None
-            index = Index(ids, vectors, hashes.tolist(), keys.tolist(), vocab,
+            # Older snapshots stored hexadecimal keys as four-byte Unicode.
+            key_list = [key.decode("ascii") for key in keys] if keys.dtype.kind == "S" else keys.tolist()
+            index = Index(ids, vectors, hashes.tolist(), key_list, vocab,
                           {int(job_id): i for i, job_id in enumerate(ids)})
         _cache["snapshot"] = (stamp, index)
         return index
@@ -222,22 +231,28 @@ def _refresh() -> int:
     if not todo and same_words and len(ids) == len(index.ids):
         return 0
     # Release the catalogue before starting the memory-intensive short-lived child.
-    fresh = embed(texts) if texts else None
+    fresh = embed(texts, catalogue=True) if texts else None
+    del texts, counts
     if model != model_key():
         raise RuntimeError("Embedding model changed during refresh")
-    if fresh is not None and (fresh.ndim != 2 or not fresh.shape[1] or fresh.shape[0] != len(todo) or not np.isfinite(fresh).all()):
+    if fresh is not None and (fresh.ndim != 2 or not fresh.shape[1] or fresh.shape[0] != len(todo) or not _finite(fresh)):
         raise ValueError("Invalid model results")
     width = fresh.shape[1] if fresh is not None else index.vectors.shape[1]
-    vectors = np.empty((len(ids), width), dtype=np.float16)
-    for pos, old in reuse:
-        vectors[pos] = index.vectors[old]
-    if todo:
-        vectors[todo] = fresh
+    if not reuse:
+        vectors = fresh.astype(np.float16, copy=False)
+    else:
+        vectors = np.empty((len(ids), width), dtype=np.float16)
+        for pos, old in reuse:
+            vectors[pos] = index.vectors[old]
+        if todo:
+            vectors[todo] = fresh
+    del fresh, reuse
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
         try:
-            np.savez(output, model=model, width=width, ids=np.asarray(ids, dtype=np.int64), hashes=hashes, keys=keys,
+            np.savez(output, model=model, width=width, ids=np.asarray(ids, dtype=np.int64), hashes=hashes,
+                     keys=np.asarray(keys, dtype="S64"),
                      vocabulary=vocabulary, vectors=vectors)
             output.close()
             os.replace(temporary, path)

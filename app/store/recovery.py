@@ -2,8 +2,25 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from .connection import connect
+
+
+def release_document(con: sqlite3.Connection, owner: str, payload: str) -> None:
+    """Release a cancelled or unclaimed document unless another attempt owns it."""
+    try:
+        job_id = int(json.loads(payload)["job_id"])
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return
+    con.execute(
+        "UPDATE user_meta SET value=json_set(value, '$.state','error', '$.error',?) "
+        "WHERE owner=? AND key=? AND CASE WHEN json_valid(value) THEN json_extract(value,'$.state') END='running' "
+        "AND NOT EXISTS (SELECT 1 FROM tasks WHERE owner=? AND kind='document' "
+        "AND status IN ('queued','running') AND CASE WHEN json_valid(payload_json) "
+        "THEN CAST(json_extract(payload_json,'$.job_id') AS TEXT) END=?)",
+        ("Genereren is onderbroken. Probeer opnieuw.", owner, f"doc_status:{job_id}", owner, str(job_id)),
+    )
 
 
 def recover_interrupted_work() -> None:

@@ -132,7 +132,9 @@ def test_worker_rechecks_budget_after_enqueue(client, monkeypatch, kind):  # noq
         assert store.meta_get("bootstrap_status") == f"error: {task['error']}"
         assert not store.meta_get("consolidation_draft")
     else:
-        assert workflows._doc_status(job_id) == {"state": "error", "kind": kind, "error": task["error"]}
+        status = workflows._doc_status(job_id)
+        assert datetime.fromisoformat(status.pop("started_at")).tzinfo
+        assert status == {"state": "error", "kind": kind, "error": task["error"]}
         assert not application_plan.load(job_id) and not store.list_documents(job_id)
         assert store.get_job(job_id)["status"] == "new"
 
@@ -377,3 +379,77 @@ def test_worker_cannot_fall_back_to_original_account_or_rebind_it(kind):
     for principal in (None, {"id": "someone-else"}):
         with tenancy.scope(principal), pytest.raises(RuntimeError, match="unknown task owner"):
             handler({"owner": tenancy.LEGACY_ID, "kind": kind})
+
+
+def test_long_queue_keeps_real_work_visible_without_republishing_stale_status(client, monkeypatch):  # noqa: F811
+    from app import career_position, insights, job_verdict
+
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    job = store.get_job(add_job())
+    owner = tenancy.user_id()
+    old = "2000-01-01T00:00:00+00:00"
+    assert insights.request("gap", job) == ""
+    career_position.request()
+    workflows.enqueue_document(job["id"], "both")
+    job_verdict._enqueue(job)
+    with store.connect() as con:
+        con.execute("UPDATE tasks SET created_at=? WHERE owner=?", (old, owner))
+    for key in [insights._status_key("gap", job["id"]), career_position.STATUS, f"doc_status:{job['id']}"]:
+        store.meta_set(key, json.dumps({"state": "running", "updated_at": old, "at": old}))
+    assert job_verdict.state(job)["pending"]
+    assert insights.status("gap", job["id"])["state"] == "running"
+    assert career_position.status() == "running"
+    assert len(client.get("/api/werk").json()["running"]) == 2
+    for task in tasks.list_for_owner(owner):
+        assert tasks.cancel(task["id"], owner=owner)
+    assert not job_verdict.state(job)["pending"]
+    assert insights.status("gap", job["id"])["state"] == "error"
+    assert career_position.status() == "error"
+    assert not client.get("/api/werk").json()["running"]
+
+
+@pytest.mark.parametrize("kind", ["position", "insight"])
+def test_failed_task_creation_does_not_publish_busy_flags(client, monkeypatch, kind):  # noqa: F811
+    import sqlite3
+
+    from app import career_position, insights
+
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    job = store.get_job(add_job())
+    with store.connect() as con:
+        con.execute("CREATE TRIGGER reject_paid BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL,'blocked'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        if kind == "position":
+            career_position.request()
+        else:
+            insights.request("gap", job)
+    assert not store.meta_get(career_position.STATUS)
+    assert not store.meta_get(insights._status_key("gap", job["id"]))
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_unstarted_document_is_retryable_immediately_after_terminal_state(client, cancel):  # noqa: F811
+    job_id = add_job()
+    workflows.enqueue_document(job_id, "both")
+    owner = tenancy.user_id()
+    if cancel:
+        assert tasks.cancel(tasks.latest("document", owner=owner)["id"], owner=owner)
+    else:
+        assert tasks.run_one(resolve_owner=lambda _: None)
+    assert workflows._doc_status(job_id)["state"] == "error"
+    assert not client.get("/api/werk").json()["running"]
+
+
+def test_repeated_worker_budget_failures_get_distinct_retry_keys(client, monkeypatch):  # noqa: F811
+    from app.routers import studio
+
+    monkeypatch.setattr(workflows, "_budget_reached", lambda: True)
+    job_id = add_job()
+    keys = []
+    for _ in range(2):
+        workflows.enqueue_document(job_id, "both")
+        assert tasks.run_one(resolve_owner=runtime._resolve_task_owner)
+        status = workflows._doc_status(job_id)
+        assert status["error"] == workflows.AI_LIMIT
+        keys.append(studio._retry_key(status))
+    assert keys[0] != keys[1]

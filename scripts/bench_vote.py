@@ -111,6 +111,7 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
                 raise RuntimeError("Incomplete index")
             if timed("unchanged_index", job_index.refresh, 1):
                 raise RuntimeError("Unchanged index was recomputed")
+            report["index_peak_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 1)
             ids, matrix = job_index.load()
             wish = timed("build_wish", lambda: taste.wish_vector(prefs), 1)
             if len(ids) != size or wish is None or matrix.shape[1] != len(wish):
@@ -145,6 +146,7 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
                 raise RuntimeError("Vote request failed")
 
         timed("vote_post", post_vote)
+
         def check_vote():
             job = store.get_job(1)
             vote = 1 if repeat % 2 == 0 else -1
@@ -169,7 +171,12 @@ def measure(size: int, repeat: int, *, route: bool = False, embeddings=False, la
         with store.connect() as con:
             for row in con.execute("SELECT job_id,rank_score FROM job_states WHERE owner=? ORDER BY job_id", (owner,)):
                 ranks.update(f"{row[0]}={row[1]}\n".encode())
+            history = hashlib.sha256()
+            for row in con.execute("SELECT job_id,value FROM job_events WHERE owner=? AND kind='route' ORDER BY id", (owner,)):
+                history.update(f"{row[0]}={row[1]}\n".encode())
         report["final_ranks"] = ranks.hexdigest()
+        report["route_history"] = history.hexdigest()
+        report["top_wait"] = ranking.top_wait()
         client.close()
     report["peak_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 1)
     return report

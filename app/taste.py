@@ -87,19 +87,24 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
     if index is None:
         return {}
     ids, matrix = index
-    if isinstance(index, job_index.Index):
-        row_of = index.rows
-        present = [
-            job for job in jobs if (row := row_of.get(job["id"])) is not None
-            and not (job["source_id"] or "").lower().startswith("import:")
-            and index.hashes[row] == (job["content_hash"] or "")
-        ]
-    else:
-        row_of = {int(job_id): row for row, job_id in enumerate(ids)}
-        present = [job for job in jobs if job["id"] in row_of]
+    checked = isinstance(index, job_index.Index)
+    row_of = index.rows if checked else {int(job_id): row for row, job_id in enumerate(ids)}
+    present, labelled = [], []
+    reasons = feedback.negative_reasons()
+    for job in jobs:
+        job_id = job["id"]
+        row = row_of.get(job_id)
+        if row is None or (checked and (
+            (job["source_id"] or "").lower().startswith("import:")
+            or index.hashes[row] != (job["content_hash"] or "")
+        )):
+            continue
+        if found := label(job, is_fresh(job), reasons.get(job_id)):
+            labelled.append((len(present), found))
+        present.append(job_id)
     if not present:
         return {}
-    indices = np.asarray([row_of[job["id"]] for job in present])
+    indices = np.fromiter((row_of[i] for i in present), np.intp, len(present))
     parts: list[tuple[float, np.ndarray]] = []
 
     wish = wish_vector(preferences) if create_wish else wish_vector(preferences, create=False)
@@ -110,11 +115,6 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
             affinity[part] = matrix[indices[part]].astype(np.float32, copy=False) @ wish
         parts.append((0.4, _percentile(affinity)))
 
-    reasons = feedback.negative_reasons()
-    labelled = [
-        (position, found) for position, job in enumerate(present)
-        if (found := label(job, is_fresh(job), reasons.get(job["id"])))
-    ]
     if len(labelled) >= MIN_LABELS:
         positions = np.asarray([position for position, _ in labelled])
         values = np.asarray([found[0] for _, found in labelled], dtype=np.float32)
@@ -131,8 +131,9 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
             similarity = matrix[indices[start:stop]].astype(np.float32, copy=False) @ judged.T
             own = np.nonzero((positions >= start) & (positions < stop))[0]
             similarity[positions[own] - start, own] = -np.inf  # nobody is their own neighbour
-            nearest = np.argpartition(-similarity, k - 1, axis=1)[:, :k].copy()
-            closeness = np.clip(np.take_along_axis(similarity, nearest, axis=1), 0.01, None) * weights[nearest]
+            np.negative(similarity, out=similarity)
+            nearest = np.argpartition(similarity, k - 1, axis=1)[:, :k].copy()
+            closeness = np.clip(-np.take_along_axis(similarity, nearest, axis=1), 0.01, None) * weights[nearest]
             neighbours[start:stop] = (closeness * values[nearest]).sum(axis=1) / closeness.sum(axis=1)
         parts.append((0.6, neighbours))
 
@@ -140,4 +141,4 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
         return {}
     total = sum(weight for weight, _ in parts)
     blended = sum(weight * values for weight, values in parts) / total
-    return {job["id"]: round(float(value), 1) for job, value in zip(present, blended, strict=True)}
+    return {job_id: round(float(value), 1) for job_id, value in zip(present, blended, strict=True)}

@@ -122,6 +122,32 @@ def route(
     return Route("escalate", "unsure", "de snelle beoordeling twijfelt")
 
 
+class RouteSummary:
+    """Store only route codes and the highest-ranked eligible window, newest first on ties."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.counts = dict.fromkeys(OUTCOMES, 0)
+        self.history: dict[int, str] = {}
+        self._codes: dict[str, str] = {}
+        self.top: list[tuple[float, int, bool]] = []
+
+    def add(self, job_id: int, decision: Route, rank: float | None) -> None:
+        outcome = decision.outcome
+        self.counts[outcome] += 1
+        code = f"{outcome}:{decision.code}"
+        self.history[job_id] = self._codes.setdefault(code, code)
+        if outcome != "excluded":
+            item = (rank if rank is not None else -1, -len(self.history), outcome == "wait")
+            if len(self.top) < self.limit:
+                heapq.heappush(self.top, item)
+            else:
+                heapq.heappushpop(self.top, item)
+
+    def gap(self) -> dict[str, int]:
+        return {"waiting": sum(wait for _, _, wait in self.top), "of": len(self.top)}
+
+
 def shortlist(decided: Iterable[tuple], limit: int, sample: int) -> list:
     """Keep only the leading rows in each paid lane, preserving newest-first ties."""
     pools = {"sure": [], "escalate": []}
