@@ -138,5 +138,9 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
 
     client = _client(handler)
     client.complete([{"role": "user", "content": "x" * 4000}])
-    client.complete([{"role": "user", "content": "x" * 40000}])
+    client.complete([{"role": "user", "content": "x" * 16000}])
     assert 3000 <= seen[0] <= 3096 and seen[1] == 1024  # ceiling 4096: prompt taken off, never under a quarter
+    # A prompt that alone passes the ceiling is refused unpaid: it would stop the account for the day.
+    with pytest.raises(LLMError, match="te lang"):
+        client.complete([{"role": "user", "content": "x" * 40000}])
+    assert len(seen) == 2

@@ -71,9 +71,13 @@ def _maximum(jev: bool) -> Limits:
 def answer_room(request: str) -> int:
     """Tokens left for the answer: the ceiling per call covers the prompt as well.
 
-    Never less than a quarter of the ceiling, so a long prompt is still answered."""
-    # shortcut: four characters a token is an estimate, use a tokenizer if the margin gets tight
+    Zero when the prompt alone passes the ceiling however generously it is counted: that
+    call would be paid, thrown away and stop the account for the day. Otherwise never
+    less than a quarter of the ceiling, since the count is an estimate."""
+    # shortcut: characters per token are guessed (4 likely, 6 at best), use a tokenizer if the margin gets tight
     ceiling = _maximum(False).tokens
+    if len(request) // 6 >= ceiling:
+        return 0
     return max(ceiling - len(request) // 4, ceiling // 4)
 
 

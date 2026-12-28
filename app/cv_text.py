@@ -218,7 +218,7 @@ def redact(text: str, names: list[str] | None = None) -> str:
     text = _IDENTITY_LINE.sub("", text)
     for pattern in (_EMAIL, _URL, _POSTCODE, _STREET):
         text = pattern.sub("", text)
-    text = _PHONE.sub(_unless_period_or_pay, text)
+    text = _PHONE.sub(lambda match: "" if not _YEAR_RANGE.search(match.group(0)) else match.group(0), text)
     for name in names or []:
         text = re.sub(re.escape(name), "", text, flags=re.I)
         parts = [part for part in name.split() if len(part) > 2 and part[0].isupper()]

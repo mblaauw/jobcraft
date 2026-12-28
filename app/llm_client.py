@@ -95,6 +95,15 @@ class OpenAICompatClient:
     def close(self) -> None:
         self._client.close()
 
+    @staticmethod
+    def _answer_room(body: dict) -> int:
+        # Asking for the whole ceiling as output let prompt plus answer pass it: the paid answer
+        # was then thrown away and the account stopped for the day.
+        room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))
+        if not room:
+            raise LLMError("De vraag is te lang voor de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
+        return room
+
     def stream_complete(
         self,
         messages: list[dict[str, str]],
@@ -113,7 +122,7 @@ class OpenAICompatClient:
         if (body["model"], reasoning) not in self._refused:
             body.update(reasoning_body(reasoning))
         headers = self._session_headers(session_key)
-        room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))  # as in complete()
+        room = self._answer_room(body)
         reservation = ai_budget.reserve(agent)
         body["max_tokens"] = room
         raw = None
@@ -180,9 +189,7 @@ class OpenAICompatClient:
                 "json_schema": {"name": "response", "schema": schema, "strict": True},
             }
         headers = self._session_headers(session_key)
-        # Asking for the whole ceiling as output let prompt plus answer pass it: the paid answer
-        # was then thrown away and the account stopped for the day.
-        room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))
+        room = self._answer_room(body)
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
             reservation = ai_budget.reserve(agent)
