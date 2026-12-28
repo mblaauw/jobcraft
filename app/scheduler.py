@@ -119,7 +119,7 @@ def run_prune_due(now: datetime | None = None) -> bool:
     today = now.date().isoformat()
     if _last_prune_day == today:
         return False
-    for prune in (store.prune_auth_events, tasks.prune, store.prune_detail_fetches):
+    for prune in (store.prune_auth_events, store.prune_auth_sessions, tasks.prune, store.prune_detail_fetches):
         try:
             prune()
         except sqlite3.OperationalError as exc:  # one table busy or absent does not stop the others
