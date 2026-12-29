@@ -102,9 +102,11 @@ def html_posting(raw_html: str, source: dict) -> dict | None:
 
 
 def _locs(xml: str) -> list[str]:
-    """Addresses in a sitemap: "&amp;" is an ampersand, and some wrap them in CDATA or blank space."""
-    found = re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
-    return [unescape(url) for url in found]
+    """Addresses in a sitemap; some wrap them in CDATA or blank space.
+
+    "&amp;" is left as written: the address is part of what a paid assessment is kept under,
+    so reading it right would have every such vacancy assessed again."""
+    return re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
 
 
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:

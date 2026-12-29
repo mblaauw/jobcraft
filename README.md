@@ -196,7 +196,7 @@ the application board work without either provider.
 | `AI_DAILY_TOKEN_LIMIT` | LLM input and output combined. Default 500,000. Zero disables this daily token check. |
 | `SYSTEMONE_DAILY_LIMIT` | System One attempts. Default 80. Zero stops them. |
 | `LLM_MAX_CALL_USD`, `SYSTEMONE_MAX_CALL_USD` | Guaranteed maximum billed USD per HTTP attempt for each provider, including fees. Use zero only for guaranteed free service. |
-| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. |
+| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. The largest requests (employer research, a full CV) are about 7,000 tokens before the answer; under roughly 12,000 they are refused or reported as cut off. |
 
 Use upstream limits that cover every model available to administrators. The LLM
 client also sends the token ceiling as an output bound. This alone cannot bound

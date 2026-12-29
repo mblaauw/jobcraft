@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.llm_client import LLMAuthError, LLMError, OpenAICompatClient
+from app.llm_client import LLMAuthError, LLMError, LLMSchemaError, OpenAICompatClient
 
 
 @pytest.fixture(autouse=True)
@@ -140,7 +140,7 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
     client.complete([{"role": "user", "content": "x" * 4000}])
     assert 3000 <= seen[0] <= 3096  # ceiling 4096: the prompt's share is taken off
     # A prompt that leaves no room is refused unpaid: it would stop the account for the day.
-    with pytest.raises(LLMError, match="te lang"):
+    with pytest.raises(LLMSchemaError, match="te lang"):  # the kind a match round sets aside for the day
         client.complete([{"role": "user", "content": "x" * 16000}])
     assert len(seen) == 1
 
@@ -149,6 +149,6 @@ def test_a_cut_off_answer_is_one_failure_not_three_purchases():
     cut = {"choices": [{"message": {"content": '{"a": "half'}, "finish_reason": "length"}], "usage": {}}
     calls = []
     client = _client(lambda request: calls.append(1) or httpx.Response(200, json=cut))
-    with pytest.raises(LLMError, match="paste niet"):
+    with pytest.raises(LLMSchemaError, match="paste niet"):
         client.complete([{"role": "user", "content": "x"}])
     assert len(calls) == 1

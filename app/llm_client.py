@@ -101,7 +101,8 @@ class OpenAICompatClient:
         # was then thrown away and the account stopped for the day.
         room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))
         if not room:
-            raise LLMError("De vraag is te lang voor de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
+            # This request's own problem, like an unreadable answer: a match round skips it for today.
+            raise LLMSchemaError("De vraag is te lang voor de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
         return room
 
     def stream_complete(
@@ -236,7 +237,7 @@ class OpenAICompatClient:
                         raise LLMError("LLM response has no choices")
                     if choices[0].get("finish_reason") == "length":
                         # Half an answer: asking again would buy the same half twice more.
-                        raise LLMError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
+                        raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
                     text = (choices[0].get("message") or {}).get("content") or ""
                     return Completion(
                         text=text,

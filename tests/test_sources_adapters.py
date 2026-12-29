@@ -185,12 +185,12 @@ def test_getro_board_reads_new_jobs_and_keeps_live_ones_from_expiring(client, mo
         getro._scan_getro(Site(), source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
 
 
-def test_sitemap_addresses_are_unescaped_and_a_foreign_office_in_dutch_is_left_out():
+def test_sitemap_addresses_in_cdata_are_read_and_a_foreign_office_in_dutch_is_left_out():
     from app.adapters.ats import dutch_office
     from app.adapters.jsonld import _locs
 
     xml = "<loc> https://h.test/a?x=1&amp;y=2 </loc><loc><![CDATA[https://h.test/b]]></loc>"
-    assert _locs(xml) == ["https://h.test/a?x=1&y=2", "https://h.test/b"]
+    assert _locs(xml) == ["https://h.test/a?x=1&amp;y=2", "https://h.test/b"]  # stored addresses stay as they were
     assert not any(dutch_office(office) for office in ("Zurich, Zwitserland", "Halle, Duitsland"))
     assert dutch_office("Halle, Nederland") and dutch_office("Utrecht") and dutch_office("America, Limburg")
 
