@@ -90,6 +90,42 @@ def stage(raw: bytes, filename: str, session: str) -> dict:
     return {"token": token, "filename": meta["filename"], "inspection": meta["inspection"]}
 
 
+def stage_contact(found: dict, session: str) -> str:
+    """One short-lived suggestion per workspace. Never echo identity in the review form."""
+    if not session or not found:
+        return ""
+    token = secrets.token_hex(24)
+    payload = {"token": token, "session": session, "expires": time.time() + PREVIEW_SECONDS, "fields": found}
+    with docs.template_lock():
+        docs._atomic_write(_directory() / ".contact", json.dumps(payload).encode())
+    return token
+
+
+def take_contact(token: str, session: str) -> dict:
+    path = _directory() / ".contact"
+    with docs.template_lock():
+        try:
+            staged = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        if time.time() >= staged["expires"]:
+            path.unlink(missing_ok=True)
+            return {}
+        if not session or session != staged["session"] or token != staged["token"]:
+            return {}
+        path.unlink(missing_ok=True)
+        return staged["fields"]
+
+
+def cancel(token: str, session: str) -> None:
+    with docs.template_lock():
+        try:
+            _load(token, session)
+        except ValueError:
+            return
+        _remove(token)
+
+
 def _publish_exclusive(path: Path, raw: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
@@ -109,7 +145,7 @@ def create_generated(sections: dict[str, str]) -> bool:
     replace it with their own Word file later.
     """
     with docs.template_lock():
-        source = config.seed_dir() / config.seed_files()["cv"]
+        source = config.seed_file(config.seed_files()["cv"])
         target = config.user_path(docs.CV_TEMPLATE, "templates")
         identity_path = config.user_path(docs.IDENTITY_FILE, "templates")
         if any(path.exists() for path in (source, target, identity_path)):
@@ -161,7 +197,7 @@ def confirm(token: str, session: str) -> dict:
     with docs.template_lock():
         meta, raw = _load(token, session)
         template, identity = docs.prepare_template(raw)
-        source = config.seed_dir() / config.seed_files()["cv"]
+        source = config.seed_file(config.seed_files()["cv"])
         target = config.user_path(docs.CV_TEMPLATE, "templates")
         identity_path = config.user_path(docs.IDENTITY_FILE, "templates")
         if is_generated():  # The person's own CV replaces the plain one we made for them.

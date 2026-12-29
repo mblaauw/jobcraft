@@ -36,7 +36,11 @@ _NETHERLANDS = re.compile(r"\b(?:netherlands|nederland|the hague)\b|, ?NL\b|\bNL
 _ELSEWHERE = re.compile(
     r"\b(?:germany|deutschland|belgium|france|spain|italy|ireland|poland|portugal|sweden|denmark|"
     r"austria|switzerland|united kingdom|usa|united states|canada|india|singapore|australia|slovakia|"
-    r"czechia|czech republic|hungary|romania|greece|norway|finland)\b",
+    r"czechia|czech republic|hungary|romania|greece|norway|finland|"
+    # The same countries the way Dutch and German boards write them.
+    r"duitsland|belgi[eë]|frankrijk|spanje|itali[eë]|ierland|zweden|denemarken|oostenrijk|"
+    r"zwitserland|schweiz|verenigd koninkrijk|verenigde staten|noorwegen|hongarije|"
+    r"roemeni[eë]|griekenland|tsjechi[eë]|slowakije|luxemburg|cura[cç]ao)\b",
     re.I,
 )
 

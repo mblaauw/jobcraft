@@ -428,7 +428,8 @@ def _run_insights():
 
     while task := tasks.claim_next():
         if task["kind"] == "insight":
-            insights._task(task)
+            with tenancy.scope({"id": task["owner"], "username": "fixture"}):
+                insights._task(task)
         tasks.finish(task["id"])
 
 

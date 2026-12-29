@@ -14,7 +14,7 @@
 {% if state and (state.job or state.done or state.last_no) %}
 <section class="today-block judge-round" id="vijf" aria-labelledby="judge-title">
   <div class="panel-head">
-    <h2 id="judge-title">Vijf voor vandaag</h2>
+    <h2 id="judge-title">Vandaag beoordelen</h2>
     {% if state.job %}<span class="small subtle">Vacature {{ state.position }} van {{ state.size }}</span>{% endif %}
   </div>
   {% if state.last_no %}{{ reasons(state.last_no, '/') }}{% endif %}
@@ -37,9 +37,9 @@
       <button class="button quiet" type="submit" name="answer" value="twijfel">Weet ik niet</button>
     </form>
   </article>
-  <p class="small subtle">Je antwoord zet vergelijkbare vacatures meteen hoger of lager. We kiezen er elke dag vijf waar je antwoord het meest van leert.</p>
+  <p class="small subtle">Met ‘Ja’ of ‘Nee’ help je vergelijkbare vacatures hoger of lager te zetten. Je kunt deze ronde overslaan.</p>
   {% else %}
-  <p class="panel judge-done small">{{ ui.icon('circle-check') }}<span>Klaar voor vandaag. Je lijst is weer wat scherper. Morgen staan er vijf nieuwe klaar.</span></p>
+  <p class="panel judge-done small">{{ ui.icon('circle-check') }}<span>Klaar voor vandaag. Als er nieuwe vacatures zijn, kun je morgen weer verder.</span></p>
   {% endif %}
 </section>
 {% endif %}

@@ -8,52 +8,33 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
-from . import memory, store, tenancy
+from . import account_lifecycle, memory, store, tenancy
+from .contracts import ClaimedTask
+from .store.recovery import release_document
+from .task_submission import AGAIN
+from .task_submission import enqueue as enqueue
+from .task_submission import enqueue_in as enqueue_in
 
 LLM_KINDS = ("match", "consolidate", "document")
 # Whole rounds that are safe to start over, so a restart puts them back in the queue once.
-RESUMABLE_KINDS = ("scan", "match")
+RESUMABLE_KINDS = ("scan", "match", "rerank")
 INTERRUPTED = "Onderbroken door een herstart."
 HEARTBEAT_INTERVAL = 30.0
 log = logging.getLogger("jobcraft.tasks")
-
-
-AGAIN = "_again"  # in a running task's payload: run this once more when it ends
 
 
 class Interrupted(RuntimeError):
     """Raised by a handler that was cut off by a restart: the work did not fail, it did not finish."""
 
 
-def enqueue(
-    kind: str,
-    *,
-    owner: str | None,
-    payload: dict[str, Any] | None = None,
-    dedupe_key: str | None = None,
-    follow: bool = False,
-) -> int:
-    """Queue work. A key keeps one task per subject: asking again while it waits changes nothing.
-
-    ``follow`` is for a caller that just changed what the pass reads (a vote, a profile edit,
-    new vacancies): a pass that already runs read its list before that, so it is marked to
-    run once more. Not for a caller that only wants a fresh number: a page view is no change."""
-    with store.connect() as con:
-        row = con.execute(
-            "INSERT INTO tasks(owner, kind, payload_json, dedupe_key, created_at) "
-            "VALUES (?,?,?,?,?) "
-            "ON CONFLICT(dedupe_key) WHERE status IN ('queued','running') "
-            "DO UPDATE SET payload_json=CASE WHEN ? AND tasks.status='running' "
-            f"THEN json_set(tasks.payload_json,'$.{AGAIN}',1) ELSE tasks.payload_json END "
-            "RETURNING id, owner",
-            (owner, kind, json.dumps(payload or {}, ensure_ascii=False), dedupe_key, store.now(), 1 if follow else 0),
-        ).fetchone()
-        if row["owner"] != owner:
-            raise ValueError("dedupe key belongs to another owner")
-        return int(row["id"])
+@dataclass(frozen=True)
+class Failed:
+    """A handled failure, with safe details for the owner when part of the task succeeded."""
+    message: str
+    result: dict | None = None
 
 
 def _follow_up(con: sqlite3.Connection, task_id: int) -> None:
@@ -74,7 +55,7 @@ def _follow_up(con: sqlite3.Connection, task_id: int) -> None:
     )
 
 
-def claim_next() -> dict | None:
+def claim_next() -> ClaimedTask | None:
     with store.connect() as con:
         row = con.execute(
             "UPDATE tasks SET status='running', started_at=?, heartbeat_at=?, "
@@ -84,8 +65,12 @@ def claim_next() -> dict | None:
             "  SELECT 1 FROM tasks running WHERE running.kind='scan' AND running.status='running')) "
             "AND (kind NOT IN ('match','consolidate','document') OR owner IS NULL OR NOT EXISTS ("
             "  SELECT 1 FROM tasks running WHERE running.owner=t.owner "
-            "  AND running.kind IN ('match','consolidate','document') AND running.status='running')) "
-            "ORDER BY id LIMIT 1) AND status='queued' RETURNING *",
+            "  AND running.kind IN ('match','consolidate','document') AND running.status='running' "
+            # Someone is watching the screen for a document; a background match round of
+            # minutes must not hold it up. Spending is reserved per attempt, so both may run.
+            "  AND NOT (t.kind='document' AND running.kind='match'))) "
+            # Rounds nobody watches go after anything a person is waiting for on screen.
+            "ORDER BY kind IN ('scan','match','index','digest'), id LIMIT 1) AND status='queued' RETURNING *",
             (store.now(), store.now()),
         ).fetchone()
         return dict(row) if row else None
@@ -109,14 +94,33 @@ def finish(task_id: int, result: dict | None = None) -> None:
         _follow_up(con, task_id)
 
 
-def fail(task_id: int, error: str) -> None:
-    with store.connect() as con:
+def _release_status(con: sqlite3.Connection, task_id: int) -> None:
+    """A claim can fail before the handler gets to clear the account's busy flag."""
+    row = con.execute("SELECT kind,owner,payload_json FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if not row:
+        return
+    if row["kind"] == "document":
+        release_document(con, row["owner"], row["payload_json"])
+        return
+    key = {"consolidate": "bootstrap_status", "match": "match_status"}.get(row["kind"])
+    if key:
         con.execute(
-            "UPDATE tasks SET status='error', error=?, finished_at=? "
-            "WHERE id=? AND status='running'",
-            (error[:1000], store.now(), task_id),
+            "UPDATE user_meta SET value='interrupted' WHERE owner=? AND key=? AND value='running' "
+            "AND NOT EXISTS (SELECT 1 FROM tasks WHERE owner=? AND kind=? AND status IN ('queued','running'))",
+            (row["owner"], key, row["owner"], row["kind"]),
         )
-        _follow_up(con, task_id)
+
+
+def fail(task_id: int, error: str, result: dict | None = None) -> None:
+    with store.connect() as con:
+        changed = con.execute(
+            "UPDATE tasks SET status='error', error=?, result_json=?, finished_at=? "
+            "WHERE id=? AND status='running'",
+            (error[:1000], json.dumps(result) if result is not None else None, store.now(), task_id),
+        )
+        if changed.rowcount:
+            _follow_up(con, task_id)
+            _release_status(con, task_id)
 
 
 def cancel(task_id: int, *, owner: str | None) -> bool:
@@ -127,6 +131,8 @@ def cancel(task_id: int, *, owner: str | None) -> bool:
             "WHERE id=? AND owner IS ? AND status='queued'",
             (store.now(), task_id, owner),
         )
+        if cursor.rowcount:
+            _release_status(con, task_id)
     return cursor.rowcount > 0
 
 
@@ -218,27 +224,18 @@ def get(task_id: int, *, owner: str | None = None) -> dict | None:
 
 
 def latest(kind: str, *, owner: str | None = None, key: str | None = None) -> dict | None:
+    sql = "SELECT * FROM tasks WHERE kind=? AND owner IS ?"
+    args = [kind, owner]
+    if key is not None:
+        sql += " AND dedupe_key=?"
+        args.append(key)
     with store.connect() as con:
-        if key is not None:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND dedupe_key=? AND owner IS ? "
-                "ORDER BY id DESC LIMIT 1",
-                (kind, key, owner),
-            ).fetchone()
-        elif owner is None:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND owner IS NULL ORDER BY id DESC LIMIT 1",
-                (kind,),
-            ).fetchone()
-        else:
-            row = con.execute(
-                "SELECT * FROM tasks WHERE kind=? AND owner=? ORDER BY id DESC LIMIT 1",
-                (kind, owner),
-            ).fetchone()
+        row = con.execute(sql + " ORDER BY id DESC LIMIT 1", args).fetchone()
     return dict(row) if row else None
 
 
-_HANDLERS: dict[str, Callable[[dict], dict | None]] = {}
+type Handler = Callable[[ClaimedTask], dict | Failed | None]
+_HANDLERS: dict[str, Handler] = {}
 _STOP = threading.Event()
 _WORKERS: list[threading.Thread] = []
 _HEARTBEAT_STOP = threading.Event()
@@ -247,8 +244,8 @@ _RUNNING: set[int] = set()
 _RUNNING_GUARD = threading.Lock()
 
 
-def handler(kind: str) -> Callable[[Callable[[dict], dict | None]], Callable[[dict], dict | None]]:
-    def register(function: Callable[[dict], dict | None]) -> Callable[[dict], dict | None]:
+def handler(kind: str) -> Callable[[Handler], Handler]:
+    def register(function: Handler) -> Handler:
         _HANDLERS[kind] = function
         return function
 
@@ -268,14 +265,18 @@ def run_one(*, resolve_owner: Callable[[str], dict | None] | None = None) -> boo
     with _RUNNING_GUARD:
         _RUNNING.add(task["id"])
     try:
-        principal = None
-        if task["owner"] is not None:
-            principal = resolve_owner(task["owner"]) if resolve_owner else None
-            if principal is None or principal.get("id") != task["owner"]:
-                raise RuntimeError("Taakeigenaar bestaat niet of is niet actief.")
-        with tenancy.scope(principal):
-            result = function(task)
-        finish(task["id"], result if isinstance(result, dict) else {})
+        with account_lifecycle.access(task["owner"], wait=True):
+            principal = None
+            if task["owner"] is not None:
+                principal = resolve_owner(task["owner"]) if resolve_owner else None
+                if principal is None or principal.get("id") != task["owner"]:
+                    raise RuntimeError("Taakeigenaar bestaat niet of is niet actief.")
+            with tenancy.scope(principal):
+                result = function(task)
+        if isinstance(result, Failed):
+            fail(task["id"], result.message, result.result)
+        else:
+            finish(task["id"], result if isinstance(result, dict) else {})
     except Interrupted:
         interrupted(task["id"])
     except Exception as exc:
@@ -339,13 +340,9 @@ def stop_workers() -> None:
 
 
 def _close_interrupted(con: sqlite3.Connection, row: sqlite3.Row, *, resume: bool = True) -> bool:
-    """End a running task that a restart cut off.
+    """Requeue resumable rounds once after restart, carrying over the attempt count.
 
-    A scan or match round goes back in the queue once, with its attempts carried over,
-    so the second interruption stays an error and a round that keeps dying does not
-    loop. The old row says what happened; only a real failure keeps status 'error'.
-    A stale heartbeat is not a restart: its handler may still be running, so nothing
-    is queued beside it.
+    Never queue a replacement for a stale heartbeat. Its handler may still be running.
     """
     again = resume and row["kind"] in RESUMABLE_KINDS and int(row["attempts"] or 0) < 2
     con.execute(
@@ -368,6 +365,7 @@ def _close_interrupted(con: sqlite3.Connection, row: sqlite3.Row, *, resume: boo
         )
     elif resume:  # a re-rank cut off by a restart still owes the pass that was asked for
         _follow_up(con, row["id"])
+    _release_status(con, row["id"])
     return again
 
 

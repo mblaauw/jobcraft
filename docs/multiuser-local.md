@@ -34,10 +34,16 @@ cache, document and concurrency tests before enabling local accounts.
   cookies (HttpOnly, SameSite=Lax) and session-bound CSRF tokens. Dynamic pages
   use `Cache-Control: no-store`. Use `APP_COOKIE_SECURE=1` when later hosting
   behind HTTPS; no remote deployment is part of this change.
-- Existing maintenance scripts without an explicit account scope still address
-  the legacy account. New user tasks must capture ownership with `tenancy.capture`.
-  Sessions have globally unique upstream UUIDs; document versions are owner-scoped.
-  `scripts/matching_quality.py --user <name>` checks one account explicitly.
+- Personal data requires an explicit owner. Authenticated requests and queued
+  personal tasks bind the account for the duration of the work. Anonymous
+  requests and shared jobs run without an account. In that context,
+  `tenancy.current()` returns `None` and personal reads and writes fail.
+- Local maintenance for the original account must use
+  `with tenancy.legacy_scope():` around the operations that need its data.
+  For a different account use `with tenancy.scope(user):` with a resolved
+  account record. Pass `tenancy.capture(function)` to a new thread when it
+  needs the current account. Exit the scope before starting shared work.
+  `scripts/matching_quality.py --user <name>` selects an account explicitly.
 
 ## Audit hardening
 

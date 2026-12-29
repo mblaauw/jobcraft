@@ -9,7 +9,7 @@ import pytest
 from test_auth import csrf_of
 from test_auth_events import _bootstrap_password, _full_app_client
 from test_jobs_page import client  # noqa: F401
-from test_llm_client import _client
+from test_llm_client import _client, known_provider_caps  # noqa: F401
 
 from app import llm, model_routes, store, tenancy
 from app.llm_client import FakeLLMClient, LLMError, reasoning_body

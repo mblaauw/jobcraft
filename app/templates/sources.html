@@ -40,7 +40,7 @@
     <summary>Details</summary>
     <ul class="meta">
       <li>{{ kind_labels.get(s["kind"], s["kind"]) }}{% if s["notes"] %}: {{ s["notes"] }}{% endif %}</li>
-      {% if full_text and full_text.get(s['id']) is not none %}<li>{{ full_text[s['id']] }}% met volledige tekst</li>{% endif %}
+      {% if full_text and full_text.get(s['id']) is not none %}<li>{{ full_text[s['id']] }}% met minstens 500 tekens</li>{% endif %}
       {% if h and h.history and h.history | length > 1 %}<li>laatste rondes: {{ h.history[-5:] | join(', ') }}</li>{% endif %}
       {% if h and h.skipped %}<li>{{ h.skipped }} pagina's overgeslagen</li>{% endif %}
     </ul>
@@ -71,8 +71,10 @@
 
 {% if scan_status == "running" %}
   <div class="banner" data-auto-refresh="4000">{{ ui.icon('clock') }}<span>Vacatures worden opgehaald.</span></div>
+{% elif scan_status == "error: partial" and summary %}
+  <div class="banner warn" role="status">{{ ui.icon('triangle-alert') }}<span>Niet alle bronnen konden worden opgehaald. {{ summary.new }} nieuw, {{ summary.updated }} bijgewerkt.</span></div>
 {% elif scan_status.startswith("error") %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Ophalen is mislukt.</span><details><summary>Technische toelichting</summary>{{ scan_status[7:] }}</details></div>
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Ophalen is mislukt. {% if admin %}Probeer het later opnieuw met ‘Nu ophalen’.{% else %}Bekijk de bestaande vacatures of probeer het later opnieuw.{% endif %}</span></div>
 {% elif scan_status == "done" and summary %}
   <div class="banner ok">{{ ui.icon('circle-check') }}<span>Laatst opgehaald op {{ ui.nl_date(summary.finished_at, time=True) }}: {{ summary.new }} nieuw, {{ summary.updated }} bijgewerkt.</span></div>
 {% endif %}

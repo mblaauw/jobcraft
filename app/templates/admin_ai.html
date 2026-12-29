@@ -9,8 +9,18 @@
 {% if notice %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ notice }}</span></p>{% endif %}
 {% if failed %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ failed }}</span></p>{% endif %}
 
+{% if not llm_bound or not jev_bound %}
+<div class="banner warn" role="status"><div>
+  <strong>Controleer de maxima per aanvraag</strong>
+  {% if not llm_bound %}<p>Voor tekstgeneratie ontbreken geldige grenzen. Stel LLM_MAX_CALL_USD en LLM_MAX_CALL_TOKENS in.</p>{% endif %}
+  {% if not jev_bound %}<p>Voor snelle beoordelingen is SYSTEMONE_MAX_CALL_USD nodig.</p>{% endif %}
+  <p>Gebruik alleen bovengrenzen die de aanbieder afdwingt voor alle gekozen modellen. Controleer ook de <a href="/admin/instellingen#limits-title">daglimieten</a>.</p>
+</div></div>
+{% endif %}
 <section class="panel" aria-labelledby="routes-title">
   <h2 id="routes-title">Model per taak</h2>
+  {% if probe_ready %}<p class="small muted">Testen doet één aanvraag op je eigen AI-budget. Een nieuwe poging telt ook mee.</p>
+  {% elif llm_bound %}<p class="small muted">Testen is uitgeschakeld. Controleer de AI-verbinding en of je daglimiet ruimte laat voor een aanvraag.</p>{% endif %}
   <p class="small muted">Leeg betekent de standaard. De keuze geldt meteen voor nieuwe aanroepen, ook in de worker. Het tweede vak zegt hoe lang het model mag nadenken: korter maakt een denkend model vaak een paar keer sneller. Weigert een model die keuze, dan antwoordt het zonder.</p>
   <form method="post" action="/admin/ai/modellen" id="routes-form" data-pending-form>{% include '_csrf.html' %}</form>
   <datalist id="known-models">{% for name in available %}<option value="{{ name }}"></option>{% endfor %}</datalist>
@@ -23,7 +33,7 @@
         <div class="route-what"><label for="model-{{ role.id }}"><strong>{{ role.label }}</strong></label><span class="small muted">{{ role.about }}</span></div>
         <input class="input" id="model-{{ role.id }}" form="routes-form" name="model_{{ role.id }}" value="{{ role.chosen }}" placeholder="{{ role.default }}" list="known-models" autocomplete="off" spellcheck="false">
         <select class="input" id="reasoning-{{ role.id }}" form="routes-form" name="reasoning_{{ role.id }}" aria-label="Nadenken bij {{ role.label | lower }}" title="Hoe lang het model mag nadenken">{% for value, name in reasoning_options.items() %}<option value="{{ value }}"{% if role.reasoning == value %} selected{% endif %}>{% if not value and role.reasoning_default %}Standaard ({{ role.reasoning_default | lower }}){% else %}{{ name }}{% endif %}</option>{% endfor %}</select>
-        <form method="post" action="/admin/ai/test" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="role" value="{{ role.id }}"><button class="button quiet small" type="submit" aria-label="Test {{ role.label | lower }}">Test</button></form>
+        <form method="post" action="/admin/ai/test" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="role" value="{{ role.id }}"><button class="button quiet small" type="submit" aria-label="Test {{ role.label | lower }}"{% if not probe_ready %} disabled{% endif %}>Test</button></form>
       </div>
       {% endfor %}
     </div>
@@ -36,7 +46,10 @@
 <div class="grid two">
   <section class="panel" aria-labelledby="usage-title">
     <h2 id="usage-title">Gebruik per soort</h2>
-    <p class="small muted">Cijfers voor deze hele installatie, de afgelopen 14 dagen. {% if priced %}Een AI-dienst die geen prijs meldt, staat hier als $0 geboekt; de echte kosten staan dan bij die dienst.{% else %}De AI-dienst meldt geen prijzen, dus hier staan alleen tokens. De daglimiet per account{% if token_limit %}, {{ ui.number(token_limit) }} tokens,{% endif %} houdt het verbruik in de hand.{% endif %}</p>
+    <p class="small muted">Voor deze installatie, afgelopen 14 dagen. Per aanvraag reserveren we het maximum. Ontbreekt een prijs of tokenaantal, dan blijft dat deel gereserveerd. De kosten kunnen dus hoger zijn dan op je factuur.</p>
+    <p class="small muted">{% if token_limit %}Daglimiet per account · {{ ui.number(token_limit) }} tokens, exclusief Jev.{% endif %} {% if not priced %}De dienst meldt geen prijzen of rekent geen kosten aan.{% endif %}</p>
+    {% set held = overview.kinds | sum(attribute="held") %}
+    {% if held %}<p class="banner" role="status">{{ held }} aanroepen met een openstaande reservering. Ook afgebroken aanvragen tellen mee.</p>{% endif %}
     <div class="table-scroll" role="region" aria-label="AI-gebruik per soort" tabindex="0">
       <table class="table nowrap"><thead><tr><th>Soort</th><th>Aanroepen</th><th>Tokens</th>{% if priced %}<th>Kosten</th>{% endif %}</tr></thead><tbody>
         {% for row in overview.kinds %}<tr><td>{{ row.kind }}</td><td class="num">{{ ui.number(row.calls) }}</td><td class="num">{{ ui.number(row.tokens) }}</td>{% if priced %}<td class="num">${{ "%.4f" | format(row.cost) }}</td>{% endif %}</tr>{% else %}<tr><td colspan="4" class="subtle">Nog geen gebruik.</td></tr>{% endfor %}
@@ -56,7 +69,7 @@
 <section class="panel panel-flush" aria-labelledby="log-title">
   <div class="padded">
     <h2 id="log-title">Logboek</h2>
-    <p class="small muted">Welk model wat deed. De volledige invoer en uitvoer bevat cv-tekst en antwoorden van gebruikers, zonder naam en contactgegevens. Die lees je hier alleen van je eigen account; van anderen staat hij in de logbestanden op de server. Regels verdwijnen na {{ retention }} dagen, en bij het verwijderen van een account.</p>
+    <p class="small muted">Bewaartermijn voor dit logboek is {{ retention }} {{ 'dag' if retention == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Invoer en uitvoer worden op de server opgeslagen en kunnen persoonlijke gegevens bevatten. Hier zie je alleen de inhoud van je eigen aanroepen.{% else %}Bij nieuwe aanroepen bewaren we alleen gebruiksgegevens. Eerdere diagnosegegevens blijven bewaard tot de termijn verloopt.{% endif %}</p>
     <form method="get" class="log-filters" data-autosubmit>
       <div class="field"><label for="f-agent">Taak</label><select id="f-agent" name="taak"><option value="">Alle</option>{% for role, label in labels.items() %}<option value="{{ role }}"{% if filter_agent == role %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="field"><label for="f-owner">Account</label><select id="f-owner" name="account"><option value="">Alle</option>{% for id, name in names.items() %}<option value="{{ id }}"{% if filter_owner == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>

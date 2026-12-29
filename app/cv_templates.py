@@ -11,7 +11,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm
 from docx.text.paragraph import Paragraph
 
-from . import docx_safety
+from . import docx_safety, profile_sections
 
 PROFILE_HEADINGS = {
     "PROFIEL",
@@ -63,6 +63,53 @@ def _is_list(paragraph) -> bool:
     return False
 
 
+def margin_text(document) -> list[str]:
+    """Word stores running headers and footers in separate parts, including first/even pages."""
+    lines = []
+    for part in document.part.package.parts:
+        root = getattr(part, "element", None)
+        if root is not None and root.tag in {qn("w:hdr"), qn("w:ftr")}:
+            for paragraph in root.iter(qn("w:p")):
+                line = "".join(node.text or "" for node in paragraph.iter(qn("w:t"))).strip()
+                if line:
+                    lines.append(line)
+    return lines
+
+
+def require_public(document) -> None:
+    """An uploaded layout copies most of the file. Never carry hidden sections along."""
+    if margin_text(document):
+        raise ValueError("Verwijder tekst uit de kop- en voetteksten van het Word-sjabloon. Zet je gegevens boven Profiel.")
+    for part in document.part.package.parts:
+        root = getattr(part, "element", None)
+        if root is None:
+            continue
+        for paragraph in root.iter(qn("w:p")):
+            text = "".join(node.text or "" for node in paragraph.iter(qn("w:t")))
+            if profile_sections.is_hidden_heading(text):
+                raise ValueError("Verwijder Privé en Open vragen uit het Word-sjabloon.")
+
+
+def replace_heading(document, contact: dict) -> None:
+    """Only use confirmed fields in the contact block above the template's profile."""
+    from .document_design import contact_line
+
+    require_public(document)
+    before = []
+    for paragraph in _all_paragraphs(document):
+        if paragraph.text.strip().upper() in PROFILE_HEADINGS:
+            break
+        if paragraph.text.strip():
+            before.append(paragraph)
+    else:
+        raise ValueError("Het Word-sjabloon heeft geen herkenbare profielkop.")
+    header = [contact.get("name", ""), contact_line(contact)]
+    while len(before) < 2:
+        before.append(paragraph.insert_paragraph_before())
+    for i, paragraph in enumerate(before):
+        paragraph.text = header[i] if i < 2 else ""
+
+
 def inspect_cv(raw: bytes) -> dict:
     """Inspect without writes; return structure only, never personal paragraph text."""
     docx_safety.validate_package(raw)
@@ -70,6 +117,7 @@ def inspect_cv(raw: bytes) -> dict:
         document = Document(io.BytesIO(raw))
     except Exception:
         raise ValueError("Geen leesbaar DOCX-bestand. Kies een geldig bestand opnieuw.") from None
+    require_public(document)
     paragraphs = list(_all_paragraphs(document))
     profiles = [i for i, p in enumerate(paragraphs) if p.text.strip().upper() in PROFILE_HEADINGS]
     strengths = [i for i, p in enumerate(paragraphs) if p.text.strip().upper() in STRONG_HEADINGS]

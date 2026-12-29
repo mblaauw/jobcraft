@@ -132,12 +132,16 @@ def test_events_are_in_the_export_and_gone_with_the_account(client):  # noqa: F8
     with store.connect() as con:
         gone = con.execute("SELECT id FROM users WHERE username='test-user'").fetchone()["id"]
     assert store.list_auth_events(user_id=gone)
-    member.post(
+    workspace = config.DATA_DIR / "users" / gone
+    assert (workspace / "activity").is_dir()
+    response = member.post(
         "/account/verwijderen",
         data={"_csrf": csrf_of(page), "password": password, "confirm": "VERWIJDER"},
         follow_redirects=False,
     )
+    assert response.status_code == 303
     assert store.list_auth_events(user_id=gone) == []
+    assert not workspace.exists()
 
 
 def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, monkeypatch):  # noqa: F811
@@ -161,3 +165,30 @@ def test_the_prune_runs_once_a_day_per_process(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(scheduler, "_last_prune_day", None)
     assert scheduler.run_prune_due() is True
     assert scheduler.run_prune_due() is False
+
+
+def test_the_daily_prune_drops_sessions_that_ended_a_week_ago(env, monkeypatch):  # noqa: F811
+    from app import scheduler, store
+
+    env.client.get("/login")  # an anonymous visitor gets a session row
+    with store.connect() as con:
+        before = con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0]
+        con.execute(
+            "INSERT INTO auth_sessions(token_hash, csrf_token, created_at, last_seen_at, expires_at) "
+            "VALUES ('old', 'x', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', '2026-01-02T00:00:00+00:00')"
+        )
+    monkeypatch.setattr(scheduler, "_last_prune_day", None)
+    assert before >= 1 and scheduler.run_prune_due()
+    with store.connect() as con:
+        assert con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == before
+
+
+def test_an_ended_anonymous_session_goes_when_the_next_visitor_arrives(client):  # noqa: F811
+    from app.auth import sessions
+
+    with store.connect() as con:
+        con.execute("DELETE FROM auth_sessions WHERE user_id IS NULL")
+    sessions._create_session(None, -1)
+    sessions._create_session(None, 3600)
+    with store.connect() as con:
+        assert con.execute("SELECT COUNT(*) FROM auth_sessions WHERE user_id IS NULL").fetchone()[0] == 1

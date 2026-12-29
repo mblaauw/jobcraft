@@ -8,7 +8,9 @@ callers pass what they already know, nothing is read from the store.
 
 from __future__ import annotations
 
+import heapq
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,7 +28,7 @@ LABELS = {
     "escalate": "uitgebreide beoordeling nodig",
 }
 
-HANDLED_STATUSES = ("ignored", "applied", "interview", "offer", "rejected")
+HANDLED_STATUSES = ("ignored", "applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn")
 
 
 @dataclass(frozen=True)
@@ -118,3 +120,44 @@ def route(
     if certain(signals, limits):
         return Route("act", "sure", "de snelle beoordeling is zeker genoeg")
     return Route("escalate", "unsure", "de snelle beoordeling twijfelt")
+
+
+class RouteSummary:
+    """Store only route codes and the highest-ranked eligible window, newest first on ties."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.counts = dict.fromkeys(OUTCOMES, 0)
+        self.history: dict[int, str] = {}
+        self._codes: dict[str, str] = {}
+        self.top: list[tuple[float, int, bool]] = []
+
+    def add(self, job_id: int, decision: Route, rank: float | None) -> None:
+        outcome = decision.outcome
+        self.counts[outcome] += 1
+        code = f"{outcome}:{decision.code}"
+        self.history[job_id] = self._codes.setdefault(code, code)
+        if outcome != "excluded":
+            item = (rank if rank is not None else -1, -len(self.history), outcome == "wait")
+            if len(self.top) < self.limit:
+                heapq.heappush(self.top, item)
+            else:
+                heapq.heappushpop(self.top, item)
+
+    def gap(self) -> dict[str, int]:
+        return {"waiting": sum(wait for _, _, wait in self.top), "of": len(self.top)}
+
+
+def shortlist(decided: Iterable[tuple], limit: int, sample: int) -> list:
+    """Keep only the leading rows in each paid lane, preserving newest-first ties."""
+    pools = {"sure": [], "escalate": []}
+    for position, row in enumerate(decided):
+        decision, rank, _ = row
+        lane = "sure" if decision.code == "sure" else decision.outcome
+        if lane not in pools:
+            continue
+        pool = pools[lane]
+        heapq.heappush(pool, (rank if rank is not None else -1, -position, row))
+        if len(pool) > (sample if lane == "sure" else limit):
+            heapq.heappop(pool)
+    return [row for pool in pools.values() for _, _, row in sorted(pool, reverse=True)]

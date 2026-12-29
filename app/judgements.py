@@ -10,8 +10,20 @@ from __future__ import annotations
 
 import json
 
-from . import feedback, profile, ranking, store, tasks, tenancy, vacancy_reader, vacancy_text
+from . import (
+    feedback,
+    profile,
+    ranking,
+    store,
+    tasks,
+    tenancy,
+    vacancy_reader,
+    vacancy_text,
+)
 from .scoring.digests import current_digest
+from .scoring.rules import rule_score
+from .store import job_events, job_state
+from .store.jobs import cached_recommendations
 from .util import now_iso, now_local
 
 ROUND_KEY = "judge_round"
@@ -46,23 +58,54 @@ def reason_of(job_id: int) -> str:
     return str(_record(job_id).get("reason") or "")
 
 
+def _queue_rerank(con) -> None:
+    owner = tenancy.user_id()
+    tasks.enqueue_in(con, "rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
+
+
+def _save_meta(con, key: str, data: dict) -> None:
+    con.execute("INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES(?,?,?)",
+                (tenancy.user_id(), key, json.dumps(data)))
+
+
 def set_reason(job_id: int, reason: str) -> bool:
-    """Only for a vacancy this person turned down, and only a reason we offer."""
-    job = store.get_job(job_id)
-    if reason not in REASONS or not job or not ((job["vote"] or 0) < 0 or job["status"] == "ignored"):
+    """Save a reason, its history and the required pass as one change."""
+    if reason not in REASONS:
         return False
-    store.meta_set(_reason_key(job_id), json.dumps({**_record(job_id), "reason": reason, "reason_at": now_iso()}))
-    store.record_job_event(job_id, "reason", reason)
-    state = _state()
-    if state.get("last_no") == job_id:
-        store.meta_set(ROUND_KEY, json.dumps({**state, "last_no": None}))
+    with store.connect() as con:
+        if not job_state.record_reason(con, job_id, reason):
+            return False
+        state = _state(con)
+        if state.get("last_no") == job_id:
+            _save_meta(con, ROUND_KEY, {**state, "last_no": None})
+        _queue_rerank(con)
+    if not job_state.large_catalogue(store.WEB_WALK_LIMIT):
+        _learn_now(job_id)
     return True
 
 
-def learn(job_id: int) -> None:
-    """What every vote does: re-rank now, and the full pass in the background."""
+def vote_on(job_id: int, vote: int, *, given: str | None = None, before: dict | None = None) -> bool:
+    """Commit a vote, daily answer if present and its worker pass together."""
+    job = store.get_job(job_id)
+    if job is None:
+        return False
+    large = job_state.large_catalogue(store.WEB_WALK_LIMIT)
+    score = ranking.immediate_score(dict(job, vote=vote)) if large else None
+    with store.connect() as con:
+        job_state.record_vote(con, job_id, vote, rank=score)
+        if given:
+            _save_answer(con, job_id, given, before or {})
+        _queue_rerank(con)
+    if not large:
+        _learn_now(job_id)
+    return True
+
+
+def _learn_now(job_id: int) -> None:
+    """Small catalogues can also update their neighbours immediately."""
     feedback.rebuild()
     ranking.after_vote(job_id)
+    # A worker may have started before this local reblend. Give it the final write.
     owner = tenancy.user_id()
     tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
 
@@ -70,9 +113,15 @@ def learn(job_id: int) -> None:
 # ------------------------------------------------------------------ the daily round
 
 
-def _state() -> dict:
+def _state(con=None) -> dict:
+    if con is None:
+        raw = store.meta_get(ROUND_KEY)
+    else:
+        row = con.execute("SELECT value FROM user_meta WHERE owner=? AND key=?",
+                          (tenancy.user_id(), ROUND_KEY)).fetchone()
+        raw = row[0] if row else None
     try:
-        data = json.loads(store.meta_get(ROUND_KEY) or "{}")
+        data = json.loads(raw or "{}")
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
@@ -146,15 +195,11 @@ def today_round() -> dict:
             "skipped": (state.get("skipped") or [])[-MAX_SKIPPED:],
         }
         store.meta_set(ROUND_KEY, json.dumps(state))
-    open_jobs = [
-        found
-        for job_id in state["ids"]
-        if (found := store.get_job(job_id)) and found["status"] == "new" and not found["vote"]
-    ]  # a vacancy judged elsewhere in the meantime drops out
+    open_jobs = cached_recommendations(state["ids"])
     last_no = store.get_job(state["last_no"]) if state.get("last_no") else None
     if last_no is not None and reason_of(last_no["id"]):
         last_no = None
-    job = dict(open_jobs[0]) if open_jobs else None
+    job = ranking.for_display(open_jobs[0]) if open_jobs else None
     if job:
         job["travel"] = ranking.travel_of(job)
         job["blurb"] = blurb(job)
@@ -171,24 +216,35 @@ def answer(job_id: int, given: str) -> None:
     """A "ja" or "nee" is a vote; "weet ik niet" only moves on and is not asked again."""
     if given not in ANSWERS:
         raise ValueError("unknown answer")
-    state = _state()
     vote = ANSWERS[given]
     job = store.get_job(job_id)
-    # The rank before the vote moves it: measured against the answer, it says how good the list was.
-    store.meta_set(_reason_key(job_id), json.dumps({
-        "answer": given,
-        "asked": job_id in (state.get("ids") or []),
-        "rank_before": job["rank_score"] if job else None,
-        "at": now_iso(),
-    }))
-    store.record_job_event(job_id, "judgement", given, {"asked": job_id in (state.get("ids") or [])})
+    # Freeze all three comparators on the same exposure. A later vote or updated job
+    # must not supply a baseline that was unavailable when the question was asked.
+    before = {}
+    if job and not job["vote"] and job["status"] == "new":
+        raw = dict(job, typed_signals=None, signal_confidence=None)
+        before = {"rule_before": rule_score(raw, profile.read_preferences(), {})[0],
+                  "date_before": store.job_date(job).isoformat()}
+        before["rank_before"] = job["rank_score"]
     if vote:
-        store.set_job_vote(job_id, vote)
-        learn(job_id)
-    else:
+        vote_on(job_id, vote, given=given, before=before)
+    elif job:
+        with store.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            _save_answer(con, job_id, given, before)
+
+
+def _save_answer(con, job_id: int, given: str, before: dict) -> None:
+    state = _state(con)
+    asked = job_id in (state.get("ids") or [])
+    _save_meta(con, _reason_key(job_id), {
+        "answer": given, "asked": asked, "rank_before": None, **before, "at": now_iso(),
+    })
+    job_events._add(con, job_id, "judgement", given, detail={"asked": asked})
+    if not ANSWERS[given]:
         state["skipped"] = [*(state.get("skipped") or []), job_id][-MAX_SKIPPED:]
     state["last_no"] = job_id if given == "nee" else None
-    if job_id in (state.get("ids") or []):
+    if asked:
         state["ids"].remove(job_id)
         state["done"] = int(state.get("done") or 0) + 1
-    store.meta_set(ROUND_KEY, json.dumps(state))
+    _save_meta(con, ROUND_KEY, state)

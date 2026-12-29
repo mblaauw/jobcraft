@@ -27,8 +27,8 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Scans, assessments, documents and digests. Same image and data; the two together
-  # stay within the 2 GB and 2 CPUs the shared host can spare. LibreOffice runs here.
+  # Scans, assessments, documents and digests. Same image and data. Combined limits
+  # for app and worker are 3840 MiB and 2 CPUs. LibreOffice runs here.
   worker:
     image: jobcraft:local
     command: ["uv", "run", "--no-dev", "python", "-m", "app.worker"]
@@ -46,7 +46,7 @@ services:
       - ./seed:/seed:ro
     restart: unless-stopped
     stop_grace_period: 60s
-    # 1.8 GB of this is the embedding model's short-lived child process (app/embed_child.py).
+    # Leave room for the model tokenizer and temporary batches during index refresh.
     mem_limit: 3072m
     cpus: 1.25
     logging:

@@ -8,13 +8,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import employer_research, profile, standards, store
+from . import cv_text, employer_research, profile, standards, store
+from .ai_budget import budget_reached, record_result
+from .application_stories import (  # noqa: F401
+    MAX_STORIES,
+    REMOVED_AT,
+    STORIES,
+    _story_lines,
+    add_story,
+    remove_story,
+    stories,
+    story_id,
+)
 from .llm_client import LLMError
 from .util import now_iso, now_local, parse_json_object
+from .workspace_edits import editing
 
-STORIES = "doc_stories"
-REMOVED_AT = "story_removed_at"
-MAX_STORIES = 20
 # Constraints that strict structured output rejects on some models; they are checked here.
 _LOOSE = {"title", "default", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"}
 
@@ -94,14 +103,7 @@ def schema_for(model: type[BaseModel]) -> dict:
 
 
 def record_usage(usage: dict, agent: str) -> None:
-    store.record_usage(
-        None,
-        "documents",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent=agent,
-    )
+    record_result(usage, "documents", agent)
 
 
 _MONTHS = ("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus",
@@ -114,12 +116,16 @@ def today_line() -> str:
     return f"Vandaag is {today.day} {_MONTHS[today.month - 1]} {today.year}. Reken een periode tot 'heden' tot vandaag."
 
 
-def call_json(mgr, prompt: str, *, agent: str, model: type[BaseModel], ref: str) -> dict:
+def call_json(mgr, prompt: str, *, agent: str, model: type[BaseModel], ref: str, revision: str | None = None) -> dict:
     """One model call that must come back valid; a second try is told what was wrong."""
     schema: dict | None = schema_for(model)
     problem = ""
-    prompt = f"{prompt}\n\n{today_line()}"  # last, so the long fixed part of the prompt stays the same
+    prompt = f"{cv_text.strip_contact(prompt)}\n\n{today_line()}"  # last, so the long fixed part of the prompt stays the same
     for attempt in range(3):
+        if revision is not None and revision != (store.meta_get(REMOVED_AT) or ""):
+            raise ValueError("Je verhalen zijn intussen gewijzigd. Maak het plan opnieuw.")
+        if budget_reached():
+            raise ValueError("Je daglimiet voor AI is bereikt.")
         request = prompt + (f"\n\nJe vorige antwoord was ongeldig: {problem} Geef het hele antwoord opnieuw." if problem else "")
         try:
             text, usage = mgr.generate(request, agent=agent, schema=schema, ref=ref)
@@ -133,7 +139,7 @@ def call_json(mgr, prompt: str, *, agent: str, model: type[BaseModel], ref: str)
         try:
             return model.model_validate(parse_json_object(text)).model_dump()
         except (ValueError, ValidationError) as exc:
-            problem = str(exc)[:600]
+            problem = cv_text.strip_contact(str(exc)[:600])
     raise ValueError(f"{agent}: geen geldig antwoord: {problem}")
 
 
@@ -144,6 +150,7 @@ def _key(job_id: int) -> str:
     return f"plan:{job_id}"
 
 
+@editing()
 def load(job_id: int) -> dict | None:
     raw = store.meta_get(_key(job_id))
     if not raw:
@@ -154,10 +161,12 @@ def load(job_id: int) -> dict | None:
         return None
 
 
+@editing()
 def save(job_id: int, plan: dict) -> None:
     store.meta_set(_key(job_id), json.dumps(plan, ensure_ascii=False))
 
 
+@editing()
 def choose(job_id: int, angle: str, answers: dict[str, str], note: str, remember: bool = True) -> dict:
     """Keep what someone chose and told us; their stories also serve later applications."""
     plan = load(job_id) or {}
@@ -174,67 +183,29 @@ def choose(job_id: int, angle: str, answers: dict[str, str], note: str, remember
     return plan
 
 
-def keep_draft(job_id: int, form) -> None:
+STALE_PLAN = "Je plan is intussen gewijzigd. Controleer de huidige antwoorden en probeer opnieuw."
+
+
+@editing()
+def snapshot(job_id: int) -> tuple[dict | None, str]:
+    plan = load(job_id)
+    return plan, story_id({"plan": plan, "removed": store.meta_get(REMOVED_AT) or ""})
+
+
+@editing()
+def keep_draft(job_id: int, form, *, remember: bool = False) -> str:
     """Keep what was typed in the plan when another form on that page is sent. Nothing becomes
-    a story yet: that happens when the person asks for the writing."""
-    if "toelichting" not in form or not load(job_id):
-        return
+    a story until the person asks for the writing. A stale tab cannot revive a deletion."""
+    if "toelichting" not in form and "invalshoek" not in form:
+        return ""
+    plan, key = snapshot(job_id)
+    if not plan:
+        return "Maak eerst je sollicitatieplan."
+    if plan.get("needs_strategy") or key != form.get("plan_key"):
+        return STALE_PLAN
     answers = {key.removeprefix("antwoord_"): str(value) for key, value in form.items() if key.startswith("antwoord_")}
-    choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""), remember=False)
-
-
-# ---------------------------------------------------------------- stories
-
-
-def stories() -> list[dict]:
-    try:
-        data = json.loads(store.meta_get(STORIES) or "[]")
-    except ValueError:
-        return []
-    return [item for item in data if isinstance(item, dict)]
-
-
-def add_story(question: str, answer: str) -> None:
-    new = (question, answer)
-    kept = [item for item in stories() if (item.get("question"), item.get("answer")) != new]
-    kept.append({"question": question, "answer": answer})
-    store.meta_set(STORIES, json.dumps(kept[-MAX_STORIES:], ensure_ascii=False))
-
-
-def remove_story(index: int) -> None:
-    kept = stories()
-    if 0 <= index < len(kept):
-        gone = kept.pop(index)
-        store.meta_set(STORIES, json.dumps(kept, ensure_ascii=False))
-        store.meta_set(REMOVED_AT, now_iso())
-        _forget_answer(gone.get("question"), str(gone.get("answer")).strip())
-
-
-def _forget_answer(question: str, answer: str) -> None:
-    """Removed means removed: no plan of this account keeps it, to send or to bring back."""
-    for key, raw in store.meta_like(_key("")):
-        try:
-            plan = json.loads(raw)
-        except ValueError:
-            continue
-        asked = {item["id"]: item["question"] for item in (plan.get("strategy") or {}).get("questions", [])}
-        answers = plan.get("answers") or {}
-        left = {name: value for name, value in answers.items() if (asked.get(name), value.strip()) != (question, answer)}
-        if left != answers:
-            plan["answers"] = left
-            store.meta_set(key, json.dumps(plan, ensure_ascii=False))
-
-
-def _story_lines() -> list[str]:
-    """The newest whole stories that fit, oldest first."""
-    lines, size = [], 0
-    for item in reversed(stories()):
-        line = f"- {item['question']}: {item['answer']}"[:2000]  # one long one must not crowd out the rest
-        size += len(line) + 1
-        if size > 5000:
-            break
-        lines.append(line)
-    return lines[::-1]
+    choose(job_id, str(form.get("invalshoek") or ""), answers, str(form.get("toelichting") or ""), remember=remember)
+    return ""
 
 
 def person_source(plan: dict | None = None) -> str:
@@ -243,14 +214,13 @@ def person_source(plan: dict | None = None) -> str:
     told = _story_lines()
     if told:
         parts.append("## Aanvullingen van de gebruiker\n" + "\n".join(told))
-    # Answers still in the plan count as the person's own words too: the writer gets them.
-    asked = {item["id"]: item["question"] for item in ((plan or {}).get("strategy") or {}).get("questions", [])}
-    answered = [f"- {asked.get(key, key)}: {value}" for key, value in ((plan or {}).get("answers") or {}).items()]
+    # Generated questions may name achievements the applicant explicitly denied.
+    answered = [f"- {value}" for value in ((plan or {}).get("answers") or {}).values()]
     if fresh := [line for line in answered if line not in told]:
         parts.append("## Antwoorden van de gebruiker voor deze sollicitatie\n" + "\n".join(fresh))
     if plan and plan.get("note"):
         parts.append("## Toelichting van de gebruiker voor deze sollicitatie\n" + plan["note"])
-    return "\n\n".join(part for part in parts if part)
+    return cv_text.strip_contact("\n\n".join(part for part in parts if part))
 
 
 def employer_source(job: dict, plan: dict | None) -> str:
@@ -322,15 +292,20 @@ def _carry_choices(earlier: dict, plan: dict) -> None:
 
 def make(mgr, job: dict, emit=lambda stage: None) -> dict:
     ref = f"job:{job['id']}"
-    emit("research")
-    pages = employer_research.gather(job)
-    research = call_json(mgr, research_prompt(job, pages), agent="doc_researcher", model=Research, ref=ref)
-    research["employer_facts"] = _sourced_facts(research["employer_facts"], pages)
+    before = load(job["id"]) or {}
+    if before.get("needs_strategy") and before.get("research"):
+        # Only a story went: what we read about the employer still stands and is not bought again.
+        pages, research = before.get("pages") or [], before["research"]
+    else:
+        emit("research")
+        pages = employer_research.gather(job)
+        research = call_json(mgr, research_prompt(job, pages), agent="doc_researcher", model=Research, ref=ref)
+        research["employer_facts"] = _sourced_facts(research["employer_facts"], pages)
     emit("strategy")
-    strategy = call_json(mgr, strategy_prompt(job, research, load(job["id"])), agent="doc_strategist", model=Strategy, ref=ref)
+    revision = store.meta_get(REMOVED_AT) or ""
+    strategy = call_json(mgr, strategy_prompt(job, research, load(job["id"])), agent="doc_strategist", model=Strategy, ref=ref, revision=revision)
     if strategy["recommended_angle"] not in {item["id"] for item in strategy["angles"]} and strategy["angles"]:
         strategy["recommended_angle"] = strategy["angles"][0]["id"]
-    earlier = load(job["id"]) or {}
     plan = {
         "created_at": now_iso(),
         "pages": pages,
@@ -338,10 +313,14 @@ def make(mgr, job: dict, emit=lambda stage: None) -> dict:
         "strategy": strategy,
         "angle": strategy["recommended_angle"],
         "answers": {},
-        "note": earlier.get("note", ""),
     }
-    _carry_choices(earlier, plan)
-    save(job["id"], plan)
+    with editing():
+        if revision != (store.meta_get(REMOVED_AT) or ""):
+            raise ValueError("Je verhalen zijn intussen gewijzigd. Maak het plan opnieuw.")
+        earlier = load(job["id"]) or {}
+        plan["note"] = earlier.get("note", "")
+        _carry_choices(earlier, plan)
+        save(job["id"], plan)
     return plan
 
 
@@ -358,9 +337,8 @@ def writing_brief(plan: dict) -> str:
     angle = next(
         (item for item in strategy.get("angles", []) if item["id"] == plan.get("angle")), None
     )
-    questions = {item["id"]: item["question"] for item in strategy.get("questions", [])}
-    answers = [f"- {questions.get(key, key)}: {value}" for key, value in (plan.get("answers") or {}).items()]
-    return "\n".join(
+    answers = [f"- {value}" for value in (plan.get("answers") or {}).values()]
+    return cv_text.strip_contact("\n".join(
         part
         for part in (
             f"Taal: {research.get('language', 'nl')}. Aanspreekvorm: {research.get('formality', 'je')}.",
@@ -376,4 +354,4 @@ def writing_brief(plan: dict) -> str:
             "Nieuwe antwoorden van de gebruiker:\n" + "\n".join(answers) if answers else "",
         )
         if part and not re.fullmatch(r"[^:]*:\s*", part)
-    )
+    ))

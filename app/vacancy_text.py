@@ -61,7 +61,9 @@ _ALTERNATIVES = "|".join(re.escape(phrase) for phrase in sorted(_KIND_OF, key=le
 # "Organisatie" also occurs mid-sentence, so it needs a line of its own or a colon.
 # Dutch headings are often questions ("Wat ga je doen?"): the question mark belongs to the heading.
 _SPLIT = re.compile(rf"(?<![\w-])({_ALTERNATIVES})(?=\??(?:\s*:|\s+[A-Z\u00c0-\u00dc]|\s*\n|\s*$))", re.I)
-_NOISE_TAIL = re.compile(r"\s(?:Relevante vacatures|Vergelijkbare vacatures|Andere vacatures|Deel deze vacature|Share this)\b.*$", re.I | re.S)
+# As a heading, so capitalised: "we share this ambition" or "onze andere vacatures" mid-sentence
+# must not cut the rest of the vacancy away.
+_NOISE_TAIL = re.compile(r"\s(?:R(?i:elevante vacatures)|V(?i:ergelijkbare vacatures)|A(?i:ndere vacatures)|D(?i:eel deze vacature)|S(?i:hare this))\b.*$", re.S)
 _STRONG_SHORT = {"functieomschrijving", "arbeidsvoorwaarden", "functie-eisen", "work activities", "qualifications", "conditions of employment", "job description"}
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ü])")
 _BULLET = re.compile(r"^\s*(?:[•·\-*–]|\d+[.)])\s+")
@@ -230,7 +232,7 @@ def facts_of(text: str) -> list[tuple[str, str]]:
         elif label == "Salaris":
             # A salary in euros says more than the scale it may mention first, and a training
             # budget or bonus is no salary at all.
-            pay = [item for item in matches if not wishes.NOT_PAY_BEFORE.search(text[max(0, item.start() - 60) : item.start()])]
+            pay = [item for item in matches if wishes.is_pay_context(text, item.start(), item.end())]
             match = next((item for item in pay if "€" in item.group(0)), pay[0] if pay else None)
         else:
             match = matches[0] if matches else None

@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 from . import geo, store, tenancy
 from .adapters.common import make_job, page_text, strip_html
 from .adapters.jsonld import jsonld_company, jsonld_jobs, jsonld_location
-from .source_http import USER_AGENT
+from .source_http import USER_AGENT, landed_public
 
 MAX_BYTES = 3 * 1024 * 1024
 MAX_HOPS = 4
@@ -59,25 +59,13 @@ def _check_public(url: str) -> None:
             raise ImportBlocked(CLOSED)
 
 
-def _landed_public(response: httpx.Response) -> bool:
-    """The address the connection was really made to; True when the transport does not say."""
-    stream = response.extensions.get("network_stream")
-    peer = stream.get_extra_info("server_addr") if stream is not None else None
-    if not peer:
-        return True
-    try:
-        return ipaddress.ip_address(peer[0]).is_global
-    except ValueError:
-        return False
-
-
 def _get(client: httpx.Client, url: str) -> httpx.Response:
     for _ in range(MAX_HOPS):
         _check_public(url)
         with client.stream("GET", url) as response:
             # The name is resolved again for the connection: a name that answered a public
             # address to the check can answer 127.0.0.1 now. What counts is where we landed.
-            if not _landed_public(response):
+            if not landed_public(response):
                 raise ImportBlocked(CLOSED)
             if response.status_code in (301, 302, 303, 307, 308):
                 url = urljoin(url, response.headers.get("location", ""))
@@ -143,7 +131,8 @@ def _private_url(url: str, description: str) -> str:
     """Own URL per account: the shared table keeps one row per URL."""
     owner = hashlib.sha256(tenancy.user_id().encode()).hexdigest()[:12]
     if url:
-        return f"{url.split('#')[0]}#jobcraft-{owner}"
+        # A hash router may put the vacancy identity in the fragment itself.
+        return f"{url}#jobcraft-{owner}"
     return f"https://import.jobcraft.invalid/{owner}/{hashlib.sha256(description.encode()).hexdigest()[:20]}"
 
 
@@ -176,6 +165,7 @@ def add(fields: dict, url: str = "") -> int:
         lat=fields.get("lat"),
         lon=fields.get("lon"),
     )
-    job_id, _created = store.upsert_job(job)
-    store.update_job_status(job_id, "saved")
+    job_id, created = store.upsert_job(job)
+    if created:
+        store.update_job_status(job_id, "saved")
     return job_id

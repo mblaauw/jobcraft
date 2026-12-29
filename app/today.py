@@ -12,12 +12,16 @@ from . import (
     applications,
     career_position,
     document_contact,
+    matching,
     onboarding,
     profile,
     ranking,
     store,
+    systemone,
     tenancy,
 )
+from .scoring import reasons
+from .util import now_local
 
 MAX_TASKS = 5
 VISIT_KEY = "overview_last_visit"
@@ -41,70 +45,86 @@ def _who(card: dict) -> str:
 
 def tasks(columns: list[dict], today: date | None = None) -> list[dict]:
     """At most five things, most urgent first, each with one button."""
-    today = today or date.today()
-    found: list[tuple[float, dict]] = []
+    today = today or now_local().date()
+    found: list[tuple[int, int, dict]] = []
     for column in columns:
         status = column["status"]
         for card in column["cards"]:
             job = card["job"]
             due = card.get("due")
+            board_link = f"/sollicitaties#sollicitatie-{job['id']}"
+            if applications.reminder_paused(card, today):
+                continue
+            deadline = due and due["days"] >= 0
+            tag = f"Deadline {when(due['days'], date.fromisoformat(due['date']))}" if deadline else ""
+            urgent = bool(deadline and due["days"] <= 2)
+            # A confirmed date comes before optional practice, regardless of the stage.
+            days = due["days"] if deadline else date.max.toordinal()
             if status == "interview":
-                found.append((100, {
+                found.append((days, 100, {
                     "title": f"Bereid je gesprek bij {_who(card)} voor",
                     "why": "Ken de vragen die je kunt verwachten en weet wat je zelf wilt vragen.",
-                    "href": f"/jobs/{job['id']}#inzicht", "label": "Bereid je voor", "tag": "Gesprek",
+                    "href": f"/jobs/{job['id']}#inzicht", "label": "Bereid je voor", "tag": tag or "Gesprek",
+                    "urgent": urgent,
                 }))
             elif status == "offer":
-                found.append((95, {
+                found.append((days, 95, {
                     "title": f"Beslis over het aanbod van {_who(card)}",
                     "why": "Vraag bedenktijd en leg het naast wat je zocht voordat je ja zegt.",
-                    "href": "/sollicitaties", "label": "Bekijk het aanbod", "tag": "Aanbod",
+                    "href": board_link, "label": "Bekijk het aanbod", "tag": tag or "Aanbod", "urgent": urgent,
                 }))
             elif status == "saved":
-                if due and due["days"] < 0:
+                if (due and due["days"] < 0) or (not due and not card.get("planned")):
                     continue
                 ready = card["documents"]["cv"] and card["documents"]["letter"]
-                weight = 90 - 5 * due["days"] if due and due["days"] <= 7 else (55 if ready else 45)
-                moment = date.fromisoformat(due["date"]) if due else None
-                found.append((weight, {
+                if not due and card.get("apply_by"):
+                    tag = f"Controleer de sluitingsdatum ({card['apply_by']})"
+                found.append((days, 55 if ready else 45, {
                     "title": f"{'Verstuur' if ready else 'Maak'} je sollicitatie voor {job['title'] or _who(card)}",
-                    "why": (f"{_who(card)}. Je cv en brief staan klaar." if ready else f"{_who(card)}. Een cv en brief op maat duren een paar minuten."),
-                    "href": f"/jobs/{job['id']}/sollicitatie", "label": "Bekijk en verstuur" if ready else "Maak je sollicitatie",
-                    "tag": f"Reageer voor {when(due['days'], moment)}" if due and moment else "",
-                    "urgent": bool(due and due["days"] <= 2),
+                    "why": (f"{_who(card)}. Controleer je cv en brief voordat je ze zelf verstuurt." if ready else f"{_who(card)}. Kijk welke documenten de werkgever vraagt."),
+                    "href": f"/jobs/{job['id']}/sollicitatie" if ready else f"/jobs/{job['id']}",
+                    "label": "Bekijk documenten" if ready else "Bekijk vacature",
+                    "tag": tag,
+                    "urgent": urgent,
+                }))
+            elif status == "applied" and deadline:
+                found.append((days, 60, {
+                    "title": f"Controleer je sollicitatie bij {_who(card)}",
+                    "why": "Je hebt een deadline ingevuld. Kijk wat je nog moet doen.",
+                    "href": board_link, "label": "Bekijk sollicitatie", "tag": tag, "urgent": urgent,
                 }))
             elif status == "applied" and (card.get("days_here") or 0) >= applications.FOLLOW_UP_DAYS:
-                found.append((60, {
+                found.append((days, 60, {
                     "title": f"Neem contact op met {_who(card)}",
-                    "why": f"Je reageerde {card['days_here']} dagen geleden. Weinig mensen bellen na, dus jij valt op.",
-                    "href": "/sollicitaties", "label": "Zo pak je het aan", "tag": "Nabellen",
+                    "why": f"Je reageerde {card['days_here']} dagen geleden. Vraag gerust naar de planning.",
+                    "href": board_link, "label": "Zo pak je het aan", "tag": "Nabellen",
                 }))
     if profile.pending_draft():
-        found.append((40, {
+        found.append((date.max.toordinal(), 40, {
             "title": "Bekijk het voorstel voor je profiel",
             "why": "Je laatste antwoorden zijn verwerkt. Je ziet eerst wat er verandert.",
             "href": "/profile?tab=notities#bijwerken", "label": "Bekijk het voorstel", "tag": "",
         }))
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [task for _weight, task in found[:MAX_TASKS]]
+    found.sort(key=lambda item: (item[0], -item[1]))
+    return [task for _days, _weight, task in found[:MAX_TASKS]]
 
 
 def week(columns: list[dict], today: date | None = None) -> dict:
     """Momentum: what went out this week, what is waiting, what led to a talk."""
-    today = today or date.today()
+    today = today or now_local().date()
     start = (today - timedelta(days=today.weekday())).isoformat()
     sent_week = sum(
         1
         for column in columns
         for card in column["cards"]
-        if ((card.get("since") or {}).get("applied") or "") >= start
+        if start <= ((card.get("milestones") or card.get("since") or {}).get("applied") or "") <= today.isoformat()
     )
     count = {column["status"]: len(column["cards"]) for column in columns}
     return {
         "sent_week": sent_week,
         "waiting": count["applied"],
-        "talks": count["interview"] + count["offer"],
-        **applications.funnel(columns),
+        "talks": count["interview"],
+        "rate": applications.funnel(columns)["rate"],
     }
 
 
@@ -137,8 +157,15 @@ def new_matches(limit: int, since: str | None) -> tuple[list[dict], int]:
     Picking and counting run in SQL on the stored travel estimates, like the job list,
     so the page never walks every vacancy.
     """
-    picks = store.list_jobs_page(limit, 0, "new", sort="rank", within_travel=True, only_unvoted=True)
+    digest, signal_digest = matching.current_digest(), systemone.signals_digest()
+    picks = [
+        ranking.for_display(job, digest, signal_digest)
+        for job in store.list_jobs_page(limit, 0, "new", sort="rank", within_travel=True, only_unvoted=True)
+    ]
+    preferences = profile.read_preferences()
     for item in picks:
+        item["reason_line"] = reasons.reason_line(item, preferences)
+        item["check"] = reasons.check_next(item, preferences)
         item["travel"] = ranking.travel_of(item)
         item["is_new"] = bool(since and (item["first_seen"] or "") > since)
         item["signals"] = ranking.signals_of(item)

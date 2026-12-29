@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
-from app.llm_client import LLMAuthError, LLMError, OpenAICompatClient
+from app.llm_client import LLMAuthError, LLMError, LLMSchemaError, OpenAICompatClient
+
+
+@pytest.fixture(autouse=True)
+def known_provider_caps(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALL_USD", "0.05")
+    monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "4096")
+    monkeypatch.setenv("SYSTEMONE_MAX_CALL_USD", "0.001")
 
 
 def _client(handler, *, retries=0):
@@ -97,3 +106,49 @@ def test_stream_complete_yields_tokens_and_usage():
     assert usage["output_tokens"] == 2
     assert '"stream":true' in seen["body"]
     assert "include_usage" in seen["body"]
+
+
+@pytest.mark.parametrize("header", ["Wed, 21 Oct 2026 07:28:00 GMT", "86400", "nan"])
+def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypatch):
+    waits = []
+    monkeypatch.setattr("app.llm_client.time.sleep", waits.append)
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": header})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    assert _client(handler, retries=1).complete([{"role": "user", "content": "Hoi"}]).text == "ok"
+    assert waits and max(waits) <= 31
+
+
+def test_an_answer_that_is_not_json_is_a_client_error():
+    with pytest.raises(LLMError, match="not JSON"):
+        _client(lambda request: httpx.Response(200, text="<html>Gateway</html>")).complete([{"role": "user", "content": "Hoi"}])
+
+
+def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(json.loads(request.content)["max_tokens"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    client = _client(handler)
+    client.complete([{"role": "user", "content": "x" * 4000}])
+    assert 3000 <= seen[0] <= 3096  # ceiling 4096: the prompt's share is taken off
+    # A prompt that leaves no room is refused unpaid: it would stop the account for the day.
+    with pytest.raises(LLMSchemaError, match="te lang"):  # the kind a match round sets aside for the day
+        client.complete([{"role": "user", "content": "x" * 16000}])
+    assert len(seen) == 1
+
+
+def test_a_cut_off_answer_is_one_failure_not_three_purchases():
+    cut = {"choices": [{"message": {"content": '{"a": "half'}, "finish_reason": "length"}], "usage": {}}
+    calls = []
+    client = _client(lambda request: calls.append(1) or httpx.Response(200, json=cut))
+    with pytest.raises(LLMSchemaError, match="paste niet"):
+        client.complete([{"role": "user", "content": "x"}])
+    assert len(calls) == 1

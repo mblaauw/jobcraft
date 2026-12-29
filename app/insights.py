@@ -5,19 +5,20 @@ Both run in the background, so nobody stares at a page that seems to hang.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime
 
-from . import config, profile, runtime, store, tasks, tenancy
+from . import profile, runtime, store, tasks, tenancy
 from .ai_budget import budget_reached as _budget_reached
+from .ai_budget import record_result
 from .util import now_iso, parse_json_object
 
 log = logging.getLogger("jobcraft")
 
 KINDS = {"gap": "job_gap", "prep": "job_prep"}
 STATUS_PREFIX = "insight_status:"
-STALE_SECONDS = 10 * 60
 PROBLEMS = {
     "ai": "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw.",
     "budget": "Je daglimiet voor AI is bereikt. Morgen kan het weer.",
@@ -39,17 +40,17 @@ def _set_status(kind: str, job_id: int, state: str, **extra) -> None:
 
 
 def status(kind: str, job_id: int) -> dict:
-    """running, done or error; a run that went silent counts as failed."""
+    """A slow request stays visible as long as its exact task is active."""
     try:
         data = json.loads(store.meta_get(_status_key(kind, job_id)) or "{}")
     except ValueError:
         return {}
+    if not isinstance(data, dict):
+        return {}
     if data.get("state") == "running":
-        try:
-            age = (datetime.now(UTC) - datetime.fromisoformat(data.get("updated_at") or "")).total_seconds()
-        except ValueError:
-            age = 0
-        if age > STALE_SECONDS:
+        owner = tenancy.user_id()
+        task = tasks.latest("insight", owner=owner, key=f"insight:{owner}:{kind}:{job_id}")
+        if not task or task["status"] not in ("queued", "running"):
             return {"state": "error"}
     return data
 
@@ -58,16 +59,16 @@ def request(kind: str, job) -> str:
     """Empty when queued or already there; otherwise a key of PROBLEMS."""
     if load(kind, job) is not None or status(kind, job["id"]).get("state") == "running":
         return ""
-    if not config.LLM_API_KEY and getattr(runtime.manager, "client", None) is None:
+    if getattr(runtime.manager, "client", None) is None:
         return "ai"
     if _budget_reached():
         return "budget"
-    _set_status(kind, job["id"], "running")
     owner = tenancy.user_id()
     tasks.enqueue(
         "insight",
         owner=owner,
         payload={"job_id": job["id"], "kind": kind},
+        pending={_status_key(kind, job["id"]): json.dumps({"state": "running", "updated_at": now_iso()})},
         dedupe_key=f"insight:{owner}:{kind}:{job['id']}",
     )
     return ""
@@ -78,6 +79,9 @@ def context(job, problem: str = "") -> dict:
     mark_seen(job["id"])
     found = {kind: load(kind, job) for kind in KINDS}
     states = {kind: ({"state": "done"} if found[kind] else status(kind, job["id"])) for kind in KINDS}
+    for kind, state in states.items():
+        if not found[kind] and state.get("state") == "done":
+            states[kind] = {"state": "stale"}
     if not problem and any(item.get("state") == "error" for item in states.values()):
         problem = "failed"
     return {**found, "insight_state": states, "insight_problem": PROBLEMS.get(problem, PROBLEMS["failed"] if problem else "")}
@@ -91,7 +95,7 @@ def mark_seen(job_id: int) -> None:
 
 
 def load(kind: str, job) -> dict | None:
-    """A saved result stays valid until the vacancy text changes."""
+    """Only reuse results generated for the current vacancy and public profile."""
     raw = store.meta_get(_key(kind, job["id"]))
     if not raw:
         return None
@@ -99,7 +103,9 @@ def load(kind: str, job) -> dict | None:
         data = json.loads(raw)
     except ValueError:
         return None
-    return data if data.get("content_hash") == job["content_hash"] else None
+    if not isinstance(data, dict) or data.get("content_hash") != job["content_hash"]:
+        return None
+    return data if data.get("input_hash") == _input_hash(_prompt(job)) else None
 
 
 def _clean(kind: str, data: dict) -> dict:
@@ -118,53 +124,48 @@ def _clean(kind: str, data: dict) -> dict:
     return {"questions": questions[:6], "ask_them": [str(i) for i in data.get("ask_them") or []][:3]}
 
 
-def generate(kind: str, job) -> dict | None:
-    """Returns None when the AI is unavailable, the budget is spent or the answer is unusable."""
-    manager = runtime.manager
-    if kind not in KINDS or manager is None or manager.client is None or _budget_reached():
-        return None
-    prompt = (
+def _prompt(job) -> str:
+    return (
         "## Profiel\n"
         f"{profile.read_public_excerpt(6000) or '(nog leeg)'}\n\n"
         "## Vacature\n"
         f"Titel: {job['title']}\nOrganisatie: {job['company'] or 'onbekend'}\n\n"
         f"{(job['description'] or '')[:8000]}\n\nAntwoord met alleen de gevraagde JSON."
     )
+
+
+def _input_hash(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode()).hexdigest()
+
+
+def generate(kind: str, job) -> dict | None:
+    """Returns None when the AI is unavailable, the budget is spent or the answer is unusable."""
+    manager = runtime.manager
+    if kind not in KINDS or manager is None or manager.client is None or _budget_reached():
+        return None
+    prompt = _prompt(job)
     try:
         text, usage = manager.generate(prompt, agent=KINDS[kind])
-        store.record_usage(
-            None,
-            "insight",
-            int(usage.get("input_tokens") or 0),
-            int(usage.get("output_tokens") or 0),
-            float(usage.get("cost_usd") or 0.0),
-            agent=KINDS[kind],
-        )
+        record_result(usage, "insight", KINDS[kind])
         result = _clean(kind, parse_json_object(text))
     except Exception:
         log.exception("insight %s failed", kind)
         return None
-    result.update(content_hash=job["content_hash"], created_at=now_iso())
+    # Hash the exact input sent, even if the user edits their profile during the call.
+    result.update(content_hash=job["content_hash"], input_hash=_input_hash(prompt), created_at=now_iso())
     store.meta_set(_key(kind, job["id"]), json.dumps(result, ensure_ascii=False))
     return result
 
 
 @tasks.handler("insight")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
+    tenancy.require_owner(task)
     payload = json.loads(task["payload_json"])
     kind, job_id = str(payload["kind"]), int(payload["job_id"])
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        job = store.get_job(job_id)
-        result = generate(kind, job) if job else None
-        if result is None:
-            _set_status(kind, job_id, "error")
-        else:
-            _set_status(kind, job_id, "done", finished_at=datetime.now(UTC).isoformat())
+    job = store.get_job(job_id)
+    result = generate(kind, job) if job else None
+    if result is None:
+        _set_status(kind, job_id, "error")
+        return tasks.Failed(PROBLEMS["failed"])
+    _set_status(kind, job_id, "done", finished_at=datetime.now(UTC).isoformat())
     return {}

@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>Account</h1>
-    <p class="lede">{% if seeker %}Je inloggegevens en het basis-CV waarop Jobcraft je sollicitaties bouwt.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
+    <p class="lede">{% if seeker and account.id != 'legacy' %}Je inloggegevens en het basis-CV waarop Jobcraft je sollicitaties bouwt.{% elif seeker %}Je inloggegevens, je dagelijkse mail en wat Jobcraft over je bewaart.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
   </div>
 </div>
 
@@ -79,6 +79,8 @@
     </div>
     <div class="setting-body">
       {% if digest.smtp %}
+      {% if request.query_params.get('dagmail') == 'fout' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Vul één geldig e-mailadres in. Er is niets gewijzigd.</span></p>
+      {% elif request.query_params.get('dagmail') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Je keuze voor de dagelijkse mail is opgeslagen.</span></p>{% endif %}
       <form method="post" action="/account/dagmail" class="form-stack">
         {{ csrf_input(request) }}
         <div class="field"><label for="digest-email">E-mailadres</label><input id="digest-email" type="email" name="email" value="{{ digest.email }}" autocomplete="email"></div>
@@ -104,7 +106,8 @@
   <section class="setting" aria-labelledby="data-title">
     <div class="setting-about">
       <h2 id="data-title">Jouw gegevens</h2>
-      <p>Wat de AI over je leest komt uit je cv en antwoorden, zonder je naam en contactgegevens. Deze aanroepen staan 30 dagen in een logbestand op de server, zodat de kwaliteit te controleren is. Van elke keer dat je inlogt bewaren we 90 dagen het moment, je adres en je browser, zodat de beheerder misbruik kan zien. Ook houden we 90 dagen bij welke onderdelen je gebruikt en wanneer, zodat de beheerder ziet wat werkt en wat beter moet: alleen het soort handeling, niet welke vacature en niets van wat je invult. Alles zit in je export en verdwijnt als je je account verwijdert.</p>
+      <p>Het AI-logboek bewaart gebruiksgegevens {{ ai_days }} {{ 'dag' if ai_days == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Ook je invoer en de antwoorden van de AI worden op de server bewaard. Die kunnen persoonlijke gegevens bevatten.{% else %}Bij nieuwe aanroepen slaan we je invoer en de antwoorden van de AI niet op in dit logboek.{% endif %}</p>
+      <p>Van elke keer dat je inlogt bewaren we {{ login_days }} {{ 'dag' if login_days == 1 else 'dagen' }} het moment, je adres en je browser om misbruik te herkennen. We houden {{ activity_days }} {{ 'dag' if activity_days == 1 else 'dagen' }} bij welke onderdelen je gebruikt en wanneer. Daarbij registreren we alleen het soort handeling. Deze gegevens zitten in je export.</p>
     </div>
     <div class="setting-body">
       <form method="post" action="/account/export">

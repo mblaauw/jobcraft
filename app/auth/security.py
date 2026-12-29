@@ -11,10 +11,10 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 
-from .. import activity, tenancy
+from .. import account_lifecycle, activity, tenancy
 from ..web import templates
 from .constants import COOKIE_NAME, CSRF_FIELD, CSRF_HEADER, PUBLIC_PATHS, ROLE_ADMIN, SAFE_METHODS
-from .sessions import _clear_session_cookie, _session_for_request
+from .sessions import _clear_session_cookie, _session_for_request, _session_row
 
 
 def csrf_token(request: Request) -> str:
@@ -137,7 +137,7 @@ def _reject(request: Request, status_code: int, message: str, headers: dict | No
             "error.html",
             {
                 "heading": "Dat lukte niet",
-                "message": "Je sessie is verlopen of deze pagina stond te lang open. Ververs de pagina en probeer het opnieuw.",
+                "message": message if status_code == 409 else "Je sessie is verlopen of deze pagina stond te lang open. Ververs de pagina en probeer het opnieuw.",
                 "action_url": "",
                 "action_label": "",
             },
@@ -213,11 +213,33 @@ def _uncached(response):
 async def middleware(request: Request, call_next):
     """Resolve the session, publish request state and reject anonymous/unsafe calls."""
     session, user, invalid = _session_for_request(request)
+    deleting = request.method == "POST" and request.url.path == "/account/verwijderen"
+    owner = user["id"] if user and not deleting else None
+    try:
+        with account_lifecycle.access(owner):
+            # Deletion may have completed between resolving the session and taking the lock.
+            if (
+                owner and owner != tenancy.LEGACY_ID and session and session.get("token_hash")
+                and _session_row(session["token_hash"]) is None
+            ):
+                session, user, invalid = None, None, True
+            return await _serve(request, call_next, session, user, invalid)
+    except account_lifecycle.AccountBusy as exc:
+        return _uncached(_reject(request, 409, str(exc)))
+
+
+async def _serve(request: Request, call_next, session, user, invalid):
     request.state.user = user
     request.state.csrf_token = (session or {}).get("csrf_token")
     request.state.auth_session_id = (session or {}).get("token_hash")
     request.state.anonymous_session = bool(session) and user is None
+    # Public pages and CSRF errors also render the signed-in navigation. Anonymous
+    # requests must clear any context inherited from the caller.
+    with _scope(user):
+        return await _dispatch(request, call_next, session, user, invalid)
 
+
+async def _dispatch(request: Request, call_next, session, user, invalid):
     invitation = request.url.path.startswith("/uitnodiging/")
     if request.url.path in PUBLIC_PATHS or invitation or request.url.path.startswith("/static/"):
         response = await call_next(request)
@@ -242,10 +264,13 @@ async def middleware(request: Request, call_next):
         return _uncached(_reject(request, 403, "CSRF-token ontbreekt of is ongeldig."))
 
     started = time.monotonic()
-    with _scope(user):
-        response = await call_next(request)
+    response = await call_next(request)
     route = getattr(request.scope.get("route"), "path", "")
-    if route:  # which part of the app was used, never the address or what was typed
+    if route == "/account/verwijderen":
+        # A second deletion request could finish after the workspace has gone.
+        if response.status_code == 303:
+            activity.forget(user["id"])
+    elif route:  # which part of the app was used, never the address or what was typed
         activity.record(
             user["id"], request.method, route, request.url.path, response.status_code,
             int((time.monotonic() - started) * 1000),

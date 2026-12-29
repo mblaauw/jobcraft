@@ -1,4 +1,4 @@
-"""What each AI call received and returned, on disk per account and readable by admins.
+"""Per-account AI call metadata. Content logging is an explicit diagnostic opt-in.
 
 One JSON line per call in `<workspace>/ai-log/YYYY-MM-DD.jsonl`. Living in the account's
 own folder means an account export and deletion include it without extra code. Files older
@@ -11,10 +11,10 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, tenancy
+from . import activity, config, tenancy, workspace_paths
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -30,6 +30,10 @@ def _retention_days() -> int:
         return 30
 
 
+def content_enabled() -> bool:
+    return os.environ.get("AI_LOG_CONTENT") == "1"
+
+
 def _directory(owner: str | None = None) -> Path:
     owner = owner or tenancy.user_id()
     if owner == tenancy.LEGACY_ID:
@@ -41,11 +45,8 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} tekens ingekort]"
 
 
-def _prune(directory: Path, today: datetime) -> None:
-    cutoff = (today - timedelta(days=_retention_days())).strftime("%Y-%m-%d")
-    for path in directory.glob("*.jsonl"):
-        if path.stem < cutoff:
-            path.unlink(missing_ok=True)
+def prune(owner: str, now: datetime) -> None:
+    activity.prune_daily_files(_directory(owner), now, _retention_days())
 
 
 def record(
@@ -74,36 +75,41 @@ def record(
     try:
         now = datetime.now(UTC)
         directory = _directory()
-        directory.mkdir(parents=True, exist_ok=True)
+        workspace_paths.ensure_directory(directory)
         path = directory / f"{now:%Y-%m-%d}.jsonl"
+        if not workspace_paths.regular(path, missing_ok=True):
+            return
         new_day = not path.exists()
-        line = json.dumps(
-            {
-                "at": now.isoformat(),
-                "agent": agent,
-                "model": model,
-                "ref": ref,
-                "input": [
+        row = {
+            "at": now.isoformat(),
+            "agent": agent,
+            "model": model,
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            "cost_usd": float(usage.get("cost_usd") or 0.0),
+            "duration_ms": duration_ms,
+            # Provider errors can quote the request, including personal data.
+            "error": "De aanroep is mislukt." if error else "",
+        }
+        if content_enabled():
+            row.update(
+                ref=ref,
+                input=[
                     {"role": item.get("role"), "content": _clip(str(item.get("content") or ""), limit)}
                     for item in messages
                 ],
-                "output": _clip(output or "", limit),
-                "input_tokens": int(usage.get("input_tokens") or 0),
-                "output_tokens": int(usage.get("output_tokens") or 0),
-                "cost_usd": float(usage.get("cost_usd") or 0.0),
-                "duration_ms": duration_ms,
-                "error": error[:500],
-            },
-            ensure_ascii=False,
-        )
+                output=_clip(output or "", limit),
+                error=error[:500],
+            )
+        line = json.dumps(row, ensure_ascii=False)
         # One write on an append-only file: the web and worker processes cannot interleave.
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             os.write(descriptor, (line + "\n").encode())
         finally:
             os.close(descriptor)
         if new_day:
-            _prune(directory, now)
+            prune(tenancy.user_id(), now)
     except Exception:
         log.exception("could not write the AI log")
 
@@ -111,8 +117,8 @@ def record(
 def _owners() -> list[str]:
     owners = [tenancy.LEGACY_ID]
     root = config.DATA_DIR / "users"
-    if root.is_dir():
-        owners += sorted(path.name for path in root.iterdir() if (path / "ai-log").is_dir())
+    if not root.is_symlink() and root.is_dir():
+        owners += sorted(path.name for path in root.iterdir() if not path.is_symlink() and (path / "ai-log").is_dir())
     return owners
 
 
@@ -121,7 +127,9 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
     files = [
         (path.stem, name, path)
         for name in ([owner] if owner else _owners())
+        if _OWNER.fullmatch(name) and workspace_paths.unlinked(_directory(name))
         for path in _directory(name).glob("*.jsonl")
+        if _DAY.fullmatch(path.stem) and workspace_paths.regular(path)
     ]
     found: list[dict] = []
     for day in sorted({item[0] for item in files}, reverse=True):
@@ -134,12 +142,15 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
                         row = json.loads(raw)
                     except ValueError:
                         continue
+                    if not isinstance(row, dict):
+                        continue
                     if (agent and row.get("agent") != agent) or (model and row.get("model") != model):
                         continue
-                    input_chars = sum(len(item.get("content") or "") for item in row.get("input") or [])
-                    output_chars = len(row.get("output") or "")
-                    row.pop("input", None)
-                    row.pop("output", None)
+                    messages = row.get("input")
+                    input_chars = sum(len(str(item.get("content") or "")) for item in messages
+                                      if isinstance(item, dict)) if isinstance(messages, list) else 0
+                    output_chars = len(str(row.get("output") or ""))
+                    row = _metadata(row, name)
                     found.append(
                         {**row, "owner": name, "day": day, "offset": start,
                          "input_chars": input_chars, "output_chars": output_chars}
@@ -150,15 +161,38 @@ def recent(limit: int = 100, *, agent: str = "", owner: str = "", model: str = "
     return found[:limit]
 
 
+def _metadata(row: dict, owner: str) -> dict:
+    kept = {key: row[key] if isinstance(row.get(key), str) else "" for key in ("at", "agent", "model")}
+    for key in ("input_tokens", "output_tokens", "cost_usd", "duration_ms"):
+        kept[key] = row[key] if isinstance(row.get(key), (int, float)) else 0
+    kept["error"] = "De aanroep is mislukt." if row.get("error") else ""
+    if content_enabled() and tenancy.current() and tenancy.user_id() == owner and "ref" in row:
+        kept["ref"] = row["ref"]
+    return kept
+
+
 def read(owner: str, day: str, offset: int) -> dict | None:
     """One complete call. The path is built only from validated parts."""
     if not _OWNER.fullmatch(owner) or not _DAY.fullmatch(day) or offset < 0:
         return None
     path = _directory(owner) / f"{day}.jsonl"
+    if not workspace_paths.regular(path):
+        return None
     try:
         with path.open("rb") as handle:
             handle.seek(offset)
             row = json.loads(handle.readline())
     except (OSError, ValueError):
         return None
-    return {**row, "owner": owner, "day": day, "offset": offset}
+    if not isinstance(row, dict):
+        return None
+    visible = _metadata(row, owner)
+    if content_enabled() and tenancy.current() and tenancy.user_id() == owner:
+        if isinstance(row.get("input"), list):
+            visible["input"] = [item for item in row["input"] if isinstance(item, dict)]
+        for key in ("output", "error"):
+            if isinstance(row.get(key), str):
+                visible[key] = row[key]
+    else:
+        visible["content_hidden"] = "input" in row or "output" in row
+    return {**visible, "owner": owner, "day": day, "offset": offset}

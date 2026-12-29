@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urljoin
+from urllib.request import getproxies
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -27,6 +29,21 @@ _guard = threading.Lock()
 STOPPING = threading.Event()
 _host_locks: dict[tuple, threading.Lock] = {}
 _last_request: dict[tuple, float] = {}
+
+
+def landed_public(response: httpx.Response) -> bool:
+    """The address the connection was really made to; True when the transport does not say."""
+    stream = response.extensions.get("network_stream")
+    try:
+        peer = stream.get_extra_info("server_addr") if stream is not None else None
+    except OSError:  # no way to tell where it came from
+        return False
+    if not peer:
+        return True
+    try:
+        return ipaddress.ip_address(peer[0]).is_global
+    except ValueError:
+        return False
 
 
 class PoliteClient:
@@ -79,10 +96,19 @@ class PoliteClient:
             outgoing = httpx.Headers(headers or {})
             outgoing["User-Agent"] = USER_AGENT
             try:
-                if payload is None:
-                    response = self.client.get(url, headers=outgoing, follow_redirects=False)
-                else:
-                    response = self.client.post(url, headers=outgoing, json=payload, follow_redirects=False)
+                # Streamed, so the address is judged while the connection is open and before
+                # a byte of the body is read.
+                body = {} if payload is None else {"json": payload}
+                with self.client.stream(
+                    "GET" if payload is None else "POST", url, headers=outgoing, follow_redirects=False, **body
+                ) as response:
+                    # A feed link or redirect that lands inside the network must not become a vacancy.
+                    # shortcut: behind an outbound proxy the peer is the proxy, so nothing is checked there.
+                    if not (getproxies().keys() - {"no"}) and not landed_public(response):
+                        raise httpx.HTTPStatusError(
+                            "Source address is not public", request=response.request, response=response
+                        )
+                    response.read()
             except httpx.RequestError:
                 if attempt == self.retries:
                     raise

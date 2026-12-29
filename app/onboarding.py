@@ -6,8 +6,10 @@ import json
 import logging
 import re
 
-from . import geo, profile, ranking, reach, runtime, store
-from .scoring.rules import GENERIC_ROLE_WORDS
+from . import geo, profile, ranking, reach, runtime, store, systemone
+from .ai_budget import record_result
+from .scoring import eligibility, rules, signals, wishes
+from .store.jobs import cached_recommendations
 from .workflows import _budget_reached
 
 log = logging.getLogger("jobcraft")
@@ -18,7 +20,7 @@ MAX_QUESTIONS = 3
 SWIPE_COUNT = 5
 ANSWERS_HEADING = profile.ANSWERS_HEADING
 ROLES_HEADING = "Gewenste functies"
-HOURS = {"any": (None, None), "tot24": (8, 24), "24-32": (24, 32), "32-40": (32, 40)}
+HOURS = eligibility.HOURS
 TRAVEL_CHOICES = (15, 30, 45, 60, 90)
 SALARY_CHOICES = (2500, 3000, 3500, 4000, 5000, 6000)
 LEVEL_WORDS = {"junior": ["junior", "trainee"], "medior": ["medior"], "senior": ["senior"]}
@@ -50,7 +52,7 @@ def _keywords(role: str) -> list[str]:
     """The whole role plus its distinctive words, so 'Projectleider water' finds both."""
     words = [
         word for word in re.findall(r"[\w-]+", role.lower())
-        if len(word) >= 5 and word not in GENERIC_ROLE_WORDS
+        if len(word) >= 5 and word not in rules.GENERIC_ROLE_WORDS
     ]
     return list(dict.fromkeys([role.lower(), *words]))
 
@@ -73,15 +75,56 @@ def tracks_for(roles: list[str], existing: list[dict]) -> list[dict]:
     return tracks
 
 
-def catalogue_count(roles: list[str], veto: list[str], remote: str, levels: list[str]) -> int:
-    include = [term for track in tracks_for(roles, []) for term in track["keywords"]]
-    exclude = list(veto)
-    if remote in ("remote", "hybrid"):
-        exclude.append("geen thuiswerk")
-    exclude_titles = [
-        word for level, words in LEVEL_WORDS.items() if levels and level not in levels for word in words
-    ]
-    return store.count_catalogue(include, exclude, exclude_titles)
+def catalogue_count(preferences: dict) -> int:
+    """How many new vacancies could fit these choices, including an unsaved home."""
+    include = [term for track in preferences["tracks"] for term in rules.track_keywords(track)]
+    veto = preferences["keywords"]["veto"]
+    requested = preferences["wishes"]
+    filters = preferences["hard_filters"]
+    check_signals = any(filters.get(key) for key, _label in DEALBREAKERS)
+    signal_digest = systemone.signals_digest(preferences=preferences) if check_signals else None
+    home = preferences["home"]
+    home_key = signals._home_key(home)
+
+    def preview(job):
+        text = job["search_text"] or ""
+        if include and not any(rules.has_term(term, text) for term in include):
+            return False
+        if any(rules.has_term(term, text) for term in veto):
+            return False
+        if check_signals:
+            current = job["typed_signals"] and ranking.signals_current(job, signal_digest)
+            if rules.signal_adjust(job if current else {}, text, filters) < 0:
+                return False
+        if requested["contracts"]:
+            offered = wishes.contract_types(text)
+            if offered and not offered.intersection(requested["contracts"]):
+                return False
+        if requested["seniority"]:
+            level = wishes.seniority_of(job["title"] or "")
+            if level and level not in requested["seniority"]:
+                return False
+        if requested["remote"] != "any" and wishes.remote_adjust(text, requested["remote"])[0] < 0:
+            return False
+        if not (home["lat"] or home["lon"]):
+            return True
+        if job["travel_json"] and job["travel_key"] == store.travel_key(home_key, job):
+            return not geo.too_far(geo.judge(json.loads(job["travel_json"]), home))
+        return not geo.too_far(geo.assess(
+            job["location"], job["lat"], job["lon"], job["description"], job["title"], home_settings=home,
+        ))
+
+    check_rows = (include or veto or check_signals or requested["contracts"] or requested["seniority"]
+                  or requested["remote"] != "any" or home["lat"] or home["lon"])
+    return store.count_catalogue(preferences, preview if check_rows else None)
+
+
+def hours_choice(preferences: dict) -> str:
+    hard = preferences["hard_filters"]
+    bounds = hard["hours_min"], hard["hours_max"]
+    if bounds == (8, 24):  # previously "Tot 24" also imposed an unlabelled minimum
+        return "tot24"
+    return next((key for key, pair in HOURS.items() if pair == bounds), "any")
 
 
 def minutes_from(raw: object) -> int:
@@ -105,38 +148,54 @@ def longest_budget(home: dict) -> int:
     return reach.longest(home) or 30
 
 
-def save_home(place: str, minutes: int, modes: list[str]) -> bool:
-    """Store the home and refresh travel estimates; False when the place is unknown.
-
-    One time budget for every way you travel; ticking nothing means e-bike and OV.
-    """
+def proposed_home(place: str, minutes: int, modes: list[str]) -> dict | None:
+    """Build the same travel settings for previews and saves, without writing either."""
     key = " ".join(place.split()).lower()
     if key not in geo.PLACES:
-        return False
-    preferences = profile.read_preferences()
+        return None
     lat, lon = geo.PLACES[key]
     modes = modes_from(modes)
-    home = {
+    return {
         "label": geo.PLACE_LABELS[key],
         "lat": lat,
         "lon": lon,
         **reach.budgets(geo.budget(minutes, 180) or 30, modes),
         "car_available": "auto" in modes,
     }
+
+
+def home_from_form(form) -> dict | None:
+    return proposed_home(
+        str(form.get("place") or ""), minutes_from(form.get("minutes")),
+        [str(mode) for mode in form.getlist("vervoer")],
+    )
+
+
+def save_home(place: str, minutes: int, modes: list[str]) -> bool:
+    home = proposed_home(place, minutes, modes)
+    if not home:
+        return False
+    preferences = profile.read_preferences()
     if preferences["home"] != home:
         preferences["home"] = home
         profile.write_preferences(preferences)
-        ranking.refresh_travel()
+        from .web_helpers import refresh_travel_for_page
+
+        refresh_travel_for_page()
     return True
+
+
+def _reachable(rows: list) -> list:
+    """Resolve missing estimates before showing a card, including a resumed queue after a move."""
+    home = geo.home()
+    return [row for row in signals.prepare_travel(rows) if not geo.too_far(signals.travel_of(row, home))]
 
 
 def pick_swipes() -> list[int]:
     """The best fits with different employers, plus a few further down for contrast."""
-    rows = [
-        row
-        for row in store.list_jobs_page(400, 0, "new", sort="rank", within_travel=True)
-        if not row["vote"]
-    ]
+    candidates = store.list_jobs_page(store.WEB_WALK_LIMIT, 0, "new", sort="rank", within_travel=True,
+                                      only_unvoted=True)
+    rows = _reachable(candidates)
     top = max(SWIPE_COUNT - 3, 1)
     chosen: list = []
     seen: set[str] = set()
@@ -162,7 +221,8 @@ def pick_swipes() -> list[int]:
 
 def swipe_queue() -> list[int]:
     try:
-        return [int(item) for item in json.loads(store.meta_get("start_swipe") or "[]")]
+        ids = [int(item) for item in json.loads(store.meta_get("start_swipe") or "[]")]
+        return [row["id"] for row in _reachable(cached_recommendations(ids))]
     except (TypeError, ValueError):
         return []
 
@@ -204,14 +264,7 @@ def ask_next(exchanges: list[dict]) -> bool:
     except Exception as exc:
         log.warning("start question failed: %s", type(exc).__name__)
         return False
-    store.record_usage(
-        None,
-        "onboarding",
-        int(usage.get("input_tokens") or 0),
-        int(usage.get("output_tokens") or 0),
-        float(usage.get("cost_usd") or 0.0),
-        agent="onboarding",
-    )
+    record_result(usage, "onboarding", "onboarding")
     question = " ".join(text.split())[:400]
     if not question:
         return False
@@ -223,6 +276,25 @@ def ask_next(exchanges: list[dict]) -> bool:
 
 def _words(raw: object) -> list[str]:
     return split_terms(str(raw or ""))
+
+
+def save_roles(roles: list[str], changed: bool, note: str) -> None:
+    """Keep the public profile in sync when the last selected role is removed."""
+    text = ", ".join(roles) or "Staat nog open."
+    sections = profile.split_sections(profile.read_profile())
+    found = [part for part in sections if part["heading"].casefold() == ROLES_HEADING.casefold()]
+    if not found:
+        if roles or changed or not profile.profile_exists():
+            profile.merge_sections({ROLES_HEADING: text}, note=note)
+        return
+    # Replace the public choices once. Keep private subsections from every copy.
+    hidden = [profile.partition_body(part["text"])[1] for part in found]
+    body = "\n\n".join([text, *filter(None, hidden)])
+    if len(found) == 1 and found[0]["text"] == body:
+        return
+    found[0]["text"] = body
+    remaining = [part for part in sections if part is found[0] or part not in found]
+    profile.write_profile(profile.join_sections(remaining), note=note)
 
 
 def apply_choices(preferences: dict, form) -> tuple[list[str], bool]:
@@ -264,20 +336,12 @@ def _keep_weighted(preferences: dict, tagged: str, plain: tuple[str, str], words
 
 def choices_context(preferences: dict) -> dict:
     """What the wishes form needs to show the current choices."""
-    hard = preferences["hard_filters"]
     return {
         "roles": ", ".join(track["name"] for track in preferences["tracks"]),
         "likes": ", ".join([str(item.get("tag")) for item in preferences.get("likes") or []] + preferences["keywords"]["boost"]),
         "veto": ", ".join([str(item.get("tag")) for item in preferences.get("dislikes") or []] + preferences["keywords"]["veto"]),
-        "hours_choice": next(
-            (key for key, (low, high) in HOURS.items() if (hard["hours_min"], hard["hours_max"]) == (low, high)), "any"
-        ),
+        "hours_choice": hours_choice(preferences),
         "salary_choices": SALARY_CHOICES,
         "dealbreakers": DEALBREAKERS,
-        "count": catalogue_count(
-            [track["name"] for track in preferences["tracks"]],
-            preferences["keywords"]["veto"],
-            preferences["wishes"]["remote"],
-            preferences["wishes"]["seniority"],
-        ),
+        "count": catalogue_count(preferences),
     }

@@ -1,6 +1,7 @@
 {# Strengths and weak spots, told the way a recruiter would never say them out loud. #}
 <section class="position" id="positie" aria-labelledby="positie-title">
   <h2 id="positie-title" class="visually-hidden">Je positie</h2>
+  {% if request.query_params.get('fout') == 'limiet' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Je daglimiet voor AI is bereikt. Morgen kan het weer.</span></p>{% endif %}
   {% if position_status == 'running' %}
   <div class="position-wait" data-auto-refresh="5000" aria-live="polite">
     <span class="work-dot" aria-hidden="true"></span>

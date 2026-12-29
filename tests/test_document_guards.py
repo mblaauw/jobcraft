@@ -33,6 +33,7 @@ def test_an_invented_name_does_not_pass_as_letters_inside_another_word():
 def test_style_checks_read_words_not_letters():
     assert style_problems(["Zij is compassievol en werkte 2019 – 2021 bij de gemeente."]) == []
     assert style_problems(["Mijn passie is groen."]) == ['Cliché: "passie".']
+    assert style_problems(["Passief inkomen en passieve systemen."]) == []
     assert style_problems(["Het werk – en dat meen ik – is mooi."])
 
 
@@ -76,14 +77,18 @@ def test_one_failed_document_of_two_is_named_and_only_that_one_is_redone(client,
         status = workflows._doc_status(job_id)
         assert status["state"] == "error" and status["retry"] == "motivatie"
         assert "cv is gemaakt" in status["error"] and "alleen nog je brief" in status["error"]
-        monkeypatch.setattr(studio.config, "LLM_API_KEY", "set")
+        monkeypatch.setattr(studio, "ai_available", lambda: True)
         assert studio._enqueue(job_id, "both") == ""
         assert json.loads(store.meta_get(f"doc_status:{job_id}"))["kind"] == "motivatie"
 
 
 def test_version_numbers_are_handed_out_one_at_a_time():
-    assert document_pipeline._save_lock(3, "resume") is document_pipeline._save_lock(3, "resume")
-    assert document_pipeline._save_lock(3, "resume") is not document_pipeline._save_lock(3, "motivatie")
+    from app.document_versions import reserve
+
+    assert reserve(3, "resume", 1) == 1
+    assert reserve(3, "resume", 1) == 2
+    assert reserve(3, "motivatie", 1) == 1
+    assert reserve(3, "resume", 8) == 8
 
 
 def test_a_failed_cv_reading_keeps_the_text_for_another_try(monkeypatch):

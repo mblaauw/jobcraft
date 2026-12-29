@@ -8,9 +8,9 @@ working notes that read as facts, or the loss of the parts matching relies on.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-from . import config, cv_text, profile, store
+from . import cv_text, profile, store
+from .workspace_paths import profile_file
 
 PHONE = re.compile(r"(?<![\w.])\+?\d[\d ()\-]{8,}\d(?![\w.])")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
@@ -33,10 +33,8 @@ def previous_version() -> str:
             return ""
         if row["note"] != MANUAL_NOTE:
             continue
-        path = Path(row["path"]).resolve()
-        if path.is_relative_to(config.user_path(profile.HISTORY_DIR).resolve()) and path.exists():
-            return path.read_text()
-        return ""
+        path = profile_file(row["path"], "history")
+        return path.read_text() if path else ""
     return ""
 
 
@@ -67,7 +65,7 @@ def notes_apart(markdown: str) -> tuple[str, str]:
 
 def contact_apart(markdown: str) -> tuple[str, dict]:
     """Contact details leave the public profile: (profile without them, what was found)."""
-    found = cv_text.contact_of(markdown)
+    found = cv_text.contact_of(profile.public_excerpt(markdown, len(markdown) + 100, skip=(profile.ANSWERS_HEADING,)))
     sections = profile.split_sections(markdown)
     changed = False
     for item in _public(sections):

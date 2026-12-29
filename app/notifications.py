@@ -9,6 +9,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from . import digest, ranking, store
+from .store.jobs import cached_recommendations
 from .util import now_iso
 
 log = logging.getLogger("jobcraft")
@@ -92,8 +93,7 @@ def pending() -> list[dict]:
             ids = [*ids, *(item for item in shown["ids"] if item not in ids)]
     except (ValueError, KeyError, TypeError):
         pass
-    jobs = [store.get_job(job_id) for job_id in ids]
-    return [dict(job) for job in jobs if job and job["status"] == "new" and not job["vote"]]
+    return [ranking.for_display(job) for job in cached_recommendations(ids)]
 
 
 def mark_seen() -> None:
@@ -107,6 +107,6 @@ def mark_seen() -> None:
 def badge_count() -> int:
     """For the navigation on every page; must never break a page."""
     try:
-        return len(json.loads(store.meta_get("new_matches") or "[]"))
+        return len(cached_recommendations(_ids("new_matches")))
     except (ValueError, sqlite3.OperationalError):
         return 0

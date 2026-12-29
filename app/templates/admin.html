@@ -33,6 +33,7 @@
   <section class="panel" aria-labelledby="ai-title">
     <h2 id="ai-title">AI vandaag</h2>
     <p class="stat-lead">{{ ui.number(ai.tokens_today) }} tokens</p>
+    {% if ai.held %}<p class="small muted">Inclusief reserveringen voor {{ ai.held }} aanroepen zonder volledige bevestiging in de afgelopen 14 dagen.</p>{% endif %}
     <p class="small muted">Zonder Jev, zoals de daglimiet per account telt.</p>
     <dl class="stats">
       <div><dt>Drukste account</dt><dd>{% if ai.token_limit %}{{ ai.share }}% van {{ ui.number(ai.token_limit) }}{% else %}geen limiet{% endif %}</dd></div>

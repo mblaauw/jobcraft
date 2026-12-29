@@ -57,6 +57,39 @@ document.save(path)
 result = convert_pdf(path)
 assert result and pathlib.Path(result).stat().st_size > 0
 print("pdf ok")
+
+# Read the actual Word and LibreOffice outputs, before and after confirmation.
+from app import config, document_contact, document_pipeline, profile, store, tenancy
+from pypdf import PdfReader
+from zipfile import ZipFile
+from app import auth
+owner = auth._get_user_by_id(tenancy.LEGACY_ID)
+assert owner
+with tenancy.scope(dict(owner)):
+    profile.write_profile("## Over mij\nPlanner\n## Privé\nprivate@example.invalid", "synthetic")
+    store.meta_set("digest_email", "digest@example.invalid")
+    document_contact.suggest({"email": "suggested@example.invalid"})
+    jid, _ = store.upsert_job(dict(source_id="test", url="https://example.test/1", title="Planner",
+        company="Test", location="Utrecht", hours="24 uur", description="Planning", content_hash="test"))
+    job = dict(store.get_job(jid))
+    for confirmed in (False, True):
+        if confirmed:
+            document_contact.save({"name": "Test Persoon", "email": "approved@example.invalid"})
+        for kind, content in (
+            ("motivatie", {"salutation": "Beste lezer,", "paragraphs": ["Planning."]}),
+            ("resume", dict(headline="Planner", profile="Planning", highlights=["Plannen"],
+                            skills=["Plannen"], experience=[], education=[], languages=["Nederlands"])),
+        ):
+            version = document_pipeline.save_version(job, kind, content)
+            row = store.get_document(version["id"])
+            with ZipFile(config.DATA_DIR / row["docx_path"]) as archive:
+                word = archive.read("word/document.xml").decode()
+            pdf = "".join(p.extract_text() for p in PdfReader(config.DATA_DIR / row["pdf_path"]).pages)
+            for text in (word, pdf):
+                text = "".join(text.split())
+                assert all(prefix+"@example.invalid" not in text for prefix in ("private", "digest", "suggested"))
+                assert ("approved@example.invalid" in text) == confirmed
+    print("contact checks passed for Word and PDF")
 '
 
 # The example proxy config, in front of the running app, under /jobcraft/.

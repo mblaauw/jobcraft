@@ -7,7 +7,8 @@ import sqlite3
 
 from fastapi import Request
 
-from .. import config, profile, store
+from .. import activity, ai_log, config, profile, store
+from ..store import auth_events
 from ..web import templates
 from .activity import browser_label
 from .constants import ANONYMOUS_TTL_SECONDS, MIN_PASSWORD_LENGTH, ROLE_ADMIN
@@ -89,9 +90,13 @@ def _account_response(request: Request, *, user: dict, error: str = "", status_c
             "seeker": profile.seeker(user),
             "devices": _session_count(user["id"]),
             "error": error,
-            "has_cv": (config.seed_dir() / config.seed_files()["cv"]).is_file(),
+            "has_cv": config.seed_file(config.seed_files()["cv"]).is_file(),
             "cv_generated": _cv_generated(),
             "digest": _digest_view(),
+            "log_content": ai_log.content_enabled(),
+            "ai_days": ai_log._retention_days(),
+            "login_days": auth_events.retention_days(),
+            "activity_days": activity.retention_days(),
         },
         status_code=status_code,
     )

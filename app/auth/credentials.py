@@ -3,15 +3,23 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 from base64 import b64decode, b64encode
+
+# One scrypt call holds 16 MB. Sign-in is open to anyone and runs in a 40-thread pool, so
+# parallel posts would otherwise add up to the container's memory limit.
+_slots = threading.BoundedSemaphore(4)
+
+
+def _scrypt(password: str, **options) -> bytes:
+    with _slots:
+        return hashlib.scrypt(password.encode("utf-8"), **options)
 
 
 def hash_password(password: str) -> str:
     """Salted scrypt hash, stdlib only: ``scrypt$n$r$p$salt$digest`` (base64)."""
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024
-    )
+    digest = _scrypt(password, salt=salt, n=2**14, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
     return "scrypt$16384$8$1${}${}".format(
         b64encode(salt).decode("ascii"), b64encode(digest).decode("ascii")
     )
@@ -39,15 +47,7 @@ def verify_password(password: str, stored: str | None) -> bool:
     if not 8 <= len(salt) <= 64 or len(expected) < 16:
         return False
     try:
-        candidate = hashlib.scrypt(
-            password.encode("utf-8"),
-            salt=salt,
-            n=n,
-            r=r,
-            p=p,
-            dklen=len(expected),
-            maxmem=128 * 1024 * 1024,
-        )
+        candidate = _scrypt(password, salt=salt, n=n, r=r, p=p, dklen=len(expected), maxmem=128 * 1024 * 1024)
     except (ValueError, OverflowError):
         return False
     return secrets.compare_digest(candidate, expected)

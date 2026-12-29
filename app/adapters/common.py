@@ -42,6 +42,19 @@ def safe_detail_get(client, url: str, entry: dict):
         if entry["failure_streak"] >= DETAIL_FAILURE_LIMIT:
             raise
         return None
+    if response.status_code in (401, 403) and not entry.get("items"):
+        # Nothing read yet and page after page is closed to us: the site refuses the scan.
+        # A longer run than for a site that is down, since a few closed pages can head a healthy round.
+        entry["details_skipped"] = entry.get("details_skipped", 0) + 1
+        entry["refused_streak"] = entry.get("refused_streak", 0) + 1
+        if entry["refused_streak"] >= 4 * DETAIL_FAILURE_LIMIT:
+            raise httpx.HTTPStatusError(
+                f"{entry['refused_streak']} pagina's achter elkaar gaven HTTP {response.status_code}",
+                request=getattr(response, "request", None),
+                response=response,
+            )
+        return response
+    entry.pop("refused_streak", None)
     if response.status_code == 429 or response.status_code >= 500:
         # The site is rate-limiting or down. Each such answer already cost the client's own
         # retries and pauses; going on would hold the one scan slot for hours and bring nothing.

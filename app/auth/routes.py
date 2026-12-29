@@ -7,7 +7,7 @@ import uuid
 from fastapi import Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import profile
+from .. import account_lifecycle, profile
 from . import activity
 from .bootstrap import (
     _bootstrap_credentials_lock,
@@ -87,6 +87,7 @@ def login_submit(
     csrf: str = Form("", alias=CSRF_FIELD),
     next_url: str = Form("", alias="next"),
 ):
+    username = username[:64]  # twice the longest name: nothing longer is kept, logged or echoed
     session_id = getattr(request.state, "auth_session_id", None)
     session = _session_row(session_id) if session_id else None
     target = safe_next(next_url)
@@ -129,36 +130,48 @@ def login_submit(
     if row is None:
         _verify_dummy_password(password)
     valid_password = verify_password(password, row["password_hash"]) if row is not None else False
-    if row is None or not row["active"] or not valid_password:
-        _record_failure(key)
-        log.warning("login failed for user=%r", username)
-        activity.record(request, "login_failed", user_id=row["id"] if row is not None else None, username=username)
-        csrf = _rotate_csrf(session["token_hash"]) or session["csrf_token"]
-        request.state.csrf_token = csrf
-        return _login_response(
-            request,
-            error="Onjuiste gebruikersnaam of wachtwoord.",
-            username=username,
-            next_url=target,
-            status_code=401,
-        )
+    # A sign-in starts anonymous. Acquire the target account's lock after
+    # verification and recheck the credentials before publishing a session.
+    with account_lifecycle.access(row["id"] if row is not None else None):
+        if row is not None:
+            current = _get_user_by_id(row["id"])
+            valid_password = valid_password and current is not None and current["password_hash"] == row["password_hash"]
+            if current is None:
+                return _login_response(
+                    request, error="Onjuiste gebruikersnaam of wachtwoord.", username=username,
+                    next_url=target, status_code=401,
+                )
+            row = current
+        if row is None or not row["active"] or not valid_password:
+            _record_failure(key)
+            log.warning("login failed for user=%r", username)
+            activity.record(request, "login_failed", user_id=row["id"] if row is not None else None, username=username)
+            csrf = _rotate_csrf(session["token_hash"]) or session["csrf_token"]
+            request.state.csrf_token = csrf
+            return _login_response(
+                request,
+                error="Onjuiste gebruikersnaam of wachtwoord.",
+                username=username,
+                next_url=target,
+                status_code=401,
+            )
 
-    _clear_failures(key)
-    _revoke_session(session["token_hash"])
-    token, csrf = _create_session(row["id"], SESSION_TTL_SECONDS, request.headers.get("user-agent"))
-    _mark_login(row["id"])
-    with _bootstrap_credentials_lock:
-        accounts = _read_bootstrap_accounts()
-        if isinstance(accounts.get(row["username"]), dict) and accounts[row["username"]].get(
-            "password"
-        ):
-            accounts[row["username"]]["password"] = None
-            _write_bootstrap_accounts(accounts)
-    response = RedirectResponse(url=target or _default_home(row), status_code=303)
-    _set_session_cookie(response, token, SESSION_TTL_SECONDS)
-    log.info("login ok for user id=%s", row["id"])
-    activity.record(request, "login_ok", user_id=row["id"])
-    return response
+        _clear_failures(key)
+        _revoke_session(session["token_hash"])
+        token, csrf = _create_session(row["id"], SESSION_TTL_SECONDS, request.headers.get("user-agent"))
+        _mark_login(row["id"])
+        with _bootstrap_credentials_lock:
+            accounts = _read_bootstrap_accounts()
+            if isinstance(accounts.get(row["username"]), dict) and accounts[row["username"]].get(
+                "password"
+            ):
+                accounts[row["username"]]["password"] = None
+                _write_bootstrap_accounts(accounts)
+        response = RedirectResponse(url=target or _default_home(row), status_code=303)
+        _set_session_cookie(response, token, SESSION_TTL_SECONDS)
+        log.info("login ok for user id=%s", row["id"])
+        activity.record(request, "login_ok", user_id=row["id"])
+        return response
 
 
 

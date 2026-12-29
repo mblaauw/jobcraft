@@ -183,3 +183,33 @@ def test_getro_board_reads_new_jobs_and_keeps_live_ones_from_expiring(client, mo
     pages[f"{base}/jobs"] = "<html>geen data</html>"
     with pytest.raises(ValueError):
         getro._scan_getro(Site(), source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+
+
+def test_sitemap_addresses_in_cdata_are_read_and_a_foreign_office_in_dutch_is_left_out():
+    from app.adapters.ats import dutch_office
+    from app.adapters.jsonld import _locs
+
+    xml = "<loc> https://h.test/a?x=1&amp;y=2 </loc><loc><![CDATA[https://h.test/b]]></loc>"
+    assert _locs(xml) == ["https://h.test/a?x=1&amp;y=2", "https://h.test/b"]  # stored addresses stay as they were
+    assert not any(dutch_office(office) for office in ("Zurich, Zwitserland", "Halle, Duitsland"))
+    assert dutch_office("Halle, Nederland") and dutch_office("Utrecht") and dutch_office("America, Limburg")
+
+
+def test_a_site_that_refuses_every_page_fails_the_source():
+    import httpx
+
+    from app.adapters import common
+
+    class Refusing:
+        def get(self, url, **kwargs):
+            return httpx.Response(403, request=httpx.Request("GET", url))
+
+    entry = {}
+    for number in range(common.DETAIL_FAILURE_LIMIT + 1):  # a few closed pages can head a healthy round
+        common.safe_detail_get(Refusing(), f"https://h.test/{number}", entry)
+    with pytest.raises(httpx.HTTPStatusError):
+        for number in range(4 * common.DETAIL_FAILURE_LIMIT):
+            common.safe_detail_get(Refusing(), f"https://h.test/{number}", entry)
+    reading = {"items": 3}  # a round that did read vacancies: closed pages are no failing source
+    for number in range(common.DETAIL_FAILURE_LIMIT + 1):
+        common.safe_detail_get(Refusing(), f"https://h.test/{number}", reading)

@@ -137,3 +137,10 @@ def prune_auth_events(days: int | None = None) -> int:
     cutoff = _since(days or retention_days())
     with connect() as con:
         return con.execute("DELETE FROM auth_events WHERE at<?", (cutoff,)).rowcount
+
+
+def prune_auth_sessions() -> int:
+    """Sessions that ended a week ago. Every visitor of the sign-in page gets one, so a
+    long-running server would otherwise only lose them at a restart."""
+    with connect() as con:
+        return con.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (_since(7),)).rowcount

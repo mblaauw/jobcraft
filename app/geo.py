@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v6"  # v6: several offices listed, the nearest counts
+TRAVEL_VERSION = "travel-times-v8"  # v8: "Heel Nederland" is the country, not the villages Heel or Nederland
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -58,7 +58,10 @@ AUTO_PATTERN = re.compile(
 
 
 def employer_transport(text: str) -> bool:
-    for clause in re.split(r"[.!?;\n]", text.lower()):
+    text = text.lower()
+    if "auto" not in text:
+        return False
+    for clause in re.split(r"[.!?;\n]", text):
         for match in AUTO_PATTERN.finditer(clause):
             before, after = clause[: match.start()], clause[match.end() :]
             negated_before = re.search(
@@ -131,7 +134,10 @@ def fully_remote(location: str | None, text: str | None) -> bool:
     """Work that names no office to travel to: "Remote - Netherlands", or "volledig thuis"."""
     from .scoring.wishes import remote_kind
 
-    return bool(_REMOTE_PLACE.search(_norm(location))) or remote_kind((text or "").lower()) == "Volledig thuis"
+    if _REMOTE_PLACE.search(_norm(location)):
+        return True
+    lower = (text or "").lower()
+    return ("remote" in lower or "thuis" in lower) and remote_kind(lower) == "Volledig thuis"
 
 
 def reach_line(settings: dict) -> str:
@@ -188,10 +194,19 @@ def _contains_place(text: str, place: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(place)}(?!\w)", text))
 
 
+_COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nederland(?!\w)")
+
+
+def _place_text(text: str) -> str:
+    # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
+    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
+    # The country is no place to travel to (Nederland and Heel are also villages).
+    return _COUNTRY.sub(" ", text).strip(" ,")
+
+
 @lru_cache(maxsize=8192)
 def _find_place(text: str) -> str | None:
-    # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
-    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text))
+    text = _place_text(text)
     for city, districts in DISTRICTS.items():
         if _contains_place(text, city) and any(_contains_place(text, item) for item in districts):
             return city
@@ -202,7 +217,7 @@ def _find_place(text: str) -> str | None:
 
 def _listed_places(text: str) -> list[str]:
     """Each town of a location that is a plain list of towns ("Utrecht, Amsterdam en Zwolle")."""
-    text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text))
+    text = _place_text(text)
     found = []
     for piece in re.split(r"\s*[,;/|·]\s*", text):
         # "Beek en Donk" is one town; only a piece that is no town itself is split on "en".

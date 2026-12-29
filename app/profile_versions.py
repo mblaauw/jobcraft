@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import difflib
-from pathlib import Path
 
-from . import config, profile, store
+from . import profile, store
+from .workspace_paths import profile_file
 
 MAX_LINES = 30
 
 
 def _read(row) -> str | None:
-    path = Path(row["path"]).resolve()
-    if not path.is_relative_to(config.user_path(profile.HISTORY_DIR).resolve()) or not path.exists():
-        return None
-    return path.read_text()
+    path = profile_file(row["path"], "history")
+    return path.read_text() if path else None
 
 
 def history(limit: int = 15) -> list[dict]:

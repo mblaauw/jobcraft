@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import config
+from .. import config, workspace_paths
 from ..util import now_iso
 
 ANSWER_RE = re.compile(
@@ -22,6 +22,8 @@ ANSWER_RE = re.compile(
 def _owners(data_dir: Path) -> list[tuple[str, Path]]:
     owners = [("legacy", data_dir / "profile")]
     users = data_dir / "users"
+    if users.is_symlink():
+        raise ValueError("Invalid users folder")
     if users.exists():
         for path in sorted(users.iterdir()):
             if path.is_dir():
@@ -37,6 +39,11 @@ def _read_json(path: Path):
 
 
 def _insert(con, owner: str, profile_dir: Path) -> None:
+    if not workspace_paths.unlinked(profile_dir / "drafts"):
+        raise ValueError("Invalid profile folder")
+    for name in ("profile.md", "preferences.json", "feedback.json", "interview-state.json", "answer-log.md"):
+        if not workspace_paths.regular(profile_dir / name, missing_ok=True):
+            raise ValueError("Invalid profile file")
     profile_path = profile_dir / "profile.md"
     if profile_path.exists():
         con.execute(
@@ -88,6 +95,8 @@ def _insert(con, owner: str, profile_dir: Path) -> None:
     drafts_dir = profile_dir / "drafts"
     if drafts_dir.exists():
         for path in sorted(drafts_dir.glob("consolidation-*.json")):
+            if not workspace_paths.regular(path):
+                raise ValueError("Invalid profile draft")
             data = _read_json(path)
             if not isinstance(data, dict) or "profile_md" not in data:
                 continue

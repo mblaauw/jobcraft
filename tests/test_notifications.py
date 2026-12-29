@@ -143,3 +143,13 @@ def test_no_configured_model_is_not_reported_as_a_failure(client, monkeypatch): 
     monkeypatch.setattr(workflows.runtime, "manager", None)
     workflows._run_match()
     assert store.meta_get("match_status") == "done"
+
+
+def test_the_daily_mail_goes_to_exactly_one_address(client):  # noqa: F811
+    answer = client.post("/account/dagmail", data={"email": "a@b.test, c@d.test", "enabled": "1"}, follow_redirects=False)
+    assert answer.headers["location"] == "/account?dagmail=fout"
+    assert not store.meta_get("digest_email") and store.meta_get("digest_enabled") != "1"
+    client.post("/account/dagmail", data={"email": " a@b.test ", "enabled": "1"})
+    assert store.meta_get("digest_email") == "a@b.test" and store.meta_get("digest_enabled") == "1"
+    client.post("/account/dagmail", data={"email": "a@b.test, c@d.test"})  # switching off always works
+    assert store.meta_get("digest_email") == "a@b.test" and store.meta_get("digest_enabled") == "0"

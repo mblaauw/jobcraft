@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import suppress
 
-from . import ai_log, config, interview_state, model_routes, profile, prompts, store
+from . import ai_budget, ai_log, config, interview_state, model_routes, profile, prompts, store
 from .llm_client import (
     Completion,
     FakeLLMClient,
@@ -94,6 +94,10 @@ class ServerManager:
             log.warning("LLM_BASE_URL or LLM_API_KEY is missing; LLM features disabled")
             self.client = None
             return
+        if not ai_budget.configured():
+            log.warning("LLM disabled: check daily limits and LLM_MAX_CALL_USD / LLM_MAX_CALL_TOKENS")
+            self.client = None
+            return
         self.client = OpenAICompatClient(
             base_url=config.LLM_BASE_URL,
             api_key=config.LLM_API_KEY,
@@ -123,11 +127,7 @@ class ServerManager:
             "error": None,
         }
 
-    def run_turn(self, session_id: str, text: str) -> dict:
-        if self.client is None:
-            raise LLMError("LLM client is not configured")
-        if not hasattr(self.client, "complete"):
-            return self._legacy_run_turn(session_id, text)
+    def _interview_messages(self, session_id: str, text: str) -> list[dict]:
         open_topics = interview_state.open_topics()
         topics_line = (
             "Nog open onderwerpen: " + "; ".join(open_topics)
@@ -151,6 +151,14 @@ class ServerManager:
         messages = [{"role": "system", "content": system + "\n\n" + context}]
         messages.extend(history)
         messages.append({"role": "user", "content": text})
+        return messages
+
+    def run_turn(self, session_id: str, text: str) -> dict:
+        if self.client is None:
+            raise LLMError("LLM client is not configured")
+        if not hasattr(self.client, "complete"):
+            return self._legacy_run_turn(session_id, text)
+        messages = self._interview_messages(session_id, text)
         completion = self._logged_complete(
             "interviewer",
             messages,
@@ -173,29 +181,7 @@ class ServerManager:
     def run_turn_stream(self, session_id: str, text: str) -> Iterator[dict[str, object]]:
         if self.client is None:
             raise LLMError("LLM client is not configured")
-        open_topics = interview_state.open_topics()
-        topics_line = (
-            "Nog open onderwerpen: " + "; ".join(open_topics)
-            if open_topics
-            else "Alle interviewonderwerpen zijn besproken."
-        )
-        context = (
-            "[ACCOUNT_CONTEXT]\nUse only this user's supplied context, never files or other sessions.\n"
-            f"Public profile:\n{profile.read_public_excerpt(16000)}\n"
-            f"{topics_line}\n[/ACCOUNT_CONTEXT]"
-        )
-        system = prompts.load("interviewer") or "You are a career interviewer."
-        history = [
-            {"role": row["role"], "content": row["text"]}
-            for row in store.list_messages(session_id)
-            if row["role"] in ("user", "assistant") and not row["hidden"]
-        ]
-        budget = int(os.environ.get("INTERVIEW_HISTORY_CHARS", "60000"))
-        while len(history) > 2 and sum(len(item["content"]) for item in history) > budget:
-            history.pop(0)
-        messages = [{"role": "system", "content": system + "\n\n" + context}]
-        messages.extend(history)
-        messages.append({"role": "user", "content": text})
+        messages = self._interview_messages(session_id, text)
         user_message = self._user_message(text)
 
         def complete_without_stream() -> tuple[dict, dict]:
@@ -227,7 +213,8 @@ class ServerManager:
         usage: dict[str, object] = {}
         try:
             reasoning = model_routes.reasoning_for("interviewer") or None
-            for event in self.client.stream_complete(messages, model=model, session_key=session_id, reasoning=reasoning):
+            opts = {"agent": "interviewer"} if isinstance(self.client, OpenAICompatClient) else {}
+            for event in self.client.stream_complete(messages, model=model, session_key=session_id, reasoning=reasoning, **opts):
                 if event.get("type") == "token":
                     token = str(event.get("text") or "")
                     if token:
@@ -272,6 +259,8 @@ class ServerManager:
         self, agent: str, messages: list[dict], *, model: str, ref: str = "", **options
     ) -> Completion:
         started = time.monotonic()
+        if isinstance(self.client, OpenAICompatClient):
+            options["agent"] = "admin-test" if ref == "admin-test" else agent
         options.setdefault("reasoning", model_routes.reasoning_for(agent) or None)
         # The OpenCode gateway refuses a call without a session; callers that keep one pass it.
         options.setdefault("session_key", f"{agent}-{uuid.uuid4().hex}")

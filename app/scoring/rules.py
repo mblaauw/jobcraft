@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -9,14 +10,12 @@ import yaml
 
 from .. import feedback
 from ..contracts import JobRow
+from . import eligibility, wishes
 from . import signals as ranking
-from . import wishes
-from . import wishes as wish_rules
 
 
 def _norm(value: str | None) -> str:
     return re.sub(r"\s+", " ", (value or "").lower())
-
 
 
 # Words that name almost any job. Split off a role ("Medewerker communicatie") they match
@@ -56,13 +55,37 @@ def _row_get(row, key: str, default=None):
 
 
 
-def rule_score(
-    job: JobRow, preferences: dict, feedback_data: dict | None = None
-) -> tuple[float, list[str]]:
-    """Fast deterministic pre-score in 0..100 with short reason notes."""
-    text = _row_get(job, "search_text") or _norm(
+@dataclass(slots=True)
+class Facts:
+    text: str
+    overlap: bool | None
+    pay: float | None
+    travel: dict
+    conflicts: bool
+
+
+def facts(job: JobRow, preferences: dict, travel: dict, *, stored: bool = False) -> Facts:
+    """Parse once for both rank and route. Stored search text is already lowercase."""
+    search = _row_get(job, "search_text")
+    text = search or _norm(
         " ".join([job["title"] or "", job["company"] or "", job["description"] or ""])
     )
+    low, high, minimum = eligibility.limits(preferences)
+    overlap = eligibility.overlapping_hours(_row_get(job, "hours"), text, low, high) if low or high else None
+    pay = wishes.monthly_salary(text, normalized=stored) if minimum else None
+    conflicts = overlap is False or (pay is not None and pay < minimum)
+    if stored and not search:
+        # Legacy rows without search text exclude the company from hard limits.
+        conflicts = bool(eligibility.conflicts(job, preferences))
+    return Facts(text, overlap, pay, travel, conflicts)
+
+
+def rule_score(
+    job: JobRow, preferences: dict, feedback_data: dict | None = None, known: Facts | None = None,
+) -> tuple[float, list[str]]:
+    """Fast deterministic pre-score in 0..100 with short reason notes."""
+    inputs = known or facts(job, preferences, ranking.travel_of(job))
+    text = inputs.text
     score = 40.0
     notes: list[str] = []
 
@@ -98,21 +121,56 @@ def rule_score(
     if home_label and home_label != "nog niet ingesteld" and home_label in text:
         score += 6.0
         notes.append(f"{home} vermeld")
-    hours = preferences.get("hard_filters", {})
-    try:
-        hours_min = float(hours.get("hours_min"))
-        hours_max = float(hours.get("hours_max"))
-    except (TypeError, ValueError):
-        hours_min = hours_max = 0.0
-    offered = wishes.hours_range(text) if hours_min and hours_max else None
-    if offered:
-        # "32 tot 40 uur" fits someone who wants 24 to 32: any overlap counts.
-        if offered[0] <= hours_max and offered[1] >= hours_min:
+    low, high, _ = eligibility.limits(preferences)
+    if low or high:
+        overlap = inputs.overlap
+        if overlap:
             score += 4.0
-            notes.append(f"{int(hours_min)}-{int(hours_max)} uur vermeld")
-        elif offered[0] > hours_max:
+            notes.append(f"{int(low or 0)}-{int(high or 60)} uur vermeld")
+        elif overlap is False:
             score -= 3.0
-    filters = preferences.get("hard_filters", {})
+            notes.append("uren buiten je voorkeur")
+    score += signal_adjust(job, text, preferences.get("hard_filters", {}))
+
+    wish_delta, wish_notes = wishes.score_wishes(
+        text, _row_get(job, "title") or "", preferences.get("wishes"), inputs.pay
+    )
+    score += wish_delta
+    notes.extend(wish_notes)
+
+    travel = inputs.travel
+    if ranking.geo.too_far(travel):
+        score -= 25.0
+        notes.append(f"te ver: {travel['label']}")
+    elif travel.get("in_range") is True:
+        score += 4.0
+        notes.append("binnen reisbereik (schatting)")
+    elif travel.get("remote"):
+        score += 4.0
+        notes.append("volledig thuiswerk")
+    elif travel.get("auto"):
+        notes.append("mobiel werk met auto")
+
+    fb_delta, fb_notes = feedback.rule_adjust(
+        text, _row_get(job, "company"), _row_get(job, "source_id"), feedback_data, normalized=known is not None
+    )
+    score += fb_delta
+    notes.extend(fb_notes)
+
+    return max(0.0, min(100.0, score)), notes
+
+
+
+@lru_cache(maxsize=1)
+def hard_filter_keywords() -> dict:
+    return yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "data" / "hard_filter_keywords.yaml").read_text()
+    )
+
+
+def signal_adjust(job: JobRow, text: str, filters: dict) -> float:
+    """Same typed dealbreakers in the preview and the deterministic rank."""
+    score = 0.0
     noul = (ranking.signals_of(job) or {}).get("noul") or {}
 
     def probability(key: str) -> float | None:
@@ -139,39 +197,4 @@ def rule_score(
             score -= 10.0
     if filters.get("wants_guidance") and (probability("guidance") or 0) >= 0.75:
         score += 4.0
-
-    wish_delta, wish_notes = wish_rules.adjust(
-        text, _row_get(job, "title") or "", preferences.get("wishes")
-    )
-    score += wish_delta
-    notes.extend(wish_notes)
-
-    travel = ranking.travel_of(job)
-    if ranking.geo.too_far(travel):
-        score -= 25.0
-        notes.append(f"te ver: {travel['label']}")
-    elif travel.get("in_range") is True:
-        score += 4.0
-        notes.append("binnen reisbereik (schatting)")
-    elif travel.get("remote"):
-        score += 4.0
-        notes.append("volledig thuiswerk")
-    elif travel.get("auto"):
-        notes.append("mobiel werk met auto")
-
-    fb_delta, fb_notes = feedback.rule_adjust(
-        text, _row_get(job, "company"), _row_get(job, "source_id"), feedback_data
-    )
-    score += fb_delta
-    notes.extend(fb_notes)
-
-    return max(0.0, min(100.0, score)), notes
-
-
-
-@lru_cache(maxsize=1)
-def hard_filter_keywords() -> dict:
-    return yaml.safe_load(
-        (Path(__file__).resolve().parent.parent / "data" / "hard_filter_keywords.yaml").read_text()
-    )
-
+    return score

@@ -58,10 +58,16 @@ def _train_minutes(start: tuple, end: tuple) -> float:
 
 def transit_minutes(home: tuple[float, float], work: tuple[float, float], distance_km: float) -> int:
     """Bus or tram, or: walk or cycle to a station, the train, then walk or a bus to work."""
+    return _best_minutes(distance_km, _stations_near(*home), _stations_near(*work))
+
+
+@lru_cache(maxsize=4096)
+def _best_minutes(distance_km: float, departures: tuple, arrivals: tuple) -> int:
+    """Reuse a route only with the same station data and distances."""
     best = bus_minutes(distance_km)
-    for to_station, first in _stations_near(*home):
+    for to_station, first in departures:
         reach = min(to_station * 1.25 / 5 * 60, 3 + to_station * 1.2 / 15 * 60)
-        for from_station, last in _stations_near(*work):
+        for from_station, last in arrivals:
             if first is last:
                 continue
             leave = min(from_station * 1.25 / 5 * 60, 7 + from_station * 1.3 / 20 * 60)

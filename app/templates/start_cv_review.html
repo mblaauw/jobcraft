@@ -7,10 +7,12 @@
 {% if step %}{{ start.steps(step) }}{% endif %}
 <div class="page-head"><div>
   <h1>Klopt dit?</h1>
-  <p class="lede">Haal weg wat niet past en vul aan wat ontbreekt. Je naam en contactgegevens hebben we weggelaten.</p>
+  <p class="lede">Haal weg wat niet past en vul aan wat ontbreekt. We hebben herkende namen en contactgegevens weggelaten.</p>
 </div></div>
 <form method="post" action="/start/cv/confirm" class="panel form-stack" data-pending-form>
   {% include '_csrf.html' %}
+  <input type="hidden" name="base" value="{{ base }}">
+  <input type="hidden" name="contact_token" value="{{ contact_token }}">
   <input type="hidden" name="cv_token" value="{{ cv_token }}">
   {% if update %}<input type="hidden" name="terug" value="account">{% endif %}
   <fieldset class="choice-group"><legend>Functies die je zoekt</legend>
@@ -25,11 +27,12 @@
     <div class="field"><label for="review-level">Niveau</label><select id="review-level" name="seniority"><option value="">Weet ik niet</option>{% for value, label in [('junior','Starter of junior'),('medior','Medior'),('senior','Senior')] %}<option value="{{ value }}" {% if found.seniority == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="field"><label for="review-place">Woonplaats</label><input id="review-place" name="place" value="{{ found.place }}"></div>
   </div>
+  <p class="small">Na bevestiging kan de ingestelde AI je profieltekst lezen voor je cv en matches. Controleer hieronder wat je deelt. Contactgegevens zijn alleen een voorstel voor je documenten.</p>
   <details class="disclosure"><summary><span>Bekijk de tekst die in je profiel komt</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <p class="small muted">Deze tekst gebruiken we om vacatures te beoordelen en sollicitaties te schrijven, ook met AI. Controleer of er niets in staat dat je niet wilt delen.</p>
     {% for key, title in titles.items() %}<div class="field"><label for="section-{{ key }}">{{ title }}</label><textarea id="section-{{ key }}" name="section_{{ key }}" rows="5">{{ found.sections.get(key, '') }}</textarea></div>{% endfor %}
   </details>
   {% if update %}<p class="small muted">Je profiel wordt bijgewerkt met deze tekst. Elke nieuwe sollicitatie gebruikt dan je nieuwe cv. Wat je al hebt gemaakt, blijft zoals het is.</p>{% endif %}
-  <div class="btn-row">{% if update %}<button class="button primary" type="submit">Klopt, werk mijn profiel bij</button><a class="button" href="/account">Annuleren</a>{% else %}<button class="button primary" type="submit">Klopt, volgende</button>{% endif %}</div>
+  <div class="btn-row">{% if update %}<button class="button primary" type="submit">Klopt, werk mijn profiel bij</button>{% else %}<button class="button primary" type="submit">Klopt, volgende</button>{% endif %}<button class="button" name="cancel" value="1" formnovalidate>Annuleren</button></div>
 </form>
 {% endblock %}
