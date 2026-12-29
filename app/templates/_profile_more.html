@@ -13,7 +13,7 @@
   {% endif %}
   {% if unread %}
   <details class="cv-note" data-unread>
-    <summary><strong>AI leest {{ unread | length }} {{ 'deel' if unread | length == 1 else 'delen' }} van je profiel niet helemaal.</strong> Bekijk waar het stopt.</summary>
+    <summary><span><strong>AI leest {{ unread | length }} {{ 'deel' if unread | length == 1 else 'delen' }} van je profiel niet helemaal.</strong> Bekijk waar het stopt.</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <p>Jobcraft ziet op deze plekken een woord voor privégegevens, zoals privé, adres of postcode, en houdt de tekst vanaf daar apart, tot een volgend kopje dat het herkent.</p>
     <ul>{% for item in unread %}<li><strong>{{ item.heading }}</strong>: {% if item.whole %}het hele stuk, door ‘{{ item.line | truncate(120) }}’ in een eerder stuk{% else %}vanaf ‘{{ item.line | truncate(120) }}’{% endif %}</li>{% endfor %}</ul>
     <p>Gaat het gewoon over werk? Schrijf het dan anders. Daarna zie je hier of het lezen verderop opnieuw stopt. Staat het woord in Werkervaring, dan ontbreken in Mijn cv ook de rest van die functie en de functies eronder. De tekst zelf vind je bij <a href="/profile?tab=notities#bewerken">je hele profiel in één keer bewerken</a>.</p>

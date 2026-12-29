@@ -62,7 +62,7 @@
 .cv-note.is-niet_claimen { border-left-color: var(--danger); }
 .cv-note p { margin: 0 0 6px; }
 .cv-note ul { margin: 0 0 6px; padding-left: var(--sp-5); }
-.cv-note > summary { cursor: pointer; }
+.cv-note > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .cv-note[open] > summary { margin-bottom: var(--sp-2); }
 .profile-more > .cv-note { margin: 0 0 var(--sp-3); }
 .cv-note-kind { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink); }
