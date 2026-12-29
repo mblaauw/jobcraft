@@ -81,12 +81,14 @@
 {% elif rewrite == "done" %}<p role="status">Nieuwe versie opgeslagen.</p>
 {% elif rewrite %}<p role="alert">Herschrijven is niet gelukt. Je document is niet veranderd.</p>{% endif %}
 {% if doc_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Document maken is niet gelukt: {{ doc_error }}</span></div>{% endif %}
-{% if running %}
+{# The drawer swaps this in together with #documenten when a run ends. #}
+{% set notice %}{% if running %}
 {% elif doc_status and doc_status.state == "error" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Document maken is niet gelukt: {{ doc_status.error }}</span></div>
 {% elif doc_status and doc_status.state == "done" and doc_status_recent and not done_text %}
   <div class="banner ok">{{ ui.icon('circle-check') }}<span>Je sollicitatie is bijgewerkt. <a href="/jobs/{{ job['id'] }}/sollicitatie">Bekijk hem</a></span></div>
-{% endif %}
+{% endif %}{% endset %}
+<div data-document-notice{% if not notice.strip() %} hidden{% endif %}>{{ notice }}</div>
 
 <div class="job-layout">
 

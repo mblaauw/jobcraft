@@ -146,6 +146,9 @@
       if (current.dataset.documentState === "running" && detail.dataset.documentState !== "running") {
         const updated = detail.querySelector("#documenten");
         if (updated) current.querySelector("#documenten")?.replaceWith(updated);
+        // The outcome ("niet gelukt", "bijgewerkt") sits above the sections.
+        const notice = detail.querySelector("[data-document-notice]");
+        if (notice) current.querySelector("[data-document-notice]")?.replaceWith(notice);
         current.dataset.documentState = detail.dataset.documentState || "";
       }
       if (current.querySelector("#inzicht [data-auto-refresh]") && !detail.querySelector("#inzicht [data-auto-refresh]")) {

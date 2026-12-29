@@ -65,7 +65,11 @@ def scan(client, source, entry, summary, limit_per_source=None) -> None:
             continue
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
-    finish_scan(source, entry, capped=len(items) > limit or len(items) >= params["per_page"])
+    total = response.headers.get("X-WP-Total", "")
+    # A full page is the whole list only when the site's own count says so.
+    counted = total.isdigit() and int(total) >= len(items)
+    more = int(total) > len(items) if counted else len(items) >= params["per_page"]
+    finish_scan(source, entry, capped=len(items) > limit or more)
 
 
 KINDS = ("wp-posts", "wp-job-listings")

@@ -70,6 +70,24 @@ def test_a_refusal_for_another_reason_still_fails_and_blames_nothing():
     assert len(bodies) == 1 and not llm_client._refused  # the setting was not the cause
 
 
+@pytest.mark.parametrize(("message", "field"), [
+    ("This response_format type is unavailable now", "response_format"),
+    ("Unrecognized request argument supplied: reasoning_effort", "reasoning_effort"),
+    ("Unsupported parameter: 'reasoning_effort' is not supported with this model.", "reasoning_effort"),
+    ("thinking: cannot be represented", "thinking"),
+    ("bad schema", ""),
+    ("Your text says response_format: unsupported", ""),
+    ("Invalid request: thinking about it, your prompt has 9 messages", ""),
+    ("Unexpected thinking block in messages.1.content", ""),
+    ("Unavailable: thinking model is overloaded, try again later", ""),
+    ("Unexpected response_format output from upstream", ""),
+])
+def test_a_refusal_counts_only_when_the_message_opens_with_the_field(message, field):
+    from app.llm_client import _rejected_field
+
+    assert _rejected_field(httpx.Response(400, json={"error": {"message": message, "param": None}})) == field
+
+
 def test_retired_chat_is_not_a_model_choice():
     assert "interviewer" not in {role[0] for role in model_routes.ROLES}
     assert not any("interviewer" in ids for _, ids in model_routes.STAGES)

@@ -75,7 +75,9 @@ def _rejected_field(response: httpx.Response) -> str:
         rejected = r"(?:unsupported|unknown|invalid|not supported|cannot be represented|not allowed)"
         match = re.match(key + r"[: ]+(?:is )?" + rejected, message) or re.match(
             rejected + r"(?: parameter| field)?[: ]+" + key, message
-        )
+        ) or re.match(  # two wordings providers are known to use; anything looser also matches other errors
+            r"unrecogni[sz]ed request arguments? supplied: " + key, message
+        ) or re.match(r"this (response_format) type is unavailable", message)
         field = match[1] if match else ""
     return "response_format" if field == "json_schema" else field
 

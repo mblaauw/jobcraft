@@ -193,7 +193,8 @@ async function checkDrawer(page, visit) {
     const response = await route.fetch();
     const html = await response.text();
     const state = ++polls < 3 ? "running" : "error";
-    await route.fulfill({response,body:html.replace(/data-document-state="[^"]*"/, 'data-document-state="'+state+'"')});
+    const notice = state === "error" ? '<div data-document-notice><p id="doc-failed">Niet gelukt</p>' : "$&";
+    await route.fulfill({response,body:html.replace(/data-document-state="[^"]*"/, 'data-document-state="'+state+'"').replace(/<div data-document-notice[^>]*>/, notice)});
   });
   await page.click("#job-2 h3 a");
   await page.locator('#job-drawer [data-document-state="running"]').waitFor();
@@ -210,6 +211,7 @@ async function checkDrawer(page, visit) {
   });
   await page.locator('#job-drawer [data-document-state="error"]').waitFor({timeout:15000});
   assert.equal(polls, 3);
+  await page.locator("#job-drawer #doc-failed").waitFor();
   assert.equal(await page.inputValue("#drawer-draft"), "Bewaar mij");
   assert(await page.locator("#drawer-draft").evaluate(el => el === document.activeElement));
   await page.keyboard.press("Escape");

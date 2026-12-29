@@ -28,16 +28,20 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
     link_pattern = source["link_pattern"]
     pages = int(source.get("pages", 1))
     links: list[str] = []
+    more = blank = gap = False  # more: there may be another page. gap: a blank page was not the end
     for page_number in range(1, pages + 1):
         url = listing.replace("{page}", str(page_number))
         response = client.get(url)
         if response.status_code >= 400:
             if page_number == 1:
                 response.raise_for_status()
+            more = True
             break
+        listed = 0
         for href in re.findall(r'href="([^"]+)"', response.text):
             if not re.search(link_pattern, href):
                 continue
+            listed += 1
             if href.startswith("//"):  # the same scheme as the listing, on a host of its own
                 href = base.split("//")[0] + href
             absolute = (
@@ -47,6 +51,11 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
             )
             if absolute not in links:
                 links.append(absolute)
+        # Only a page without vacancies after pages with them is the end. A page of repeats
+        # (a site that ignores the page number) or no vacancy anywhere proves nothing.
+        gap = gap or (blank and listed > 0)
+        blank = blank or not listed
+        more = bool(listed) or not links
         time.sleep(0.4)
     limit = limit_per_source or int(source.get("per_page", 30))
     slug_location = source.get("location_from_slug")
@@ -94,7 +103,7 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
         time.sleep(0.4)
-    finish_scan(source, entry, capped=len(links) > limit or "{page}" in listing)
+    finish_scan(source, entry, capped=len(links) > limit or ("{page}" in listing and (more or gap)))
 
 
 scan = _scan_html_listing
