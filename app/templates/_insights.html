@@ -12,6 +12,9 @@
     {% elif state.gap.state == 'running' %}
     {{ ui.wait('We leggen de vacature naast je profiel', 'Duurt meestal een halve minuut.', state.gap.updated_at) }}
     {% else %}
+    {% if state.gap.state == 'stale' %}
+    <p class="small muted">De eerdere vergelijking is mogelijk verouderd. Je kunt zelf een nieuwe aanvragen.</p>
+    {% endif %}
     <p class="small muted">Wat je al meebrengt en wat nog ontbreekt, met per punt hoe je het oplost.</p>
     <form method="post" action="/jobs/{{ job['id'] }}/inzicht/gap" data-pending-form>{{ csrf }}<input type="hidden" name="next" value="{{ next_url }}"><button id="detail-insight-gap" class="button" type="submit">{{ ui.icon('list-checks') }}Vergelijk met mijn profiel</button></form>
     {% endif %}
@@ -25,6 +28,9 @@
     {% elif state.prep.state == 'running' %}
     {{ ui.wait('We zetten je gesprek klaar', 'Duurt meestal een halve minuut.', state.prep.updated_at) }}
     {% else %}
+    {% if state.prep.state == 'stale' %}
+    <p class="small muted">De eerdere voorbereiding is mogelijk verouderd. Je kunt zelf een nieuwe aanvragen.</p>
+    {% endif %}
     <p class="small muted">De vragen die je kunt verwachten, met hoe je ze beantwoordt, en wat jij zelf kunt vragen.</p>
     <form method="post" action="/jobs/{{ job['id'] }}/inzicht/prep" data-pending-form>{{ csrf }}<input type="hidden" name="next" value="{{ next_url }}"><button id="detail-insight-prep" class="button" type="submit">{{ ui.icon('message-circle') }}Bereid het gesprek voor</button></form>
     {% endif %}

@@ -24,6 +24,10 @@ os.environ["BOOTSTRAP_TEST_USER"] = "1"
 os.environ["LLM_API_KEY"] = ""
 os.environ["LLM_BASE_URL"] = ""
 os.environ["RUNWARE_API_KEY"] = ""
+os.environ["SYSTEMONE_API_KEY"] = ""
+for setting in ("LLM_MAX_CALL_USD", "LLM_MAX_CALL_TOKENS", "SYSTEMONE_MAX_CALL_USD",
+                "MATCH_DAILY_BUDGET_USD", "AI_DAILY_TOKEN_LIMIT", "SYSTEMONE_DAILY_LIMIT"):
+    os.environ.pop(setting, None)
 
 _REAL_DB = REPO_ROOT / "data" / "app.db"
 _REAL_DB_STATE = (
@@ -33,7 +37,7 @@ _REAL_DATA_EXISTED = (REPO_ROOT / "data").exists()
 _REAL_RUNTIME_EXISTED = (REPO_ROOT / ".runtime").exists()
 _REAL_SEED_EXISTED = (REPO_ROOT / "seed").exists()
 
-from app import config, docs, feedback, interview_state, profile, sources, store  # noqa: E402
+from app import config, docs, feedback, interview_state, profile, sources, store, tenancy  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +70,10 @@ def isolated_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(docs, "IDENTITY_FILE", data / "templates" / "identity.json")
     monkeypatch.setattr(sources, "DATA_FILE", data / "sources.yaml")
     store.init_db()
-    return root
+    # Tests manipulate the disposable original account unless they deliberately
+    # switch owners or exercise the unbound shared context with scope(None).
+    with tenancy.legacy_scope():
+        yield root
 
 
 @pytest.fixture(autouse=True)

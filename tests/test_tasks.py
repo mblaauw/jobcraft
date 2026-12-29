@@ -32,6 +32,22 @@ def test_one_llm_task_per_owner_but_other_owners_run():
     assert blocked["id"] == second
 
 
+def test_a_document_someone_waits_for_does_not_queue_behind_their_match_round():
+    match = tasks.enqueue("match", owner="a", dedupe_key="match:a")
+    assert tasks.claim_next()["id"] == match
+    document = tasks.enqueue("document", owner="a", dedupe_key="doc:a")
+    tasks.enqueue("consolidate", owner="a", dedupe_key="profile:a")
+    assert tasks.claim_next()["id"] == document
+    assert tasks.claim_next() is None  # the profile is not rewritten under either of them
+
+
+def test_work_someone_waits_for_is_claimed_before_older_background_rounds():
+    tasks.enqueue("match", owner="a", dedupe_key="match:a")
+    scan = tasks.enqueue("scan", owner=None, dedupe_key="scan")
+    verdict = tasks.enqueue("verdict", owner="b", dedupe_key="verdict:b")
+    assert [tasks.claim_next()["id"] for _ in range(2)] == [verdict, scan - 1]
+
+
 def test_worker_dispatches_handler_and_records_failure():
     seen = []
 
@@ -214,3 +230,24 @@ def test_a_handler_cut_off_by_a_restart_requeues_its_round(monkeypatch):
         tasks._STOP.clear()
         tasks._WORKERS.clear()
     assert tasks.latest("scan", key="scan")["status"] == "queued"
+
+
+@pytest.mark.parametrize(("kind", "key"), [("match", "match_status"), ("consolidate", "bootstrap_status")])
+def test_owner_failure_and_cancel_release_busy_flags_only_after_last_task(kind, key):
+    from app import store, tenancy
+
+    owner = tenancy.user_id()
+    with tenancy.scope({"id": "other"}):
+        store.meta_set(key, "running")
+    first = tasks.enqueue(kind, owner=owner, pending={key: "running"})
+    second = tasks.enqueue(kind, owner=owner)
+    assert tasks.run_one(resolve_owner=lambda _: None)
+    assert tasks.get(first, owner=owner)["status"] == "error"
+    assert store.meta_get(key) == "running"
+    assert tasks.cancel(second, owner=owner)
+    assert store.meta_get(key) == "interrupted"
+    tasks.enqueue(kind, owner=owner, pending={key: "running"})
+    assert tasks.run_one(resolve_owner=lambda _: None)
+    assert store.meta_get(key) == "interrupted"
+    with tenancy.scope({"id": "other"}):
+        assert store.meta_get(key) == "running"

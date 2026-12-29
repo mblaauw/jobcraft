@@ -5,6 +5,7 @@
 {# Until there is a plan this page asks one thing; after that it is a workbench and needs the width. #}
 {% block main_class %}{% if running or not has_profile or not plan %} is-focused{% endif %}{% endblock %}
 {% block content %}
+{% set can_write = ai_available() and not ai_limited %}
 <header class="studio-head">
   <p class="detail-back"><a href="/jobs/{{ job['id'] }}">{{ ui.icon('arrow-left') }}Terug naar de vacature</a></p>
   <h1>{{ job['title'] }}</h1>
@@ -22,10 +23,11 @@
   {% set failed = (status.kind or '').split(':') %}
   {% set again = 'plan' if failed[0] == 'plan' else ('schrijven' if failed[0] in ('both', 'resume', 'motivatie') else ('documenten/' ~ failed[2] ~ '/toon' if failed[0] == 'tone' else '')) %}
   {# Without a plan the page's own button below already does this. #}
-  {% if again and has_profile and plan %}
+  {% if again and has_profile and plan and can_write %}
   <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/{{ again }}" data-pending-form data-carry="plan-form" class="banner-action">
     {% include '_csrf.html' %}
-    {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ failed[0] }}">{% endif %}
+    <input type="hidden" name="retry_key" value="{{ retry_key }}">
+    {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ status.retry or failed[0] }}">{% endif %}
     <button class="button small" id="studio-retry" type="submit">Probeer opnieuw</button>
   </form>
   {% endif %}
@@ -40,18 +42,31 @@
     <p>Je sollicitatie wordt gebouwd op wat er in je cv staat. Dat duurt een paar minuten.</p>
     <a class="button primary" href="/start">Voeg je cv toe</a>
   </section>
+{% elif not plan and not can_write %}
+  <section class="studio-start">
+    <h2>Zelf je sollicitatie voorbereiden</h2>
+    <p>{% if ai_limited %}Je daglimiet voor AI is bereikt.{% else %}AI is niet ingesteld. Automatisch schrijven is uitgeschakeld.{% endif %}</p>
+    <ol>
+      <li><a href="/jobs/{{ job['id'] }}#detail-text-title">Lees de vacature</a> en kies de twee belangrijkste eisen.</li>
+      <li>Zoek voor elke eis een concreet voorbeeld in <a href="/profile?tab=cv">je cv</a>.</li>
+      <li>Schrijf waarom je hier wilt werken. Controleer je contactgegevens en de sluitingsdatum.</li>
+    </ol>
+  </section>
 {% elif not plan %}
   <section class="studio-start">
     <h2>Eerst kijken wat ze écht zoeken</h2>
     <p>We lezen de vacature en wat de werkgever online over zichzelf vertelt, en leggen dat naast je cv. Daarna kies jij het verhaal dat je wilt vertellen, en pas dan schrijven we.</p>
     <ul class="studio-promises">
-      <li>Alleen wat echt in je cv staat. We controleren elk getal en elke naam.</li>
-      <li>Je naam en contactgegevens gaan niet naar de AI.</li>
+      <li>Controleer zelf de feiten. We markeren namen en getallen die we niet kunnen terugvinden.</li>
+      <li>Je opgeslagen contactvelden blijven buiten de AI. Controleer je eigen tekst op namen en contactgegevens.</li>
       <li>Duurt ongeveer een minuut. Klik gerust verder: het werk gaat door.</li>
     </ul>
     <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/plan" data-pending-form>{% include '_csrf.html' %}<button class="button primary" id="studio-make-plan" type="submit">Maak mijn sollicitatieplan</button></form>
   </section>
 {% else %}
+  {% if not can_write and not problem %}
+    <p class="banner" role="status">{{ ui.icon('info') }}<span>{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is niet ingesteld. Automatisch schrijven is uitgeschakeld.{% endif %} Je kunt je plan bekijken en bestaande documenten zelf aanpassen.</span></p>
+  {% endif %}
   <nav class="studio-tabs" aria-label="Onderdelen van je sollicitatie">
     <a href="?tab=plan"{% if tab == 'plan' %} aria-current="page"{% endif %}>Plan</a>
     <a href="?tab=cv"{% if tab == 'cv' %} aria-current="page"{% endif %}>CV</a>
@@ -64,7 +79,7 @@
   {% else %}
     <section class="studio-start">
       <h2>{{ 'Je cv' if tab == 'cv' else 'Je motivatiebrief' }} is er nog niet</h2>
-      <p>Je laat hem schrijven vanuit het plan, met de invalshoek die je daar kiest.</p>
+      <p>{% if can_write %}Je laat hem schrijven vanuit het plan, met de invalshoek die je daar kiest.{% else %}Gebruik het plan om zelf je tekst te schrijven.{% endif %}</p>
       <a class="button primary" href="?tab=plan">Naar het plan</a>
     </section>
   {% endif %}

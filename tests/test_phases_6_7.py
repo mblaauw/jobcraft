@@ -56,7 +56,7 @@ def test_counts_chips_and_links_follow_the_filters(client):  # noqa: F811
     add("Stil", "Niets")
     html = soup(client.get("/jobs?contract=vast&within=0"))
     assert "1 resultaat" in html.get_text()
-    assert "Contract: vast" in html.select_one(".jobs-active-filters").get_text()
+    assert "Vast contract" in html.select_one(".jobs-active-filters").get_text()
     for tab in html.select(".status-tabs a"):
         assert "contract=vast" in tab["href"]
     assert html.select_one('#job-contract option[value="vast"]').has_attr("selected")

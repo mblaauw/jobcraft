@@ -86,3 +86,32 @@ def test_the_generated_api_pages_are_off(client):  # noqa: F811
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/docs").status_code == 404
     assert main.app.openapi_url is None
+
+
+def test_parallel_sign_ins_hash_at_most_four_passwords_at_once(monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.auth import credentials
+
+    stored = credentials.hash_password("correct horse battery")
+    inside, peak, guard = 0, 0, threading.Lock()
+    real = credentials.hashlib.scrypt
+
+    def counted(*args, **kwargs):
+        nonlocal inside, peak
+        with guard:
+            inside += 1
+            peak = max(peak, inside)
+        time.sleep(0.01)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            with guard:
+                inside -= 1
+
+    monkeypatch.setattr(credentials.hashlib, "scrypt", counted)
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        results = list(pool.map(lambda _: credentials.verify_password("correct horse battery", stored), range(24)))
+    assert all(results) and 1 <= peak <= 4

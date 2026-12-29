@@ -5,13 +5,9 @@ Usage:
     uv run python scripts/matching_quality.py                 # the legacy account
     uv run python scripts/matching_quality.py --user test-user
 
-Reports, for one account's jobs that have an LLM verdict:
-- top-N overlap between the deterministic rank and the LLM score
-- Spearman-style rank correlation
-- paired Jev fit vs LLM score (only jobs with both)
-
-Use this before changing the rank weights or the Jev question set: the LLM
-verdicts are the (expensive) reference signal we are trying to approach cheaply.
+Compare stored rule scores and raw Jev fit separately with paired LLM
+verdicts. The blended rank contains the verdict itself, so evaluate it only
+against later human answers using the recorded pre-vote rank.
 """
 
 from __future__ import annotations
@@ -21,22 +17,47 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from statistics import StatisticsError, correlation
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import store, tenancy
+from app import ranking, store, systemone, tenancy
+from app.scoring import freshness
+from app.scoring.digests import current_digest
+from app.taste import POSITIVE_STATUSES
 
 
-def spearman(rows, left: str, right: str) -> float:
-    ordered_left = sorted(rows, key=lambda row: row[left] or 0, reverse=True)
-    ordered_right = sorted(rows, key=lambda row: row[right] or 0, reverse=True)
-    pos_left = {row["id"]: index for index, row in enumerate(ordered_left)}
-    pos_right = {row["id"]: index for index, row in enumerate(ordered_right)}
-    n = len(rows)
-    if n < 3:
-        return 0.0
-    d2 = sum((pos_left[row["id"]] - pos_right[row["id"]]) ** 2 for row in rows)
-    return 1 - (6 * d2) / (n * (n * n - 1))
+def spearman(rows, left: str, right: str) -> float | None:
+    """Pearson correlation of average ranks, giving ties the same position."""
+    try:
+        return correlation([row[left] for row in rows], [row[right] for row in rows], method="ranked")
+    except StatisticsError:
+        return None
+
+
+def paired_report(rows, name: str) -> None:
+    print(f"\njobs with both {name} and LLM verdict: {len(rows)}")
+    if not rows:
+        return
+    by_score = sorted(rows, key=lambda row: (-row["score"], row["id"]))
+    by_llm = sorted(rows, key=lambda row: (-row["llm"], row["id"]))
+    for top_n in (20, 50, 100):
+        size = min(top_n, len(rows))
+        overlap = len({r["id"] for r in by_score[:size]} & {r["id"] for r in by_llm[:size]})
+        note = " (entire sample)" if size == len(rows) else ""
+        print(f"  top-{size:<3} overlap: {overlap:3d}/{size} ({overlap / size * 100:.0f}%){note}")
+        if size == len(rows):
+            break
+    rho = spearman(rows, "score", "llm")
+    print(f"  rank correlation ({name} vs LLM): " + (f"{rho:.3f}" if rho is not None else "undefined"))
+
+
+def _object(raw: str | None) -> dict:
+    try:
+        data = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def resolve_owner(username: str | None) -> tuple[str, str]:
@@ -64,54 +85,47 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     owner, label = resolve_owner(args.user)
+    print(f"account: {label}")
+    with tenancy.scope({"id": owner}):
+        digest, signal_digest = current_digest(), systemone.signals_digest()
+        parts = _object(store.meta_get(ranking.PARTS_KEY))
     rows = store.list_scored_jobs(owner)
-    print(f"account: {label} ({owner})")
-    print(f"jobs with an LLM verdict and a rank: {len(rows)}")
+    rules, fits = [], []
+    stale_verdicts = stale_signals = stale_rules = 0
+    for row in rows:
+        if not freshness.verdict_is_fresh(row, digest):
+            stale_verdicts += 1
+            continue
+        if row["typed_signals"] and not freshness.signals_current(row, signal_digest):
+            # A stale signal can also have contributed to the hard-filter portion of the rule.
+            stale_signals += 1
+            continue
+        base = {"id": row["id"], "llm": row["match_score"]}
+        # The cached parts are [rule, calibrated_fit, verdict]. Calibration
+        # itself uses LLM verdicts, so compare raw Jev fit instead.
+        cached = parts.get(str(row["id"]))
+        if isinstance(cached, list) and len(cached) == 3 and isinstance(cached[0], (int, float)):
+            if cached[2] == row["match_score"] and (cached[1] is None or row["typed_signals"]):
+                rules.append({**base, "score": cached[0]})
+            else:
+                stale_rules += 1
+        fit = _object(row["typed_signals"]).get("fit")
+        if isinstance(fit, (int, float)):
+            fits.append({**base, "score": fit})
+    print(f"jobs with an LLM verdict: {len(rows) - stale_verdicts} current of {len(rows)} stored")
+    print(f"  excluded stale verdicts: {stale_verdicts}, stale Jev signals: {stale_signals}, stale rule parts: {stale_rules}")
+    judged_report(owner, digest, signal_digest)
     if not rows:
         return 0
-    for top_n in (20, 50, 100):
-        by_rank = {
-            r["id"] for r in sorted(rows, key=lambda r: r["rank_score"], reverse=True)[:top_n]
-        }
-        by_llm = {
-            r["id"] for r in sorted(rows, key=lambda r: r["match_score"], reverse=True)[:top_n]
-        }
-        overlap = len(by_rank & by_llm)
-        print(f"  top-{top_n:<3} overlap: {overlap:3d}/{top_n} ({overlap / top_n * 100:.0f}%)")
-    print(f"  rank correlation (rank vs LLM): {spearman(rows, 'rank_score', 'match_score'):.3f}")
-
-    paired = []
-    for row in rows:
-        raw = row["typed_signals"]
-        if not raw:
-            continue
-        try:
-            fit = json.loads(raw).get("fit")
-        except ValueError:
-            fit = None
-        if fit is not None:
-            paired.append({"id": row["id"], "fit": fit, "llm": row["match_score"]})
-    if paired:
-        print(f"\njobs with both Jev fit and LLM verdict: {len(paired)}")
-        print(f"  fit correlation (fit vs LLM): {spearman(paired, 'fit', 'llm'):.3f}")
-        print(
-            f"  mean fit {sum(p['fit'] for p in paired) / len(paired):.1f} | "
-            f"mean LLM {sum(p['llm'] for p in paired) / len(paired):.1f}"
-        )
-    else:
-        print(
-            "\nNo paired Jev fit / LLM verdicts yet — run a match round that covers LLM-verified jobs."
-        )
-    judged_report(owner)
+    paired_report(rules, "rules")
+    paired_report(fits, "raw Jev fit")
     route_report(owner)
     return 0
 
 
 def route_report(owner: str) -> None:
     """What the route decides for every vacancy now, and how often a sure Jev spares the LLM."""
-    from app import ranking
     from app.scoring import route as routing
-    from app.scoring.digests import current_digest
 
     with tenancy.scope({"id": owner}):
         decisions = ranking.routes(current_digest())
@@ -136,7 +150,6 @@ def route_report(owner: str) -> None:
         print(f"  {codes['low_rank']} below the rank floor, never worth a verdict")
 
 
-POSITIVE = ("saved", "applied", "interview", "offer")
 ENOUGH, ENOUGH_GOOD = 40, 10
 
 
@@ -150,46 +163,43 @@ def auc(rows, key: str) -> float | None:
     return wins / (len(good) * len(bad))
 
 
-def judged_report(owner: str) -> None:
+def judged_report(owner: str, digest: str | None = None, signal_digest: str | None = None) -> None:
     """The person's own judgements as the yardstick: votes, saved/applied and ignored."""
-    with store.connect() as con:
-        rows = con.execute(
-            "SELECT id, vote, status, rank_score, match_score, typed_signals FROM ("
-            + store.jobs._job_select(owner)
-            + ") WHERE vote != 0 OR status IN ('saved','applied','interview','offer','ignored')",
-            (owner,),
-        ).fetchall()
-        ranked = con.execute(
-            "SELECT id FROM (" + store.jobs._job_select(owner) + ") WHERE rank_score IS NOT NULL "
-            "ORDER BY rank_score DESC LIMIT 10",
-            (owner,),
-        ).fetchall()
-        reasons = con.execute(
-            "SELECT value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'", (owner,)
-        ).fetchall()
-    judged = []
-    for row in rows:
-        try:
-            signals = json.loads(row["typed_signals"] or "{}")
-        except ValueError:
-            signals = {}
-        judged.append({
-            "id": row["id"],
-            "good": row["vote"] > 0 or row["status"] in POSITIVE,
-            "matcher": row["match_score"],
-            "jev": signals.get("fit"),
-            "sure": signals.get("fit") is not None and not signals.get("escalate", True),
-        })
+    with tenancy.scope({"id": owner}):
+        digest = digest or current_digest()
+        signal_digest = signal_digest or systemone.signals_digest()
+        statuses = (*POSITIVE_STATUSES, "ignored")
+        with store.connect() as con:
+            rows = con.execute(
+                f"SELECT vote, status, {store.jobs.ASSESSMENT_COLUMNS} FROM ("
+                + store.jobs._job_select(owner)
+                + ") WHERE vote != 0 OR status IN (" + ",".join("?" for _ in statuses) + ")",
+                (owner, *statuses),
+            ).fetchall()
+            ranked = con.execute(
+                "SELECT id FROM (" + store.jobs._job_select(owner) + ") WHERE rank_score IS NOT NULL "
+                "ORDER BY rank_score DESC LIMIT 10",
+                (owner,),
+            ).fetchall()
+            reasons = con.execute(
+                "SELECT value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'", (owner,)
+            ).fetchall()
+        judged = []
+        for stored in rows:
+            row = freshness.for_display(stored, digest, signal_digest)
+            signals = _object(row["typed_signals"])
+            judged.append({
+                "id": row["id"],
+                "good": row["vote"] > 0 or row["status"] in POSITIVE_STATUSES,
+                "matcher": row["match_score"],
+                "jev": signals.get("fit"),
+                "sure": signals.get("fit") is not None and not signals.get("escalate", True),
+            })
     good = sum(row["good"] for row in judged)
     print(f"\njudged by the person: {len(judged)} ({good} good, {len(judged) - good} not)")
     if len(judged) < ENOUGH or good < ENOUGH_GOOD:
         print(f"  too few to tune on: wait for {ENOUGH} judgements with at least {ENOUGH_GOOD} good")
-    records = []
-    for (value,) in reasons:
-        try:
-            records.append(json.loads(value))
-        except ValueError:
-            continue
+    records = [_object(value) for (value,) in reasons]
     # The stored rank already holds the vote, so measure the rank from before the answer.
     before = [
         {"rank_before": item["rank_before"], "good": item.get("answer") == "ja"}
@@ -198,6 +208,16 @@ def judged_report(owner: str) -> None:
     ]
     value = auc(before, "rank_before")
     print(f"  rank when asked AUC {value:.2f} over {len(before)}" if value is not None else "  rank when asked AUC -")
+    matched = [
+        {**r, "good": r.get("answer") == "ja"}
+        for r in records if r.get("asked") and r.get("answer") in ("ja", "nee")
+        and all(r.get(key) is not None for key in ("date_before", "rule_before", "rank_before"))
+    ]
+    if matched:
+        print(f"  same daily sample ({len(matched)}, selected for learning):")
+        for key, label in (("date_before", "newest"), ("rule_before", "rules only"), ("rank_before", "full rank")):
+            value = auc(matched, key)
+            print(f"    {label} AUC {value:.2f}" if value is not None else f"    {label} AUC -")
     for key, name in (("jev", "Jev fit"), ("matcher", "matcher")):
         value = auc(judged, key)
         scored = sum(row[key] is not None for row in judged)

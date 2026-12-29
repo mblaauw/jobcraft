@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head"><div>
   <h1>Zo werkt het</h1>
-  <p class="lede">In ongeveer 3 minuten weet Jobcraft wat je zoekt. Daarna zie je de vacatures die het best passen en kun je per vacature een cv en brief laten maken.</p>
+  <p class="lede">In ongeveer 3 minuten weet Jobcraft wat je zoekt. Daarna zie je de vacatures die het best passen en kun je ze bewaren.{% if ai_available() %} Met AI kun je ook een cv en brief laten maken.{% endif %}</p>
 </div></div>
 <section class="panel">
   <ol class="start-overview">
@@ -15,6 +15,8 @@
     <li><strong>Hoogstens drie vragen</strong>, ongeveer 1 minuut. Overslaan mag altijd.</li>
   </ol>
   <p class="small muted">Je kunt op elk moment stoppen. Je antwoorden blijven bewaard en je gaat later verder waar je was.</p>
-  <div class="btn-row"><a class="button primary" href="/start/cv">Begin met mijn cv</a></div>
+  <div class="btn-row"><a class="button primary" href="/start/cv">Begin met mijn cv</a>
+    <form method="post" action="/start/zelf">{% include '_csrf.html' %}<button class="button" type="submit">Ik heb al een vacature</button></form>
+  </div>
 </section>
 {% endblock %}

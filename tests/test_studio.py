@@ -257,7 +257,7 @@ def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):  # no
     assert "Plannen lopen vast" in page and "Onze aanrader" in page and "Welk resultaat?" in page
     written = client.post(
         f"/jobs/{job_id}/sollicitatie/schrijven",
-        data={"invalshoek": "a", "antwoord_q1": "Twintig dossiers afgerond", "toelichting": "Ik ken de regio"},
+        data={"plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Twintig dossiers afgerond", "toelichting": "Ik ken de regio"},
         follow_redirects=False,
     )
     assert written.headers["location"] == f"/jobs/{job_id}/sollicitatie?tab=cv"  # lands on what was written
@@ -307,7 +307,8 @@ def test_the_admin_choice_decides_the_model(client):  # noqa: F811
         model_routes.save({"cv_writer": "ongeldig model!"})
 
 
-def test_each_call_logs_model_input_and_output():
+def test_diagnostics_opt_in_logs_model_input_and_output(monkeypatch):
+    monkeypatch.setenv("AI_LOG_CONTENT", "1")
     manager = _manager(["het antwoord"])
     manager.generate("de vraag", agent="letter_writer", ref="job:7")
     row = ai_log.recent(5)[0]
@@ -367,6 +368,10 @@ def test_admin_page_shows_models_and_the_log(client):  # noqa: F811
 
 def test_research_needs_a_company_and_never_raises(monkeypatch):
     assert employer_research.gather({"company": "", "url": ""}) == []
+    namesake = "<html><body>" + "De familie Heijn bakt al jaren brood in Zaandam. " * 10 + "</body></html>"
+    monkeypatch.setattr(employer_research, "_fetch", lambda *args: namesake)
+    monkeypatch.setattr(employer_research, "_wikipedia", lambda *args: None)
+    assert employer_research.gather({"company": "Albert Heijn B.V.", "url": ""}) == []
 
     def boom(*args, **kwargs):
         raise RuntimeError("netwerk stuk")
@@ -506,6 +511,12 @@ def test_cv_checks_count_what_is_really_there():
 def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):  # noqa: F811
     profile.write_profile(PROFILE, "test")
     assert "Laat me zien hoe ik overkom" in client.get("/profile?tab=positie").text
+    from app.routers import profile as profile_routes
+
+    with monkeypatch.context() as limit:  # at the daily limit the button says so instead of doing nothing
+        limit.setattr(profile_routes, "budget_reached", lambda: True)
+        assert "Je daglimiet voor AI is bereikt" in client.post("/profile/positie").text
+        assert career_position.status() != "running"
     client.post("/profile/positie")
     assert career_position.status() == "running"
     assert "We kijken naar je als een recruiter" in client.get("/profile?tab=positie").text
@@ -543,7 +554,7 @@ def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):  # noqa: 
     reply = client.post(
         f"/jobs/{job_id}/sollicitatie/gegevens",
         data={"name": "Sam Voorbeeld", "email": "sam@example.test", "tab": "plan",
-              "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"},
+              "plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"},
         follow_redirects=False,
     )
     assert reply.status_code == 303
@@ -580,13 +591,14 @@ def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):  # noqa: F8
     job_id = add_job(1)
     _plan(job_id)
     application_plan.add_story("Vraag?", "Oud verhaal")
-    typed = {"invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"}
+    typed = {"plan_key": application_plan.snapshot(job_id)[1], "invalshoek": "a", "antwoord_q1": "Halve doorlooptijd", "toelichting": "Dit wil ik erbij"}
     client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data=typed)
     assert application_plan.stories() == []
     assert application_plan.load(job_id)["note"] == "Dit wil ik erbij"
 
 
 def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     job_id = add_job(1)
     profile.write_profile(PROFILE, "test")
     plan = _plan(job_id)
@@ -659,8 +671,8 @@ def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # 
     _plan(job_id)
     document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
     row = store.list_documents(job_id)[0]
-    monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
-    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"tone": "warmer", "toelichting": "Dit ook"})
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    client.post(f"/jobs/{job_id}/sollicitatie/documenten/{row['id']}/toon", data={"plan_key": application_plan.snapshot(job_id)[1], "tone": "warmer", "toelichting": "Dit ook"})
     assert application_plan.load(job_id)["note"] == "Dit ook"
 
 
@@ -673,10 +685,13 @@ def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch)
     job_id = add_job(1)
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
-    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"antwoord_q1": "Dit moet weg", "toelichting": ""})
+    client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"plan_key": application_plan.snapshot(job_id)[1], "antwoord_q1": "Dit moet weg", "toelichting": ""})
     assert application_plan.load(job_id)["answers"] == {}
-    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
-    application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))
+    # Only the strategy is bought again; what was read about the employer is kept.
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: 1 / 0)
+    manager = _manager([STRATEGY])
+    plan = application_plan.make(manager, dict(store.get_job(job_id)))
+    assert len(manager.client.calls) == 1 and plan["research"] == RESEARCH
     assert application_plan.stories() == []
 
 
@@ -685,12 +700,13 @@ def test_a_new_plan_hears_the_answers_and_keeps_a_reworded_story_line(monkeypatc
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Ja"}, "", remember=False)
     application_plan.add_story("Andere vraag", "Jaarlijks")
-    assert "- Welk resultaat?: Ja" in application_plan.person_source(application_plan.load(job_id))
+    source = application_plan.person_source(application_plan.load(job_id))
+    assert "- Ja" in source and "Welk resultaat?" not in source
     monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
     reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
     manager = _manager([RESEARCH, reworded])
     plan = application_plan.make(manager, dict(store.get_job(job_id)))
-    assert "Welk resultaat?: Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
+    assert "- Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
     assert plan["angle"] == "eerder" and plan["strategy"]["angles"][-1]["title"] == "Brug"
 
 
@@ -729,3 +745,33 @@ def test_after_a_removal_an_old_story_line_is_not_carried_over(monkeypatch):
     reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
     plan = application_plan.make(_manager([RESEARCH, reworded]), dict(store.get_job(job_id)))
     assert plan["angle"] == "b" and len(plan["strategy"]["angles"]) == 2
+
+
+def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, monkeypatch):  # noqa: F811
+    from bs4 import BeautifulSoup
+
+    from app import tasks
+
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    job_id = add_job(1)
+    profile.write_profile(PROFILE, "test")
+    _plan(job_id)
+    key = f"doc_status:{job_id}"
+    failed = {"state": "error", "kind": "both", "retry": "motivatie", "error": "brief", "started_at": "one"}
+    store.meta_set(key, json.dumps(failed))
+    url = f"/jobs/{job_id}/sollicitatie"
+    html = BeautifulSoup(client.get(url).text, "html.parser")
+    form = html.select_one("#studio-retry").find_parent("form")
+    values = {item["name"]: item["value"] for item in form.select("input")}
+    assert values["wat"] == "motivatie"
+    response = client.post(form["action"], data=values, follow_redirects=False)
+    assert "tab=brief" in response.headers["location"]
+    task = tasks.claim_next()
+    assert json.loads(task["payload_json"])["kind"] == "motivatie"
+    tasks.finish(task["id"])
+    before = application_plan.snapshot(job_id)
+    for status in [{"state": "done"}, {**failed, "started_at": "next"}]:
+        store.meta_set(key, json.dumps(status))
+        retry = client.post(form["action"], data={**values, "plan_key": before[1], "toelichting": "oud"})
+        assert "al afgehandeld" in retry.text and tasks.open_count() == 0
+        assert before == application_plan.snapshot(job_id)

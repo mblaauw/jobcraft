@@ -9,7 +9,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import digest, store, tasks
+from . import activity, ai_log, config, digest, store, tasks, tenancy
 
 log = logging.getLogger("jobcraft.scheduler")
 
@@ -51,11 +51,11 @@ def due_slot(now: datetime, raw: str, last: str | None) -> str | None:
     )
 
 
-def _schedule_times() -> str:
+def schedule_times() -> str:
     return store.meta_get("scan_schedule_times", os.environ.get("SCAN_TIMES", "07:30,17:30")) or ""
 
 
-def _schedule_enabled() -> bool:
+def schedule_enabled() -> bool:
     value = store.meta_get("scan_schedule_enabled")
     if value is None:
         return bool(os.environ.get("SCAN_TIMES", "07:30,17:30").strip())
@@ -63,10 +63,10 @@ def _schedule_enabled() -> bool:
 
 
 def run_due(now: datetime | None = None) -> str | None:
-    if not _schedule_enabled():
+    if not schedule_enabled():
         return None
     now = now or datetime.now(UTC)
-    raw = _schedule_times()
+    raw = schedule_times()
     if not raw.strip():
         return None
     due = due_slot(now, raw, store.meta_get("scheduler_last_fire"))
@@ -88,7 +88,7 @@ def run_digest_due(now: datetime | None = None) -> bool:
     if store.meta_get("digest_last_tick") == today:
         return False
     for owner in store.active_owners_with_profile():
-        tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}")
+        tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}", active_only=True)
     # Marked only once everyone is queued: an error halfway is retried at the next tick, and a
     # digest task never sends twice on one day.
     store.meta_set("digest_last_tick", today)
@@ -98,18 +98,33 @@ def run_digest_due(now: datetime | None = None) -> bool:
 _last_prune_day: str | None = None
 
 
+def _prune_workspace_logs(now: datetime) -> None:
+    """Include inactive accounts, even when nobody writes another log entry."""
+    owners = [tenancy.LEGACY_ID]
+    users = config.DATA_DIR / "users"
+    if not users.is_symlink() and users.is_dir():
+        owners.extend(p.name for p in users.iterdir() if not p.is_symlink() and p.is_dir())
+    for owner in owners:
+        for module in (activity, ai_log):
+            try:
+                module.prune(owner, now)
+            except OSError:
+                log.warning("could not prune a workspace's %s logs", module.__name__)
+
+
 def run_prune_due(now: datetime | None = None) -> bool:
-    """Once a day per process: sign-in history older than the retention goes, and so do
-    finished queue rows and page-read marks nothing asks about any more."""
+    """Once a day, expire sign-in history, finished tasks, page reads and workspace logs."""
     global _last_prune_day
-    today = (now or datetime.now(UTC)).date().isoformat()
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    today = now.date().isoformat()
     if _last_prune_day == today:
         return False
-    for prune in (store.prune_auth_events, tasks.prune, store.prune_detail_fetches):
+    for prune in (store.prune_auth_events, store.prune_auth_sessions, tasks.prune, store.prune_detail_fetches):
         try:
             prune()
         except sqlite3.OperationalError as exc:  # one table busy or absent does not stop the others
             log.warning("prune %s skipped: %s", prune.__name__, exc)
+    _prune_workspace_logs(now)
     _last_prune_day = today
     return True
 

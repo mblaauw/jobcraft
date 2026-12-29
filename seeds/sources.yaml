@@ -15,7 +15,8 @@
 # Vacaturebank, Jobbird, Intermediair, Werk.nl) stay manual until the
 # import-by-URL feature lands; scraping them is against their terms/anti-bot.
 #
-# Edits here are copied to data/sources.yaml once; edit the data copy afterwards.
+# A new installation copies this file once. An existing one takes a source from here
+# only when its `revision` is higher than the stored one (new sources need revision 2+).
 # Raising a source's `revision` re-applies its settings to existing installations
 # (its on/off state stays as it is).
 sources:
@@ -51,7 +52,7 @@ sources:
   - id: greenjobs
     scope: national
     regions: []
-    name: Greenjobs.nl (Exenzo API)
+    name: Greenjobs.nl
     kind: exenzo-json
     base_url: https://greenjobs.api.exenzo.com
     path: /api/public/v1/jobs
@@ -61,7 +62,7 @@ sources:
     search: ""
     enrich_details: true
     detail_cap: 60
-    revision: 2
+    revision: 3
     enabled: true
     notes: "Duurzame/groene vacaturebank met coördinaten (lat/lon) per vacature. Landelijk sinds 2026-11-05 (268 vacatures; met search=Amsterdam waren het er 45): het reisbereik verbergt wat te ver is. De API kapt teksten af op 300 tekens; de publieke vacaturepagina (geen robots.txt, JobPosting JSON-LD met 5.000+ tekens) vult ze aan, 60 per ronde, elke pagina hooguit eens per twee weken. Publieke URL: greenjobs.nl/vacature/{slug}. Andere borden op *.api.exenzo.com geprobeerd (techniek, zorg, bouw, horeca e.d.): allemaal 404."
 

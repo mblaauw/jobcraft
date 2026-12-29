@@ -5,6 +5,10 @@ import sqlite3
 
 from .. import tenancy
 from .connection import connect, now
+from .jobs import PUBLIC_SOURCE
+
+_VISIBLE = ("EXISTS (SELECT 1 FROM jobs j WHERE j.id=documents.job_id AND "
+            f"({PUBLIC_SOURCE} OR j.source_id='import:'||documents.owner))")
 
 
 def add_document(
@@ -28,7 +32,7 @@ def add_document(
 def list_documents(job_id: int) -> list:
     with connect() as con:
         return con.execute(
-            "SELECT * FROM documents WHERE job_id=? AND owner=? ORDER BY kind, version DESC",
+            f"SELECT * FROM documents WHERE job_id=? AND owner=? AND {_VISIBLE} ORDER BY kind, version DESC",
             (job_id, tenancy.user_id()),
         ).fetchall()
 
@@ -38,7 +42,7 @@ def document_kinds() -> dict[int, set[str]]:
     """Which kinds of document each vacancy of this account has, in one query for a whole board."""
     with connect() as con:
         rows = con.execute(
-            "SELECT DISTINCT job_id, kind FROM documents WHERE owner=?", (tenancy.user_id(),)
+            f"SELECT DISTINCT job_id, kind FROM documents WHERE owner=? AND {_VISIBLE}", (tenancy.user_id(),)
         ).fetchall()
     found: dict[int, set[str]] = {}
     for row in rows:
@@ -49,7 +53,7 @@ def document_kinds() -> dict[int, set[str]]:
 def get_document(document_id: int) -> sqlite3.Row | None:
     with connect() as con:
         return con.execute(
-            "SELECT * FROM documents WHERE id=? AND owner=?", (document_id, tenancy.user_id())
+            f"SELECT * FROM documents WHERE id=? AND owner=? AND {_VISIBLE}", (document_id, tenancy.user_id())
         ).fetchone()
 
 
@@ -58,7 +62,7 @@ def delete_document(document_id: int) -> sqlite3.Row | None:
     """Removes the row and returns it, so the caller can remove its files."""
     with connect() as con:
         row = con.execute(
-            "SELECT * FROM documents WHERE id=? AND owner=?", (document_id, tenancy.user_id())
+            f"SELECT * FROM documents WHERE id=? AND owner=? AND {_VISIBLE}", (document_id, tenancy.user_id())
         ).fetchone()
         if row:
             con.execute("DELETE FROM documents WHERE id=? AND owner=?", (document_id, tenancy.user_id()))
@@ -69,6 +73,6 @@ def delete_document(document_id: int) -> sqlite3.Row | None:
 def count_documents() -> int:
     with connect() as con:
         return con.execute(
-            "SELECT COUNT(*) AS n FROM documents WHERE owner=?", (tenancy.user_id(),)
+            f"SELECT COUNT(*) AS n FROM documents WHERE owner=? AND {_VISIBLE}", (tenancy.user_id(),)
         ).fetchone()["n"]
 

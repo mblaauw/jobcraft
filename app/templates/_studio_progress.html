@@ -24,5 +24,5 @@
     {% endfor %}
   </ol>
   <p class="visually-hidden" role="status" data-wait-sync>{% if at >= 0 %}Nu: {{ steps[at][1] }}{% else %}Begint zo{% endif %}</p>
-  <p class="small muted">Dit duurt meestal {{ 'een tot twee minuten' if status.kind in ('both', 'resume', 'motivatie') else 'ongeveer een minuut' }}. <span class="wait-elapsed" aria-hidden="true" data-elapsed="{{ status.started_at or status.updated_at or '' }}"></span> Klik gerust verder: het werk gaat door, en je ziet bovenaan wanneer het klaar is.</p>
+  <p class="small muted">Dit duurt meestal {{ 'een tot twee minuten' if status.kind in ('both', 'resume', 'motivatie') else 'ongeveer een minuut' }}. <span class="wait-elapsed" aria-hidden="true" data-elapsed="{{ status.started_at or status.updated_at or '' }}"></span> Klik gerust verder: het werk gaat door, en Jobcraft laat zien wanneer het klaar is.</p>
 </section>

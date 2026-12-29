@@ -363,3 +363,12 @@ def test_the_sql_rule_agrees_with_the_python_rule():
         listed = {row["id"] for row in store.list_jobs_page(10, 0, within_travel=settings)}
         for job_id in jobs:
             assert (job_id in listed) is not ranking.travel_of(store.get_job(job_id), settings)["too_far"], (job_id, budgets)
+
+
+def test_the_country_is_no_village():
+    home = {"label": "Utrecht", "lat": 52.09, "lon": 5.12, "bike_minutes": 30, "transit_minutes": 35}
+    for country in ("Heel Nederland", "Midden-Nederland", "Nederland"):
+        assert not geo.assess(country, home_settings=home)["too_far"]
+    assert geo.times("Utrecht, Nederland", home_settings=home)["place"] == "Utrecht"
+    # Two offices stay two offices: the nearest one counts.
+    assert geo.times("Amsterdam, Utrecht", home_settings=home)["place"] == "Utrecht"

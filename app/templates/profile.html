@@ -11,7 +11,7 @@
 <div class="page-head">
   <div>
     <h1>Jouw profiel</h1>
-    <p class="lede">Je cv, hoe je overkomt en wat Jobcraft verder over je weet. Alles wat je hier verbetert, komt in je volgende sollicitaties.</p>
+    <p class="lede">Je cv, hoe je overkomt en wat Jobcraft verder over je weet. Je openbare cv-gegevens kunnen in volgende sollicitaties komen. Privénotities blijven erbuiten.</p>
   </div>
 </div>
 
@@ -36,13 +36,15 @@
     {% else %}Opgeslagen.{% endif %} <a href="/jobs">Bekijk je vacatures</a></span></div>
 {% endif %}
 {% if error == "seed" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het bronmateriaal voor een eerste profiel ontbreekt. Begin met een gesprek.</span></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het bronmateriaal voor een eerste profiel ontbreekt. Begin met de <a href="/start">snelle start</a>.</span></div>
+{% elif error == "stale" %}
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>
 {% elif error == "draft" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is geen open voorstel meer. Maak een nieuw voorstel bij Bijwerken.</span></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
 {% endif %}
 {% if profile_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>{{ profile_error }}</span></div>{% endif %}
 {% if pref_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Voorkeuren niet opgeslagen: {{ pref_error }}</span></div>{% endif %}
-{% if draft and not saved %}
+{% if draft and not saved and not error and not draft.stale %}
   <div class="banner ok">{{ ui.icon('sparkles') }}<span>Er ligt een voorstel klaar om je profiel bij te werken. <a href="?tab=notities#bijwerken">Bekijk wat er verandert</a></span></div>
 {% endif %}
 {% if bootstrap_status == "running" %}
@@ -54,10 +56,14 @@
 {% endif %}
 
 {% if tab == 'cv' %}
+<div data-guard-typed>
 {% include "_cv.html" %}
 {% include "_profile_more.html" %}
+</div>
 {% elif tab == 'zoek' %}
+<div data-guard-typed>
 {% include "_wishes.html" %}
+</div>
 {% elif tab == 'positie' %}
 {% include "_profile_position.html" %}
 {% else %}

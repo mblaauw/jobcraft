@@ -113,6 +113,12 @@
   if (!rows().length) return;
   let current = -1;
 
+  document.addEventListener("focusin", (event) => {
+    const all = rows();
+    current = all.indexOf(event.target.closest(".vacancy-row"));
+    all.forEach((row, at) => row.classList.toggle("is-current", at === current));
+  });
+
   function select(index) {
     const all = rows();
     if (!all.length) return;
@@ -147,8 +153,8 @@
       select(current + (key === "j" ? 1 : -1));
       return;
     }
-    const row = rows()[current];
-    if (!row) return;
+    const row = target.closest(".vacancy-row");
+    if (!row || !rows().includes(row) || event.repeat) return;
     if (key === "s" || key === "x") {
       const button = row.querySelectorAll(".vacancy-save button")[key === "s" ? 0 : 1];
       if (button && !button.disabled) {

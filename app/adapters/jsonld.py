@@ -10,6 +10,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
+from ..store.ingestion import sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
@@ -100,10 +101,18 @@ def html_posting(raw_html: str, source: dict) -> dict | None:
     }
 
 
+def _locs(xml: str) -> list[str]:
+    """Addresses in a sitemap; some wrap them in CDATA or blank space.
+
+    "&amp;" is left as written: the address is part of what a paid assessment is kept under,
+    so reading it right would have every such vacancy assessed again."""
+    return re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
+
+
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:
     response = client.get(source["sitemap_url"])
     response.raise_for_status()
-    urls = re.findall(r"<loc>([^<]+)</loc>", response.text)
+    urls = _locs(response.text)
     if "<sitemapindex" in response.text:
         child_pattern = source.get("child_pattern") or r".*"
         children = [url for url in urls if re.search(child_pattern, url)]
@@ -114,7 +123,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             except httpx.HTTPError:
                 continue  # the other parts of the sitemap are still read
             if child_response.status_code < 400:
-                urls.extend(re.findall(r"<loc>([^<]+)</loc>", child_response.text))
+                urls.extend(_locs(child_response.text))
             time.sleep(0.4)
     if not urls:
         # A sitemap without a single <loc> is a maintenance or error page, not an empty board;
@@ -127,13 +136,11 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
     # page reads over rounds (known pages are still marked as listed) and `delay` paces them.
     budget = int(source.get("detail_cap") or 0) or None
     pause = float(source.get("delay", 0.4))
-    seen: set[str] = set()
+    selected = list(dict.fromkeys(selected))[:max(0, limit)]
+    if budget and 0 < budget < len(selected):
+        offset = sitemap_offset(source["id"], len(selected), budget)
+        selected = selected[offset:] + selected[:offset]
     for url in selected:
-        if url in seen:
-            continue
-        seen.add(url)
-        if len(seen) > limit:
-            break
         if _skip_recent_detail(url, entry, summary):
             continue
         if budget is not None:

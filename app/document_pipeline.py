@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
-import re
 import subprocess
-import threading
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from docx import Document
@@ -21,6 +21,7 @@ from . import (
     document_contact,
     document_design,
     document_letter,
+    document_versions,
     standards,
     store,
     tenancy,
@@ -30,14 +31,18 @@ from .document_content import (
     CriticReview,
     CvContent,
     LetterContent,
+    check_points,
     cv_lines,
+    letter_evidence,
     letter_length_problem,
     letter_lines,
     roles_changed,
+    still_doubted,
     style_problems,
     unsupported_facts,
 )
 from .util import now_iso, now_local
+from .workspace_edits import editing
 
 log = logging.getLogger("jobcraft")
 
@@ -53,22 +58,6 @@ TONES = {
 
 
 CHECKED = "nagekeken"  # a rewrite that takes the points under "Controleer dit" away
-_QUOTED = re.compile("[\"'\u2018\u201c]([^\"'\u2019\u201d]{2,80})[\"'\u2019\u201d]")
-
-
-def check_points(review: dict) -> list[str]:
-    """What to check before sending, each point once: two notes about the same quote are one."""
-    seen: set[str] = set()
-    points = []
-    for item in [*(review.get("warnings") or []), *(review.get("unsupported") or [])]:
-        quoted = _QUOTED.findall(item)
-        key = (quoted[0] if quoted else item).casefold().strip()
-        if key not in seen:
-            seen.add(key)
-            points.append(item)
-    return points
-
-
 def _instruction(tone: str, meta: dict) -> str:
     if tone == CHECKED:
         points = "\n".join(f"- {item}" for item in check_points(meta.get("review") or {}))
@@ -83,9 +72,15 @@ def _lines(kind: str, content: dict) -> list[str]:
     return cv_lines(content) if kind == "resume" else letter_lines(content)
 
 
-def _hard_problems(kind: str, content: dict, source: str) -> list[str]:
+def _hard_problems(kind: str, content: dict, source: str, employer: str = "") -> list[str]:
     lines = _lines(kind, content)
-    problems = unsupported_facts(lines, source) + style_problems(lines)
+    # A vacancy may explain the addressee and company. It cannot substantiate
+    # experience, a previous employer, or a result claimed by the applicant.
+    problems = style_problems(lines)
+    if kind == "resume":
+        problems += unsupported_facts(lines, source)
+    else:
+        problems += letter_evidence(content, source, employer)
     if kind == "resume":
         problems += roles_changed(content, source)
     else:
@@ -99,7 +94,10 @@ def _write_prompt(kind: str, job: dict, plan: dict, feedback: str = "", draft: d
     rules = standards.standards_block(("cv-brief-standaarden",))
     shape = (
         "Geef JSON met: headline, profile, highlights (3 of 4), experience (elk {role, organisation, "
-        "period, bullets}), education (elk {title, organisation, period}), skills, languages."
+        "period, bullets}), education (elk {title, organisation, period}), skills, languages. "
+        # The same limits the answer is checked against: unsaid, a long career cost three paid tries.
+        "Hoogstens 12 functies, 7 punten per functie, 8 opleidingen en 20 vaardigheden; een period "
+        "is kort, zoals 'mrt 2019 – heden'."
         if kind == "resume"
         else "Geef JSON met: salutation, paragraphs (3 of 4 alinea's)."
     )
@@ -136,32 +134,34 @@ def _critic_prompt(kind: str, job: dict, plan: dict, content: dict, hard: list[s
     )
 
 
-def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: None) -> tuple[dict, dict]:
+def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: None, *, revision: str | None = None) -> tuple[dict, dict]:
     """A draft, a critical read, and one revision when it needs it. Returns content and review."""
     agent, model = ("cv_writer", CvContent) if kind == "resume" else ("letter_writer", LetterContent)
+    call = partial(application_plan.call_json, revision=revision)
     ref = f"job:{job['id']}"
-    source = application_plan.person_source(plan) + "\n" + application_plan.employer_source(job, plan)
+    source = application_plan.person_source(plan)
     emit("cv" if kind == "resume" else "letter")
-    content = application_plan.call_json(mgr, _write_prompt(kind, job, plan), agent=agent, model=model, ref=ref)
-    hard = _hard_problems(kind, content, source)
+    content = call(mgr, _write_prompt(kind, job, plan), agent=agent, model=model, ref=ref)
+    hard = _hard_problems(kind, content, source, application_plan.employer_source(job, plan))
     if budget_reached():
         return content, {"score": None, "warnings": hard}
     emit("review")
-    review = application_plan.call_json(
+    review = call(
         mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref
     )
     if (hard or review["unsupported"] or review["score"] < ACCEPT_SCORE) and not budget_reached():
         emit("revise")
         notes = "\n".join(f"- {item}" for item in [*hard, *review["unsupported"], *review["fixes"]])
-        better = application_plan.call_json(
+        better = call(
             mgr, _write_prompt(kind, job, plan, notes, content), agent=agent, model=model, ref=ref
         )
-        better_hard = _hard_problems(kind, better, source)
+        better_hard = _hard_problems(kind, better, source, application_plan.employer_source(job, plan))
         if len(better_hard) <= len(hard):
             content, hard = better, better_hard
+            review = {"score": None}  # the previous review applied to a different draft
             if not budget_reached():
                 emit("review")
-                review = application_plan.call_json(
+                review = call(
                     mgr,
                     _critic_prompt(kind, job, plan, content, hard),
                     agent="doc_critic",
@@ -189,7 +189,13 @@ def own_layout_available() -> bool:
     from . import cv_uploads
 
     path = config.user_path(docs.CV_TEMPLATE, "templates")
-    return path.exists() and not cv_uploads.is_generated()
+    if not path.exists() or cv_uploads.is_generated():
+        return False
+    try:
+        docs.require_public(Document(path))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _pages(pdf: Path | None) -> int:
@@ -211,22 +217,21 @@ def _convert(docx_path: Path) -> tuple[Path | None, str | None]:
     return None, error
 
 
-def _render_own(job: dict, content: dict, docx_path: Path) -> None:
+def _render_own(job: dict, content: dict, docx_path: Path, contact: dict) -> None:
     raw = config.user_path(docs.CV_TEMPLATE, "templates").read_bytes()
     count = docs.template_count(Document(io.BytesIO(raw)))
     points = [*content["highlights"], *content["skills"]][:count]
     points += [""] * (count - len(points))
-    docs.render_cv(job, {"profile": content["profile"], "strong_points": points}, docx_path, template_bytes=raw)
+    docs.render_cv(job, {"profile": content["profile"], "strong_points": points}, docx_path, template_bytes=raw, contact=contact)
 
 
-def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design: str, colour: str, language: str):
+def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design: str, colour: str, language: str, contact: dict):
     """Tighten step by step until it fits; a long career may take a second CV page."""
-    contact = document_contact.load()
     date_line = ", ".join(
         part for part in (contact.get("place"), now_local().strftime("%d-%m-%Y")) if part
     )
     if kind == "resume" and design == OWN_LAYOUT:
-        _render_own(job, content, docx_path)
+        _render_own(job, content, docx_path, contact)
         pdf, error = _convert(docx_path)
         return pdf, error, _pages(pdf)
 
@@ -248,6 +253,22 @@ def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design:
     return pdf, error, _pages(pdf)
 
 
+OLD_STORY = "Deze versie kan een verwijderd verhaal bevatten. Schrijf eerst een nieuwe tekst vanuit je plan."
+
+
+def can_rewrite(meta: dict) -> bool:
+    return meta.get("story_revision", "") == (store.meta_get(application_plan.REMOVED_AT) or "")
+
+
+def checked_review(content: dict, review: dict | None) -> dict:
+    if not review:
+        return {}
+    key = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if review.get("content_digest", key) != key:
+        return {}
+    return {**review, "content_digest": key}
+
+
 def save_version(
     job: dict,
     kind: str,
@@ -257,6 +278,7 @@ def save_version(
     colour: str | None = None,
     review: dict | None = None,
     extra: dict | None = None,
+    generated_at_revision: str | None = None,
 ) -> dict:
     """Always a new file: a generated document is never overwritten."""
     style = preferred_style()
@@ -266,67 +288,56 @@ def save_version(
     language = (plan.get("research") or {}).get("language", "nl")
     directory = docs._job_dir(job)
     docs._job_json(job, directory)
-    with _save_lock(job["id"], kind):
-        return _save_numbered(job, kind, content, design, colour, review, extra, plan, language, directory)
-
-
-_SAVE_LOCKS: dict[tuple, threading.Lock] = {}
-_SAVE_GUARD = threading.Lock()
-
-
-def _save_lock(job_id: int, kind: str) -> threading.Lock:
-    """One version number at a time per document: a restyle during a rewrite, or a double
-    click, took the same number and the second file replaced the first."""
-    with _SAVE_GUARD:
-        return _SAVE_LOCKS.setdefault((tenancy.user_id(), job_id, kind), threading.Lock())
-
-
-def _save_numbered(job, kind, content, design, colour, review, extra, plan, language, directory) -> dict:
-    version = docs._next_document_version(directory, kind, store.list_documents(job["id"]))
+    minimum = docs._next_document_version(directory, kind, store.list_documents(job["id"]))
+    version = document_versions.reserve(job["id"], kind, minimum)
     stem = f"{kind}-v{version}"
-    docx_path = directory / f"{stem}.docx"
-    pdf, pdf_error, pages = _render_fitted(kind, job, content, docx_path, design, colour, language)
-    meta = {
-        "format": 2,
-        "kind": kind,
-        "version": version,
-        "job_id": job["id"],
-        "created_at": now_iso(),
-        "content": content,
-        "design": design,
-        "colour": colour,
-        "language": language,
-        "pages": pages,
-        "review": review or {},
-        "angle": plan.get("angle"),
-        "pdf_error": pdf_error,
-        "contact_key": document_contact.key(document_contact.load()),
-        **(extra or {}),
-    }
-    (directory / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
-    document_id = store.add_document(
-        job["id"],
-        kind,
-        version,
-        str(docx_path.relative_to(config.DATA_DIR)),
-        str(pdf.relative_to(config.DATA_DIR)) if pdf else None,
-        json.dumps(meta, ensure_ascii=False),
-    )
+    contact = document_contact.for_document()
+    with document_versions.staging(directory) as work:
+        docx_path = work / f"{stem}.docx"
+        pdf, pdf_error, pages = _render_fitted(kind, job, content, docx_path, design, colour, language, contact)
+        meta = {
+            "format": 2,
+            "kind": kind,
+            "version": version,
+            "job_id": job["id"],
+            "created_at": now_iso(),
+            "content": content,
+            "design": design,
+            "colour": colour,
+            "language": language,
+            "pages": pages,
+            "review": checked_review(content, review) if design != OWN_LAYOUT else {},
+            "story_revision": store.meta_get(application_plan.REMOVED_AT) or "",
+            "angle": plan.get("angle"),
+            "pdf_error": pdf_error,
+            "contact_key": document_contact.key(contact),
+            **(extra or {}),
+        }
+        with editing():
+            if generated_at_revision is not None and generated_at_revision != (store.meta_get(application_plan.REMOVED_AT) or ""):
+                raise ValueError(OLD_STORY)
+            document_id = document_versions.publish(docx_path, pdf, meta)
     return {"id": document_id, "version": version, "meta": meta}
 
 
 def create(mgr, job: dict, kind: str, emit=lambda stage: None) -> dict:
     """Write one document from the plan, making the plan first when there is none."""
-    plan = application_plan.load(job["id"]) or application_plan.make(mgr, job, emit)
+    revision = store.meta_get(application_plan.REMOVED_AT) or ""
+    plan = application_plan.load(job["id"])
+    if not plan or plan.get("needs_strategy"):
+        plan = application_plan.make(mgr, job, emit)
     with docs._generation_lock(tenancy.user_id(), job["id"], kind):
-        content, review = write_reviewed(mgr, job, kind, plan, emit)
+        content, review = write_reviewed(mgr, job, kind, plan, emit, revision=revision)
+        if revision != (store.meta_get(application_plan.REMOVED_AT) or ""):
+            raise ValueError(OLD_STORY)
         emit("layout")
-        return save_version(job, kind, content, review=review)
+        return save_version(job, kind, content, review=review, generated_at_revision=revision)
 
 
 def create_all(mgr, job: dict, kinds: tuple[str, ...], emit=lambda stage: None) -> int | None:
     """CV and letter at the same time, from one plan, so nobody waits for them in turn."""
-    if not application_plan.load(job["id"]):
+    plan = application_plan.load(job["id"])
+    if not plan or plan.get("needs_strategy"):
         application_plan.make(mgr, job, emit)
     if len(kinds) == 1:
         return create(mgr, job, kinds[0], emit)["version"]
@@ -359,16 +370,18 @@ def retone(mgr, job: dict, kind: str, content: dict, meta: dict, tone: str) -> d
     """Paid, on request. The same fact checks apply as to a first draft."""
     plan = application_plan.load(job["id"]) or {}
     agent, model = ("cv_writer", CvContent) if kind == "resume" else ("letter_writer", LetterContent)
+    if not can_rewrite(meta):
+        raise ValueError(OLD_STORY)
     prompt = _write_prompt(kind, job, plan, _instruction(tone, meta), content)
     with docs._generation_lock(tenancy.user_id(), job["id"], kind):
-        better = application_plan.call_json(mgr, prompt, agent=agent, model=model, ref=f"job:{job['id']}")
-        source = application_plan.person_source(plan) + "\n" + application_plan.employer_source(job, plan)
+        better = application_plan.call_json(mgr, prompt, agent=agent, model=model, ref=f"job:{job['id']}", revision=meta.get("story_revision", ""))
+        source = application_plan.person_source(plan)
         return save_version(
             job,
             kind,
             better,
-            design=meta.get("design"),
+            design=None if meta.get("design") == OWN_LAYOUT else meta.get("design"),
             colour=meta.get("colour"),
-            review={"score": None, "warnings": _hard_problems(kind, better, source)},
-            extra={"tone": tone},
+            review={"score": None, "warnings": _hard_problems(kind, better, source, application_plan.employer_source(job, plan)), "unsupported": still_doubted(meta.get("review") or {}, better)},
+            extra={"tone": tone}, generated_at_revision=meta.get("story_revision", ""),
         )

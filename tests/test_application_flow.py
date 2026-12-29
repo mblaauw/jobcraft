@@ -27,10 +27,18 @@ def test_contact_details_are_read_from_the_top_of_a_cv_and_can_be_taken_out():
     found = cv_text.contact_of(CV_TOP + "\n## Werkervaring\n### jan 2018 – okt 2020 — Planner\n")
     assert found == {"name": "Jan de Vries", "email": "jan@voorbeeld.nl", "linkedin": "linkedin.com/in/janvries", "phone": "06 12345678"}
     assert cv_text.strip_contact("Telefoon: 06 12345678\njan@voorbeeld.nl\nPlanner van 2016 - 2017") == "Planner van 2016 - 2017"
+    # A salary range in the vacancy is no phone number; a number written with a dash still is.
+    assert cv_text.strip_contact("Salaris: 2800 - 3400 (36 uur per week)") == "Salaris: 2800 - 3400 (36 uur per week)"
+    assert cv_text.strip_contact("Bel 0612 - 345678 of 020 - 1234567") == "Bel of"
+    assert cv_text.strip_contact("€ 2.800 - 3.400 (36 uur)") == "€ 2.800 - 3.400 (36 uur)"
+    assert cv_text.strip_contact("Schaal 9: 3400 - 4800. 020-1234567 (HR)\n06-12345678") == "Schaal 9: 3400 - 4800. (HR)"
 
 
 def test_reading_a_cv_suggests_contact_details_until_the_person_saves_their_own(client):  # noqa: F811
-    cv_ai.source_text("tekst", CV_TOP + "\nAdviseur bij Voorbeeldbedrijf. " * 4)
+    staged = {}
+    cv_ai.source_text("tekst", CV_TOP + "\nAdviseur bij Voorbeeldbedrijf. " * 4, contact=staged)
+    assert not document_contact.load()["phone"]
+    document_contact.suggest(staged)
     contact = document_contact.load()
     assert contact["name"] == "Jan de Vries" and contact["phone"] == "06 12345678"
     assert document_contact.from_cv_unconfirmed(contact) and not document_contact.missing(contact)
@@ -51,15 +59,15 @@ def test_moving_contact_details_out_of_the_profile_keeps_them_for_documents(clie
     assert (contact["name"], contact["email"], contact["phone"]) == ("Jan de Vries", "jan@voorbeeld.nl", "06 12345678")
 
 
-def test_a_vacancy_with_a_plan_is_on_the_list(client, monkeypatch):  # noqa: F811
+def test_viewing_an_existing_plan_does_not_restore_a_removed_bookmark(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     profile.write_profile(PROFILE, "test")
     planned, asked = add_job("Planner"), add_job("Adviseur")
     _plan(planned)
     client.get(f"/jobs/{planned}/sollicitatie")
-    assert store.get_job(planned)["status"] == "saved"
+    assert store.get_job(planned)["status"] == "new"
     client.post(f"/jobs/{asked}/sollicitatie/plan")
-    assert store.get_job(asked)["status"] == "saved"
+    assert store.get_job(asked)["status"] == "new"  # unavailable AI must not add a bookmark
     store.update_job_status(planned, "applied")
     client.get(f"/jobs/{planned}/sollicitatie")
     assert store.get_job(planned)["status"] == "applied"  # never moved back
@@ -127,3 +135,24 @@ def test_applications_are_counted_once_per_vacancy_not_per_click(client):  # noq
     client.post(f"/sollicitaties/{second}", data={"status": "applied"})
     client.post(f"/sollicitaties/{second}", data={"status": "applied", "note": "gebeld"})
     assert store.meta_get("counter:applications") == "2"
+
+
+def test_writing_takes_the_contact_details_shown_above_the_button_along(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    profile.write_profile(PROFILE, "test")
+    job_id = add_job()
+    _plan(job_id)
+    page = client.get(f"/jobs/{job_id}/sollicitatie?tab=plan").text
+    assert 'data-carry="contact-form"' in page and 'id="contact-form"' in page
+    url = f"/jobs/{job_id}/sollicitatie/schrijven"
+    other = add_job("Planner", 2)
+    _plan(other)
+    client.post(f"/jobs/{other}/sollicitatie/schrijven", data={"wat": "both", "name": "Owner", "email": "jan@voorbeeld.nl"})
+    assert not document_contact.confirmed()  # a username is not a name: nothing is saved
+    from app.routers import studio
+
+    monkeypatch.setattr(studio, "budget_reached", lambda: True)  # refused at the limit: the typed details stay
+    client.post(url, data={"wat": "both", "name": "Jan de Vries", "email": "jan@voorbeeld.nl"})
+    assert document_contact.for_document()["name"] == "Jan de Vries"
+    client.post(url, data={"wat": "both"})  # without the script nothing is carried or cleared
+    assert document_contact.for_document()["email"] == "jan@voorbeeld.nl"

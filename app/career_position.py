@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import re
-from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,7 +18,6 @@ log = logging.getLogger("jobcraft")
 KEY = "career_position"
 STATUS = "career_position_status"
 SAMPLE_JOBS = 14
-STALE_SECONDS = 15 * 60
 
 
 class Strength(BaseModel):
@@ -62,15 +60,16 @@ def load() -> dict | None:
 
 
 def status() -> str:
-    """idle, running or error; a job that went silent long ago no longer counts as running."""
+    """Queue ownership determines whether a slow request is still in progress."""
     try:
         data = json.loads(store.meta_get(STATUS) or "{}")
     except ValueError:
         return "idle"
-    if data.get("state") == "running":
-        started = datetime.fromisoformat(data["at"])
-        if (datetime.now(UTC) - started).total_seconds() > STALE_SECONDS:
-            return "idle"
+    if not isinstance(data, dict):
+        return "idle"
+    owner = tenancy.user_id()
+    if data.get("state") == "running" and not tasks.waiting("position", owner, f"position:{owner}"):
+        return "error"
     return data.get("state", "idle")
 
 
@@ -79,9 +78,9 @@ def _set_status(state: str) -> None:
 
 
 def request() -> None:
-    _set_status("running")
     owner = tenancy.user_id()
-    tasks.enqueue("position", owner=owner, dedupe_key=f"position:{owner}")
+    tasks.enqueue("position", owner=owner, dedupe_key=f"position:{owner}",
+                  pending={STATUS: json.dumps({"state": "running", "at": now_iso()})})
 
 
 def cv_checks(markdown: str) -> list[dict]:
@@ -149,18 +148,12 @@ def make(mgr) -> dict:
 
 @tasks.handler("position")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        try:
-            make(get_manager())
-            _set_status("idle")
-        except Exception:
-            log.exception("career position failed")
-            _set_status("error")
+    tenancy.require_owner(task)
+    try:
+        make(get_manager())
+        _set_status("idle")
+    except Exception:
+        log.exception("career position failed")
+        _set_status("error")
+        return tasks.Failed("Het loopbaanadvies kon niet worden gemaakt. Probeer het opnieuw.")
     return {}

@@ -755,3 +755,4 @@ def test_safe_next_whitelists_local_paths():
         "/jobs\nInjected",
     ):
         assert auth.safe_next(unsafe) == ""
+

@@ -1,25 +1,62 @@
 # Jobcraft
 
-Jobcraft finds Dutch vacancies that fit you and helps you win them. Upload a CV, tap a
-few choices and react to ten real vacancies; three minutes later you have a ranked list.
-From there it tracks your applications and writes tailored CVs and letters. It runs on
-your own machine or server, and everything personal stays in `data/`.
+Jobcraft finds Dutch vacancies, ranks them against your CV and wishes, and writes a
+tailored CV and letter per application. It also tracks what you applied for.
+Start with your own vacancy or add a CV, set requirements and rate up to five examples.
+The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own server.
 
-```bash
-LLM_BASE_URL=... LLM_API_KEY=... APP_USER=owner APP_PASSWORD=dev-local \
-  uv run uvicorn app.main:app --port 8080
+| Capability | What it uses |
+| --- | --- |
+| Paste a vacancy, edit a profile, filter, vote and manage the board | Local files and SQLite |
+| Scheduled collection and reading employer pages | Network access to configured sites |
+| Similarity ranking | Optional local embedding model, bundled with the image |
+| Quick assessment | System One endpoint, key and verified cost ceiling |
+| CV conversion, coaching, detailed assessments and writing | OpenAI-compatible provider with verified cost and token ceilings |
+| PDF conversion | LibreOffice, bundled with the image |
+| Optional email | Configured SMTP server |
+
+## Quick start
+
+Install Python 3.12+ and `uv`. Use a new directory for the first run. Provider keys are optional.
+`scripts/check.sh` also needs Node, which syntax-checks the page scripts. PDF output needs
+LibreOffice (`SOFFICE_BIN`) or the Docker image (`DOC_PDF_IMAGE`); without either you get Word files only.
+
+```sh
+uv sync
+test -e .env.local || cp .env.example .env.local
+# edit .env.local: APP_USER and a unique APP_PASSWORD. Leave unused provider keys empty.
+set -a; source .env.local; set +a
+uv run uvicorn app.main:app --reload --port 8080
 ```
 
-Without an LLM key, ranking, the board and adding vacancies still work; AI assessments,
-the three questions and documents wait. Optional settings are in `.env.example`.
+Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
+account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. The
+admin password is generated and written once to `.runtime/bootstrap-accounts.json`
+(mode 0600, git-ignored; in the container it is `data/runtime/bootstrap-accounts.json`).
+Change passwords through **Account** afterwards.
 
-`docker compose up -d` runs two containers on the same data: `app` serves the site and
-only queues work; `worker` does scans, assessments, documents and digests. Either can
-restart without disturbing the other, and queued work waits. **Systeem** shows whether
-the worker is alive. The command above runs both inside one process for local use.
+`APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
+for later logins. In an existing workspace, keep the current `APP_USER` value:
+changing it renames the legacy account (its password is unchanged); other
+accounts are unaffected.
 
-**Adding an employer** takes one line in `seeds/employers.yaml`. **Adding another
-source** is configuration in `seeds/sources.yaml`; see the `vacaturebron-recon` skill.
+### Worker lifecycle
+
+Use a single combined process locally. Compose runs one web process and one
+worker sharing the data directory. Each role holds its own file lock and the
+combined process holds both. Do not remove locks to start another instance.
+
+`TASK_WORKERS` (default `4` in the app) controls the in-process task worker threads, not
+uvicorn workers. Tasks restore their persisted owner's scope; inactive or missing
+owners fail closed. Active tasks receive a heartbeat every 30 seconds. After a
+restart, tasks left running are marked interrupted so they can be retried.
+
+Shutdown stops scheduling and waits for current handlers before closing the LLM
+client and releasing the process lock. Allow enough termination grace for long
+provider calls; an external forced kill can still interrupt work. Only queued
+tasks can be cancelled; running handlers finish before their concurrency slot is
+released. This queue does not promise exactly-once external side effects after a
+crash; inspect immutable document versions before retrying interrupted work.
 
 ## Code boundaries
 
@@ -35,12 +72,22 @@ renormalized and an all-unavailable configured blend falls back to rules. Feedba
 never enters paid verdict keys. Your own vote wins: a thumbs down caps that vacancy
 at 10, a thumbs up lifts it to at least 80.
 
-The taste part comes from a local meaning index (`job_index.py`): after each scan the
-worker turns every new vacancy into a vector with a static model2vec model on the CPU
+The taste score uses a local meaning index (`job_index.py`). After each scan the
+worker turns new public vacancies into vectors with a static model2vec model on the CPU
 (`EMBED_MODEL`, baked into the image as float16 by `docker/fetch_model.py`), using only
 the words that set it apart. `taste.py` scores each vacancy by closeness to the
 functions sought and to the vacancies the account voted on, saved, ignored or had
-judged by the AI. A vote re-ranks everything in milliseconds without the model.
+judged by the AI. Votes trigger a local rerank without a new provider judgement.
+Above the web limit (400 visible vacancies), the click saves the vote, a
+provisional score for that vacancy and the request to rerank in one transaction.
+The provisional score uses rules and current assessments. The worker applies
+feedback, calibration and semantic neighbours to the full selection. Repeated
+votes share one queued pass, with one follow-up if votes arrive during a pass.
+Smaller selections also reblend immediately using cached vectors.
+Private imports stay out of shared token statistics and embeddings. On upgrade,
+the worker rebuilds the public index when a local model is available. The old
+index and old vacancy reading files are ignored. They can still contain material
+derived from earlier imports, so include them in your local privacy review.
 
 `store/` groups persistence by tables. Connection contexts commit/rollback **and
 close**; each enables foreign keys, WAL and a 5000 ms busy timeout. Migration 6
@@ -66,74 +113,14 @@ Ruff includes `B`, `SIM`, `RUF`. Public scoring/store/LLM/task interfaces are hi
 dynamic provider JSON remains explicit dictionaries. No extra type checker is
 required. Synthetic import/size/interface guards run in pytest.
 
-A local-first career workspace for discovering vacancies, keeping a living
-profile, ranking opportunities and generating tailored application documents.
-
-Built with FastAPI, Jinja, SQLite and a direct OpenAI-compatible LLM client. The interface
-is Dutch; the code and documentation are English.
-
-## Features
-
-- **Accounts** — local username/password login, admin user management, and strict
-  separation of profiles, conversations, votes, matches, documents and usage.
-- **Shared vacancy catalogue** — sources and vacancies are shared; personal state
-  is per account.
-- **Interview** — an LLM interviewer maintains a living profile and answer log.
-- **Two-stage matching** — cheap typed signals (System One via Runware) for every
-  vacancy; LLM verdicts only for promising or uncertain cases.
-- **Free re-ranking** — votes adjust the deterministic rank immediately and never
-  invalidate an LLM verdict.
-- **Application documents** — immutable CV and motivation-letter versions per job.
-- **Travel estimates** — e-bike/public-transport estimates from the configured
-  home base; unknown locations are not vetoed.
-
-## Quick start
-
-Requirements: Python 3.12+, `uv`, and an OpenAI-compatible LLM endpoint.
-
-```sh
-uv sync
-cp .env.example .env.local
-# edit .env.local: provider key, APP_USER, APP_PASSWORD
-set -a; source .env.local; set +a
-uv run uvicorn app.main:app --reload --port 8080
-```
-
-Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
-account from `APP_USER` / `APP_PASSWORD`, plus a local `admin` account. Their
-generated passwords are written once to `.runtime/bootstrap-accounts.json`
-(mode 0600, git-ignored). Change passwords through **Mijn account** afterwards.
-
-`APP_USER` / `APP_PASSWORD` only seed the first account. They are not consulted
-for later logins. In an existing workspace, keep the current `APP_USER` value:
-changing it renames the legacy account (its password is unchanged); other
-accounts are unaffected.
-
-### Worker lifecycle
-
-Run **one uvicorn process/worker per data directory**. Startup holds an exclusive
-`data/.jobcraft.lock` before database setup; a second instance exits with a clear
-error. Do not delete this lock file to bypass a running instance.
-
-`TASK_WORKERS` (default `2`) controls the in-process task worker threads, not
-uvicorn workers. Tasks restore their persisted owner's scope; inactive or missing
-owners fail closed. Active tasks receive a heartbeat every 30 seconds. After a
-restart, tasks left running are marked interrupted so they can be retried.
-
-Shutdown stops scheduling and waits for current handlers before closing the LLM
-client and releasing the process lock. Allow enough termination grace for long
-provider calls; an external forced kill can still interrupt work. Only queued
-tasks can be cancelled; running handlers finish before their concurrency slot is
-released. This queue does not promise exactly-once external side effects after a
-crash; inspect immutable document versions before retrying interrupted work.
-
 ## Data and privacy
 
-Everything personal stays on disk and is git-ignored:
+The following local state is private and git-ignored.
 
 ```
 data/
   app.db                 SQLite database (accounts, sessions, jobs, matches, usage)
+  jobs/                  original account documents and metadata
   profile/               legacy profile, preferences, answer log, history
   users/<id>/            per-account profile, jobs, templates and seed files
   templates/             CV template + identity derived from the account's CV
@@ -145,23 +132,42 @@ seed/                    optional local bootstrap material (never committed)
 Never commit `data/`, `seed/`, `.runtime/` or environment files. The repository
 also ignores databases, generated documents and common secret files.
 
-Personal data is stripped before prompts: only the public profile excerpt is
-sent for matching and document generation. The `Privé` and `Open vragen`
-sections are not used in applications. Name and contact details never enter a
-prompt: the document layout adds them afterwards.
+Matching can send the public profile excerpt, search preferences, approximate
+travel information and vacancy details to configured providers. Writing can also
+send employer research, answers, saved stories and existing draft text. Keep
+sensitive notes under `Privé` or `Open vragen`. When editing a single section,
+pasted headings stay inside it. In the full Markdown editor, a new top-level
+section can make subsequent text public. Check older profiles and documents
+separately. The private sections are excluded from
+the public excerpt. Review the text shown before you send a CV. Automatic
+redaction can miss identifiers in prose. Provider retention is separate from
+the local log. An original Word layout retains its original work history. Review that content before sending.
 
-Every AI call (task, model, input, output, tokens, duration) is appended to
-`ai-log/YYYY-MM-DD.jsonl` in the account's folder and removed after `AI_LOG_DAYS`
-(default 30). The folder belongs to the account, so export and deletion include it.
-`/admin/ai` lists the calls; admins read the prompts of their own account there and
-those of others only in the files on the server.
+The studio fills the contact block from saved fields. A download preview shows the beginning of the selected version. A suggestion or an
+email subscription alone does not publish an address. Check earlier downloads
+and saved versions separately. Deleting a story invalidates plans and blocks
+AI rewrites of older studio documents. Historical files remain available.
+
+AI logs under `ai-log/` keep call metadata by default. `AI_LOG_CONTENT=1` also
+records prompt, response and diagnostic text. Switching it off hides earlier
+diagnostic text from the admin interface. The entries remain on disk until
+deletion or expiry. The scheduler sweeps inactive accounts too.
+`AI_LOG_DAYS` defaults to 30. Account exports and backups are sensitive.
+Run `uv run python -m deploy.privacy --data data` for a read-only inventory.
+See the [privacy cleanup and migration guide](docs/privacy-migration.md) for
+optional text checks, a verified clean copy and rollback. Treat the archive as
+personal data. A clean copy retains private profiles and historical documents.
+Before upgrading, follow the [backup and restore drill](docs/backup-restore.md)
+and open restored documents from both account layouts in a disposable copy.
 
 ## Accounts
 
 - New accounts start empty: no profile, preferences, votes, matches or documents.
-- A new account can upload its own DOCX base CV through **Mijn account**.
+- A new account can upload its own base CV (PDF or Word) through **Account**.
 - Administrators manage accounts and shared sources; admin status does **not**
-  grant access to another account's private content.
+  grant access to another account's private content. One exception to know: an
+  administrator who resets a password is shown the new one, and could sign in with it
+  until the member changes it. The reset is recorded in the sign-in activity.
 - There is no public registration and no workspace-reset endpoint.
 
 ## Matching
@@ -171,10 +177,66 @@ those of others only in the files on the server.
 3. **LLM escalation** only for unvoted, unprocessed vacancies above the rank
    threshold with uncertain signals.
 
-The verdict cache key covers preferences, the public profile and a prompt
-version; feedback and `preferences.updated_at` are excluded so voting stays free.
+Known conflicts with weekly hours or minimum monthly pay remove new jobs
+from the default list. Use the wider-search switch to inspect them. Jobs with
+unknown terms remain candidates. Explicit list filters require a mention.
+A paid verdict key covers prompt version, public profile, relevant preferences,
+vacancy content, employer, hours and travel inputs. Votes stay outside the key.
+Older keys can require a new assessment during ordinary matching.
 
-Quality check:
+### Spending limits
+
+Before enabling AI, set the same limits on the web process and worker. Missing or
+invalid ceilings disable the affected provider. Local filters, voting, editing and
+the application board work without either provider.
+
+| Setting | Meaning per account, UTC admission day |
+| --- | --- |
+| `MATCH_DAILY_BUDGET_USD` | Shared by both providers across all features. Default $0.50. Zero permits only verified free calls. |
+| `AI_DAILY_TOKEN_LIMIT` | LLM input and output combined. Default 500,000. Zero disables this daily token check. |
+| `SYSTEMONE_DAILY_LIMIT` | System One attempts. Default 80. Zero stops them. |
+| `LLM_MAX_CALL_USD`, `SYSTEMONE_MAX_CALL_USD` | Guaranteed maximum billed USD per HTTP attempt for each provider, including fees. Use zero only for guaranteed free service. |
+| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. The largest requests (employer research, a full CV) are about 7,000 tokens before the answer; under roughly 12,000 they are refused or reported as cut off. |
+
+Use upstream limits that cover every model available to administrators. The LLM
+client also sends the token ceiling as an output bound. This alone cannot bound
+the whole request. Leave the provider disabled if you cannot verify its maxima.
+Use a provider account limit for the invoice, especially with other consumers.
+
+Every attempt, including a retry, fallback or admin probe, reserves its maximum
+in SQLite before sending. Concurrent processes share the ledger. A final response
+can return unused headroom separately for cost and tokens. Missing usage retains
+the unknown amount. Timeouts, crashes and interrupted streams leave the maximum
+counted for that day. Conflicting stream reports also retain the maximum.
+Admin totals include these holds. A reported overrun records
+the charge and blocks further calls for that account for the day. Check the
+provider contract before resuming. Old records may omit unknown charges. For an
+upgrade, drain old workers and start both roles on a fresh UTC day.
+
+### Measuring catalogue performance
+
+Run `uv run python scripts/bench_vote.py --jobs 10000 --repeat 4` for a disposable
+offline catalogue. Run each size in a fresh process. The web pass ranks up to 400
+jobs and queues the rest. The full pass measures all rows separately. Peak RSS
+includes fixture creation, the test client and prior operations in the process.
+Add `--route` to include the worker's route decisions and event history.
+Use `--labels 1500` for a mixed catalogue with historical votes. Run once with
+and once without `--model /path/to/potion-multilingual-128M`. This requires a
+local model2vec directory. The script reports cold index and wish builds,
+unchanged refresh, peak child RSS and median vote POST time. The benchmark
+then runs the queued worker pass separately and reports its duration, route
+count and a digest of the final scores for cross-revision comparisons.
+The CLI will fail if the requested model or embeddings are unavailable.
+See [the implementation plan](plan.md) for before-and-after measurements and tests.
+
+### Evaluating usefulness
+
+Use the quality report to compare recorded pre-vote scores with human answers.
+The newest-first, rules-only and full rankings use the same dated daily sample.
+The daily round selects informative jobs. Its results cannot establish a benefit
+for all vacancies. Old decisions without baselines are excluded from this comparison.
+Use the [offline shortlist study](docs/shortlist-evaluation.md) for a blinded,
+consent-based comparison on a frozen pool.
 
 ```sh
 uv run python scripts/matching_quality.py              # legacy account
@@ -184,7 +246,10 @@ uv run python scripts/matching_quality.py --user name  # another account
 ## Sources
 
 Sources are configuration, not code. Active adapters and examples live in
-`seeds/sources.yaml`; a copy is used at `data/sources.yaml`. Admin-only controls
+`seeds/sources.yaml`. A new installation copies them to `data/sources.yaml` and from
+there into the database once; after that the database counts and edits to the data
+file are not read. To change a source on an existing installation, edit the seed and
+raise its `revision`. Admin-only controls
 on `/sources` scan or toggle the shared catalogue. Browser-only sources use
 `local-json` imports so the container stays browser-free.
 
@@ -192,7 +257,15 @@ on `/sources` scan or toggle the shared catalogue. Browser-only sources use
 
 Per job and account, generated CVs and letters live under `data/jobs/` or
 `data/users/<id>/jobs/`. Every generation creates a new immutable version
-(`kind-vN.docx` + PDF). An interrupted run never overwrites an existing version.
+(`kind-vN.docx`, metadata and a PDF if conversion succeeds). A failed render
+can leave a gap in version numbers. Store the workspace on a filesystem that
+supports SQLite locking and hard links within one directory tree.
+
+For a custom Word layout, put contact details above the profile in the body.
+Remove running header and footer text, private notes and unanswered questions.
+The layout keeps the rest of the original work history. Only confirmed contact
+fields populate the generated contact block. Check older versions separately.
+Automated name and number checks are heuristics. Verify every claim before use.
 
 The studio at `/jobs/<id>/sollicitatie` works in stages: read the vacancy and public
 employer pages (`app/employer_research.py`), make a plan with the person's evidence and
@@ -219,9 +292,23 @@ The app listens on `127.0.0.1:18080` and keeps data in `./data`, seed material i
 
 ## Deploying
 
-`scripts/deploy_vps.sh` uploads code (or data with `SYNC_DATA=1`) to a Docker
-host. Environment files are never uploaded; the remote `.env.local` is required
+`scripts/deploy_vps.sh` uploads committed runtime files from local HEAD to a
+Docker host. Uncommitted edits stay local. For a first installation only,
+`SYNC_DATA=1` prepares an offline clean archive and includes the five recognized
+seed filenames. Both remote data and seed directories must be absent.
+The host backup runs as the deployment account. With the default image and
+bind mounts it needs UID 1000 or root to read owner-only files. A root first
+installation assigns the new read-only seed directory to the app UID.
+Environment files are excluded. The remote `.env.local` is required
 and stays `0600`. A failed image build aborts before the container is recreated.
+
+Before the site is reachable by others, set in the remote `.env.local`:
+`APP_PASSWORD` (an empty one becomes the known local default unless
+`APP_COOKIE_SECURE=1`), and `APP_COOKIE_SECURE=1` when it is served over HTTPS
+(secure cookies and HSTS). `deploy/compose.vps.yml` sets `FORWARDED_ALLOW_IPS: "*"`:
+the sign-in rate limit then trusts whatever address the proxy forwards, so the proxy
+must overwrite `X-Forwarded-For` with the real client address (in nginx:
+`proxy_set_header X-Forwarded-For $remote_addr;`).
 
 For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
 `deploy/compose.vps.yml`. Set `VPS_HOST` (and optionally `VPS_DIR`,
@@ -230,10 +317,15 @@ For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
 ## Tests
 
 ```sh
-uv run pytest -q
-uv run ruff check .
-node --check app/static/job-drawer.js
+scripts/check.sh
+tools=$(mktemp -d)
+npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1 axe-core@4.14.1
+"$tools/node_modules/.bin/playwright-core" install chromium --only-shell
+NODE_PATH="$tools/node_modules" uv run --frozen node scripts/browser_regression.cjs
 ```
+
+Browser checks launch a disposable local web process and remove its workspace
+on exit. Set `CHROMIUM` to an existing executable to skip the install step.
 
 Tests use temporary databases and never call paid providers. Personal data and
 the working database are not part of the repository or its history.

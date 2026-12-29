@@ -109,7 +109,7 @@ def usage_overview(days: int = 14) -> dict:
             "SELECT kind, COUNT(*) AS calls, "
             "COALESCE(SUM(input_tokens+output_tokens),0) AS tokens, "
             "COALESCE(SUM(cost_usd),0) AS cost, "
-            # Calls booked without a price: a gateway that reports none books $0.
+            "SUM(CASE WHEN session_id GLOB 'reserved:*' OR session_id='unconfirmed' THEN 1 ELSE 0 END) AS held, "
             "COALESCE(SUM(COALESCE(cost_usd,0) = 0),0) AS unpriced FROM usage_log WHERE created_at >= ? "
             "GROUP BY kind ORDER BY tokens DESC",
             (start,),

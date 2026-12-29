@@ -10,7 +10,7 @@ import pytest
 from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
-from app import applications, auth, config, main, runtime, store, tenancy
+from app import applications, auth, config, main, runtime, store, systemone, tenancy
 
 _real_queue_depth = main.ranking.queue_depth  # before the fixture swaps it out
 
@@ -85,7 +85,8 @@ def soup(response):
     return BeautifulSoup(response.text, "html.parser")
 
 
-def test_cards_scores_and_collapsed_history(client):
+def test_cards_scores_and_collapsed_history(client, monkeypatch):
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     job_id = add_job()
     store.meta_set("match_status", "done")
     store.meta_set(
@@ -128,23 +129,25 @@ def test_document_status_is_not_cleared_by_get(client):
     assert store.meta_get(f"doc_status:{job_id}") == raw
 
 
-def test_score_is_color_coded_and_shows_signal_confidence(client):
+def test_score_is_color_coded_without_implying_grade_certainty(client):
     job_id = add_job(rank=82)
-    store.update_job_signals(job_id, 82, '{"fit": 80, "confidence": 0.9}', "signals-key", 0.9)
+    key = systemone.signals_key(store.get_job(job_id), "")
+    store.update_job_signals(job_id, 82, '{"fit": 80, "confidence": 0.9}', key, 0.9)
     score_box = soup(client.get("/jobs")).select_one(".vacancy-score")
     assert "high" in score_box["class"]
     assert "82" in score_box.get_text()
-    assert "90% zeker" in score_box.get_text()
+    assert "90% zeker" not in score_box.get_text()
 
 
 def test_job_detail_tolerates_partial_signal_payloads(client):
     job_id = add_job(rank=82)
-    store.update_job_signals(job_id, 82, '{"fit": 80, "confidence": 0.9}', "signals-key", 0.9)
+    key = systemone.signals_key(store.get_job(job_id), "")
+    store.update_job_signals(job_id, 82, '{"fit": 80, "confidence": 0.9}', key, 0.9)
     response = client.get(f"/jobs/{job_id}")
     assert response.status_code == 200
     html = soup(response)
     assert "Snelle beoordeling" in html.get_text()
-    assert "Zekerheid" in html.get_text()
+    assert "Gewicht voor dit oordeel" not in html.get_text()
 
 
 def test_status_tab_counts_match_travel_filtered_results(client):
@@ -320,7 +323,8 @@ def test_voted_button_can_clear_vote(client):
     assert store.get_job(job_id)["vote"] == 0
 
 
-def test_running_does_not_reload_the_page_and_errors_offer_recovery(client):
+def test_running_does_not_reload_the_page_and_errors_offer_recovery(client, monkeypatch):
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     store.meta_set("match_status", "running")
     html = soup(client.get("/jobs"))
     assert html.select_one('#jobs-progress[data-match-running="true"]')
@@ -588,6 +592,7 @@ def test_company_car_quick_filter_reads_the_travel_estimate(client, monkeypatch)
 
 
 def test_the_queue_is_told_as_what_still_gets_a_full_assessment(client, monkeypatch):
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     monkeypatch.setattr(main.ranking, "queue_depth", lambda digest, **kwargs: 133)
     assert "Nog 133 vacatures krijgen een uitgebreide beoordeling" in soup(client.get("/jobs")).select_one(".jobs-matching").get_text()
     monkeypatch.setattr(main.ranking, "queue_depth", lambda digest, **kwargs: 1)
@@ -595,6 +600,7 @@ def test_the_queue_is_told_as_what_still_gets_a_full_assessment(client, monkeypa
 
 
 def test_the_page_never_counts_the_queue_itself_but_asks_the_worker(client, monkeypatch):
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     from app import ranking as ranking_module
     from app import tasks
 

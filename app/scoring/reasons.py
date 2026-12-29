@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import wishes
+from . import eligibility, wishes
 from .rules import has_term, track_keywords
 
 _CONTRACT_LABELS = {
@@ -45,6 +45,23 @@ def reason_line(job: dict, preferences: dict) -> str:
             parts.append(f"bevat “{keyword}”")
             break
     return ", ".join(parts).capitalize()
+
+
+def check_next(job: dict, preferences: dict) -> str:
+    """One concrete reservation or missing requirement. Never invent a downside."""
+    try:
+        concerns = json.loads(job.get("match_reason") or "{}").get("concerns")
+    except (ValueError, AttributeError):
+        concerns = None
+    if isinstance(concerns, list) and concerns and isinstance(concerns[0], str):
+        return _first_sentence(concerns[0], 95)
+    low, high, minimum = eligibility.limits(preferences)
+    text = job.get("search_text") or job.get("description") or ""
+    if (low or high) and eligibility.overlapping_hours(job.get("hours"), text, low, high) is None:
+        return "Vraag hoeveel uur per week je werkt."
+    if minimum and wishes.monthly_salary(text) is None:
+        return "Vraag naar het bruto maandsalaris."
+    return ""
 
 
 def facts(job: dict) -> list[str]:

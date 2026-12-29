@@ -23,6 +23,7 @@ from .auth_events import (  # noqa: F401
     last_logins,
     list_auth_events,
     prune_auth_events,
+    prune_auth_sessions,
     record_auth_event,
 )
 from .connection import connect, now, stale_cutoff  # noqa: F401

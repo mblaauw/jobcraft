@@ -29,7 +29,8 @@ def add(title, rank, signals=None, fresh=False, vote=0):
     )
     store.set_rank_scores({job_id: rank})
     if signals:
-        store.update_job_signals(job_id, rank, json.dumps(signals), "key", signals["confidence"])
+        key = systemone.signals_key(store.get_job(job_id), "")
+        store.update_job_signals(job_id, rank, json.dumps(signals), key, signals["confidence"])
     if fresh:
         store.update_job_match(job_id, 70, "", job_match_digest(DIGEST, store.get_job(job_id)))
     if vote:

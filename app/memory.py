@@ -1,10 +1,8 @@
 """Keep the worker inside its container's memory limit.
 
-A pass over the whole catalogue holds every vacancy text at once (some 400 MB at 20,000
-vacancies). Two of those side by side in different worker threads, next to the embedding
-child, filled the 5 GB limit on the VPS. And glibc keeps what Python frees for reuse
-instead of returning it, while the container limit counts it all the same: an idle worker
-kept 3.5 GB. So passes take turns, and memory goes back to the system after each task.
+Ranking streams vacancy text, but embeddings, scores and token counts still take space.
+Keep whole-catalogue tasks from overlapping and return reusable pages after each task
+on platforms where the allocator supports it.
 """
 
 from __future__ import annotations

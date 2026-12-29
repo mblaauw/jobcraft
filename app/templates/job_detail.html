@@ -8,7 +8,7 @@
 {% set next_url = detail_return or ('/jobs/' ~ job['id']) %}
 {% set running = doc_status and doc_status.state == "running" %}
 <div data-job-detail data-job-id="{{ job['id'] }}" data-job-vote="{{ job['vote'] or 0 }}" data-job-status="{{ job['status'] }}" data-job-score="{{ job['rank_score'] if job['rank_score'] is not none else '' }}" data-job-provisional="{{ 'true' if job['match_score'] is none else 'false' }}" data-document-state="{{ doc_status.state if doc_status else '' }}">
-<p class="detail-back"><a href="{{ list_return or '/jobs' }}">{{ ui.icon('arrow-left') }}Terug naar vacatures</a></p>
+<p class="detail-back"><a href="{{ list_return or '/jobs' }}">{{ ui.icon('arrow-left') }}{% if list_return == '/#vijf' %}Terug naar je dagelijkse ronde{% else %}Terug naar vacatures{% endif %}</a></p>
 
 <header class="job-head">
   <div>
@@ -20,9 +20,15 @@
       {% if job["hours"] %}<li>{{ ui.icon('clock') }}<span>{{ job["hours"] }}</span></li>{% endif %}
       {% if job["posted_at"] %}<li>{{ ui.icon('calendar') }}<span>Geplaatst {{ ui.nl_date(job["posted_at"]) }}</span></li>{% endif %}
     </ul>
+    <a id="detail-jump" class="small" href="#detail-text-title">Ga naar de vacaturetekst</a>
     {% if facts %}<ul class="traits">{% for fact in facts %}<li class="chip chip-lime">{{ fact }}</li>{% endfor %}</ul>{% endif %}
-    {# Only web links: a source that sends javascript: or data: gets no link at all. #}
-    {% if 'import.jobcraft.invalid' not in job['url'] and (job['url'] or '').lower().startswith(('http://', 'https://')) %}<a id="detail-original" class="small" href="{{ job['url'] }}" target="_blank" rel="noopener">Bekijk de originele vacature {{ ui.icon('external-link', 'icon-sm') }}</a>{% endif %}
+    {% if original %}<a id="detail-original" class="small" href="{{ original.url }}" target="_blank" rel="noopener noreferrer">Bekijk de originele vacature {{ ui.icon('external-link', 'icon-sm') }}</a>{% endif %}
+    {% if alternatives %}
+    <details class="small">
+      <summary>Deze vacature op andere sites ({{ alternatives|length }})</summary>
+      <ul>{% for link in alternatives %}<li><a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">Bekijk op {{ link.host }} {{ ui.icon('external-link', 'icon-sm') }}</a></li>{% endfor %}</ul>
+    </details>
+    {% endif %}
   </div>
   {% include "_detail_stamp.html" %}
 </header>
@@ -34,13 +40,13 @@
     <input type="hidden" name="next" value="{{ next_url }}">
     {% if status == 'new' %}
     <button id="detail-save" class="button primary small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button>
-    <button id="detail-ignore" class="button small" type="submit" name="status" value="ignored">{{ ui.icon('eye-off') }}Niet voor mij</button>
+    <button id="detail-ignore" class="button small" type="submit" name="status" value="ignored">{{ ui.icon('eye-off') }}Verberg vacature</button>
     {% elif status == 'saved' %}
     <span class="status-now">{{ ui.icon('bookmark-check') }}<span>Bewaard. <a href="/sollicitaties">Staat bij Sollicitaties</a></span></span>
     <button id="detail-applied" class="button small" type="submit" name="status" value="applied">{{ ui.icon('send') }}Ik heb gereageerd</button>
     <button id="detail-unsave" class="button quiet small" type="submit" name="status" value="new">Toch niet bewaren</button>
     {% elif status == 'ignored' %}
-    <span class="status-now">{{ ui.icon('eye-off') }}<span>Niet voor jou. Hij staat niet meer in je lijst.</span></span>
+    <span class="status-now">{{ ui.icon('eye-off') }}<span>Verborgen. Je vindt deze vacature bij Genegeerd.</span></span>
     <button id="detail-restore" class="button small" type="submit" name="status" value="new">Zet terug</button>
     {% else %}
     <span class="status-now">{{ ui.icon('list-checks') }}<span>{{ ui.status_label(status) }}. <a href="/sollicitaties">Volg hem bij Sollicitaties</a></span></span>
@@ -58,7 +64,7 @@
 {% set done = request.query_params.get('gedaan', '') %}
 {% set done_text = {
   'saved': 'Bewaard. Je vindt hem bij Sollicitaties, waar je je sollicitatie maakt.',
-  'ignored': 'Je ziet deze vacature niet meer in je lijst. Vacatures die erop lijken zakken iets.',
+  'ignored': 'Verborgen. De vacature staat nu grijs in je lijst en bij Genegeerd. Vacatures die erop lijken zakken iets.',
   'new': 'Teruggezet bij je nieuwe vacatures.',
   'applied': 'Genoteerd dat je hebt gereageerd. Bij Sollicitaties zie je wanneer nabellen slim is.',
   'up': 'Genoteerd. Vacatures zoals deze komen hoger in je lijst.',
@@ -82,15 +88,24 @@
   {% include '_assessment.html' %}
 
   <section class="panel job-text" data-detail-section="text" aria-labelledby="detail-text-title">
-    <h2 id="detail-text-title">De vacature</h2>
+    <h2 id="detail-text-title" tabindex="-1">De vacature</h2>
+    {% set characters = (job.description or '')|trim|length %}
+    <p class="small muted" data-extraction-evidence>
+      {% if not characters %}Geen vacaturetekst beschikbaar.
+      {% else %}{{ 'Zelf toegevoegd' if (job.source_id or '').startswith('import:') else 'Opgehaald' }} · {{ characters }} {{ 'teken' if characters == 1 else 'tekens' }}.
+      {% if characters < 500 %}De tekst is kort en kan onvolledig zijn.{% endif %}{% endif %}
+      {% if missing_fields %}Niet herkend: {{ missing_fields|join(', ') }}.{% endif %}
+      {% if original and characters < 500 %}Controleer de gegevens op {{ original.host }}.{% endif %}
+    </p>
     {{ vacancy_ui.body(job, vacancy) }}
   </section>
 
   <section class="panel job-documents" id="documenten" data-detail-section="documents" aria-labelledby="detail-documents-title">
     <h2 id="detail-documents-title">Solliciteren</h2>
     {% set studio_url = '/jobs/' ~ job['id'] ~ '/sollicitatie' %}
+    {% set can_write = ai_available() and not ai_limited %}
     {% if needs_profile %}
-    <p class="small muted">Een plan, een cv op maat en een motivatiebrief voor precies deze vacature, gebouwd op je eigen cv.</p>
+    <p class="small muted">Voeg je cv toe om je ervaring naast de vacature te leggen.</p>
     <p class="small"><a id="detail-start" class="button primary" href="/start">Maak eerst je profiel</a></p>
     {% elif running %}
     {{ ui.wait('We maken je plan' if doc_status.kind == 'plan' else 'We schrijven je sollicitatie', 'Duurt meestal ' ~ ('ongeveer een minuut.' if doc_status.kind == 'plan' else 'een tot twee minuten.'), doc_status.started_at or doc_status.updated_at or '') }}
@@ -98,7 +113,10 @@
     {% elif documents %}
     {% set kinds = documents | map(attribute='kind') | list %}
     <p class="small muted">{% if 'resume' in kinds and 'motivatie' in kinds %}Je cv en brief staan klaar{% elif 'resume' in kinds %}Je cv staat klaar{% else %}Je brief staat klaar{% endif %}. Open je sollicitatie om te bekijken, aan te passen of te downloaden.</p>
-    <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab=cv">{{ ui.icon('file-text') }}Open je sollicitatie</a>
+    <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab={{ 'cv' if 'resume' in kinds else 'brief' }}">{{ ui.icon('file-text') }}Open je sollicitatie</a>
+    {% elif not can_write %}
+    <p class="small muted">{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is niet ingesteld. Je kunt je sollicitatie zelf voorbereiden.{% endif %}</p>
+    <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab=plan">{{ ui.icon('file-text') }}{{ 'Bekijk je plan' if has_plan else 'Zelf je sollicitatie voorbereiden' }}</a>
     {% elif has_plan %}
     <p class="small muted">Je plan staat klaar. Kies je verhaal, dan schrijven we je cv en brief. Dat duurt een tot twee minuten en gaat door als je verder klikt.</p>
     <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab=plan">{{ ui.icon('file-text') }}Kies je verhaal en laat schrijven</a>

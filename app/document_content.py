@@ -6,6 +6,7 @@ numbers and names are compared with what the person and the vacancy actually sai
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 
@@ -210,8 +211,8 @@ def roles_changed(content: dict, source: str) -> list[str]:
 def style_problems(lines: list[str]) -> list[str]:
     text = " ".join(lines)
     plain = _plain(text)
-    # At the start of a word: "passie" is a cliché, "compassievol" is not.
-    problems = [f"Cliché: \"{phrase}\"." for phrase in BANNED if re.search(rf"(?<![a-z]){re.escape(phrase)}", plain)]
+    # At the start of a word: "passie" is a cliché, "compassievol" and "passief" are not.
+    problems = [f"Cliché: \"{phrase}\"." for phrase in BANNED if re.search(rf"(?<![a-z]){re.escape(phrase)}(?!f|ve\b)", plain)]
     # Also the shorter dash between words; "2019 – 2021" is a period, not an aside.
     if "—" in text or re.search(r"[^\W\d_],? – [^\W\d_]", text):
         problems.append("Gedachtestreepjes lezen als AI; schrijf gewone zinnen.")
@@ -225,3 +226,44 @@ def letter_length_problem(content: dict) -> str:
     if words > LETTER_MAX_WORDS:
         return f"De brief is met {words} woorden te lang; mik op 170 tot 270 woorden."
     return ""
+
+
+def letter_evidence(content: dict, source: str, employer: str) -> list[str]:
+    """The employer's words can confirm the addressee, never the applicant's results."""
+    lines = letter_lines(content)
+    problems = []
+    problems += unsupported_facts(lines, source + "\n" + employer)
+    for sentence in re.split(r"(?<=[.!?])\s+", "\n".join(content["paragraphs"])):
+        # A number without clear attribution is a claim to check. A greeting
+        # or an application to the named employer is not past experience.
+        if re.search(r"\d|\b(was|waren|gaf|gaven|ben geweest|werkte|stuurde|ervaring|leidinggegeven|behaalde|managed|led|worked|were)\b", sentence, re.I):
+            for problem in unsupported_facts([sentence], source):
+                if problem not in problems:
+                    problems.append(problem.replace("je gegevens of de vacature", "je eigen gegevens"))
+    return problems
+
+
+_QUOTED = re.compile("[\"'\u2018\u201c]([^\"'\u2019\u201d]{2,80})[\"'\u2019\u201d]")
+
+
+def check_points(review: dict) -> list[str]:
+    """What to check before sending, each point once: two notes about the same quote are one."""
+    seen: set[str] = set()
+    points = []
+    for item in [*(review.get("warnings") or []), *(review.get("unsupported") or [])]:
+        quoted = _QUOTED.findall(item)
+        key = (quoted[0] if quoted else item).casefold().strip()
+        if key not in seen:
+            seen.add(key)
+            points.append(item)
+    return points
+
+
+def still_doubted(review: dict, content: dict) -> list[str]:
+    """A rewrite pays for no new critical read, so a doubted phrase that is still there stays listed."""
+    text = json.dumps(content, ensure_ascii=False).casefold()
+    return [
+        item for item in review.get("unsupported") or []
+        # Without a phrase to look for there is no telling that it was solved, so it stays.
+        if not _QUOTED.findall(item) or any(quote.casefold() in text for quote in _QUOTED.findall(item))
+    ]

@@ -23,6 +23,9 @@ def _data(tmp_path: Path) -> tuple[Path, sqlite3.Connection]:
     con.execute("PRAGMA journal_mode=WAL")
     for table in backup.COUNTED:
         con.execute(f"CREATE TABLE {table} (id INTEGER)")
+    for column in ("owner", "docx_path", "pdf_path"):
+        con.execute(f"ALTER TABLE documents ADD COLUMN {column} TEXT")
+    con.execute("INSERT INTO users VALUES ('u1')")
     con.executemany("INSERT INTO jobs VALUES (?)", [(i,) for i in range(5)])
     con.commit()
     return data, con  # left open: the backup must work while the app holds the database
@@ -39,7 +42,7 @@ def test_a_backup_holds_the_live_database_and_account_files_but_no_cache(tmp_pat
         names = set(archive.getnames())
     assert "app.db" in names and "users/u1/jobs/cv-v1.pdf" in names
     assert not any(name.startswith("runtime") for name in names)
-    assert backup.verify(made) | {"files": 0} == {"integrity": "ok", "files": 0, "users": 0, "jobs": 6, "job_states": 0, "user_meta": 0, "documents": 0}
+    assert backup.verify(made) | {"files": 0} == {"integrity": "ok", "files": 0, "users": 1, "jobs": 6, "job_states": 0, "user_meta": 0, "documents": 0}
     assert not list((tmp_path / "backups").glob(".backup-*"))  # no half work left behind
 
 
@@ -60,3 +63,17 @@ def test_a_failed_backup_says_so_and_keeps_nothing(tmp_path, capsys):
     assert backup.main(["--data", str(tmp_path / "missing"), "--dest", str(tmp_path / "backups")]) == 1
     assert "backup mislukt" in capsys.readouterr().err
     assert not (tmp_path / "backups").exists()
+
+
+def test_database_snapshot_excludes_leftover_files_after_member_deletion(tmp_path):
+    data, live = _data(tmp_path)
+    with closing(live):
+        for owner in ("u1", "removed"):
+            directory = data / "users" / owner / "profile"
+            directory.mkdir(parents=True)
+            (directory / "profile.md").write_text("Private notes")
+        made = backup.backup(data, tmp_path / "archives", "daily", 2)
+    with tarfile.open(made) as archive:
+        assert "users/u1/profile/profile.md" in archive.getnames()
+        assert not any(path.startswith("users/removed") for path in archive.getnames())
+    assert (data / "users/removed/profile/profile.md").exists()

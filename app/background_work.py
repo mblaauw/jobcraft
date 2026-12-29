@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from . import store
+from . import store, tasks, tenancy
 from .insights import STATUS_PREFIX as INSIGHT_PREFIX
 
 STALE_SECONDS = 15 * 60
@@ -17,7 +17,7 @@ INSIGHTS = {"gap": "De vergelijking met je profiel", "prep": "Je gespreksvoorber
 def _age(stamp: str | None) -> float | None:
     try:
         return (datetime.now(UTC) - datetime.fromisoformat(stamp or "")).total_seconds()
-    except ValueError:
+    except (ValueError, TypeError):
         return None
 
 
@@ -49,22 +49,33 @@ def _entries():
     """(status, job_id, what, href) for documents and for insights per vacancy."""
     for key, raw in store.meta_like(PREFIX):
         job_id = key[len(PREFIX) :]
-        yield raw, job_id, None, f"/jobs/{job_id}/sollicitatie"
+        yield raw, job_id, None, None, f"/jobs/{job_id}/sollicitatie"
     for key, raw in store.meta_like(INSIGHT_PREFIX):
         kind, _sep, job_id = key[len(INSIGHT_PREFIX) :].partition(":")
-        yield raw, job_id, INSIGHTS.get(kind), f"/jobs/{job_id}#inzicht"
+        yield raw, job_id, kind, INSIGHTS.get(kind), f"/jobs/{job_id}#inzicht"
 
 
 def overview() -> dict:
     """{running: [...], done: [...]}. Done means finished lately and not looked at yet."""
     running, done = [], []
-    for raw, job_id, what, href in _entries():
+    for raw, job_id, insight, what, href in _entries():
         try:
             status = json.loads(raw)
         except ValueError:
             continue
-        current = _current(status)
-        if not job_id.isdigit() or not current:
+        if not isinstance(status, dict) or not job_id.isdigit():
+            continue
+        if status.get("state") == "running" and insight:
+            owner = tenancy.user_id()
+            task = tasks.latest("insight", owner=owner, key=f"insight:{owner}:{insight}:{job_id}")
+            current = "running" if task and task["status"] in ("queued", "running") else ""
+        else:
+            current = _current(status)
+            if not current and status.get("state") == "running":
+                owner = tenancy.user_id()
+                if tasks.waiting("document", owner, f"document:{owner}:{job_id}:"):
+                    current = "running"
+        if not current:
             continue
         job = store.get_job(int(job_id))
         if not job:

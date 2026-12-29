@@ -72,7 +72,20 @@ def public_profile_digest(excerpt: str | None = None) -> str:
     return hashlib.sha256(text[:PROFILE_PROMPT_LIMIT].encode()).hexdigest()[:16]
 
 
+def vacancy_inputs(job: JobRow, *, verdict: bool = False) -> list:
+    """Fields read by both providers, plus source and travel inputs for the matcher.
+
+    content_hash covers the title and description. Keep the extra fields explicit so a
+    change to an account's vote, state or rank cannot affect a paid key.
+    """
+    fields = ("content_hash", "title", "company", "location", "hours")
+    if verdict:
+        fields += ("source_id", "url", "lat", "lon")
+    keys = job.keys()
+    return [job[key] if key in keys else None for key in fields]
+
+
 def job_match_digest(profile_digest: str, job: JobRow) -> str:
     """Fingerprint of everything that feeds one LLM verdict (no feedback)."""
-    raw = f"{profile_digest}:{job['content_hash'] or ''}"
+    raw = json.dumps([profile_digest, *vacancy_inputs(job, verdict=True)], ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()[:16]

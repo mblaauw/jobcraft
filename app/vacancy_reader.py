@@ -1,11 +1,10 @@
-"""A readable vacancy: free rules at once, and one AI read per text, shared by all accounts.
-
-The vacancy is public text, so one reading serves everybody who opens it. Numbers the model
-adds are a sign it made something up: such a reading is discarded and the rules stay in use.
+"""Structure text locally and cache verified readings by employer and vacancy.
+Private imports keep derived readings in the owner’s workspace only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -15,8 +14,18 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from . import application_plan, config, profile, store, tasks, tenancy, vacancy_text
-from .ai_budget import budget_reached
+from . import (
+    application_plan,
+    config,
+    profile,
+    runtime,
+    store,
+    tasks,
+    tenancy,
+    vacancy_text,
+    workspace_paths,
+)
+from .ai_budget import budget_reached, display_limits
 from .document_content import _numbers
 from .runtime import get_manager
 
@@ -64,8 +73,22 @@ class Reading(BaseModel):
     watch_out: list[str]
 
 
-def _cache(content_hash: str) -> Path:
-    return config.DATA_DIR / "vacancy-readings" / f"{content_hash}.json"
+def _cache(job) -> Path:
+    try:
+        source = job["source_id"] or ""
+    except (KeyError, IndexError):
+        source = ""
+    root = config.DATA_DIR
+    if source.lower().startswith("import:"):
+        if source != store.import_source():
+            raise ValueError("Reading belongs to another account")
+        root = config.workspace_dir() / "jobs"
+    inputs = [job["content_hash"], job["title"], job["company"]]
+    digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
+    path = root / "vacancy-readings" / f"{digest}.json"
+    if not workspace_paths.regular(path, missing_ok=True):
+        raise ValueError("Invalid cache path")
+    return path
 
 
 def load(job) -> dict | None:
@@ -73,7 +96,8 @@ def load(job) -> dict | None:
     if not content_hash.isalnum():
         return None
     try:
-        return json.loads(_cache(content_hash).read_text())
+        data = json.loads(_cache(job).read_text())
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -83,23 +107,31 @@ def usable(job) -> dict | None:
     return None if not reading or reading.get("discarded") else reading
 
 
-def _save(content_hash: str, reading: dict) -> None:
-    path = _cache(content_hash)
+def _save(job, reading: dict) -> None:
+    path = _cache(job)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as output:
-        json.dump(reading, output, ensure_ascii=False)
-    os.replace(output.name, path)
+        try:
+            json.dump(reading, output, ensure_ascii=False)
+            output.close()
+            os.replace(output.name, path)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
 
 
 def _room_left() -> bool:
     """Tidy text may never use up the budget a CV or letter needs later that day."""
-    limit = int(os.environ.get("AI_DAILY_TOKEN_LIMIT", "500000") or 0)
+    limit = display_limits().tokens
     return not budget_reached() and (limit <= 0 or store.daily_usage_tokens() < limit * READING_SHARE)
 
 
 def worth_reading(job) -> bool:
+    try:
+        _cache(job)
+    except ValueError:
+        return False
     return bool(
-        config.LLM_API_KEY
+        getattr(runtime.manager, "client", None) is not None
         and (job["content_hash"] or "").isalnum()
         and len(job["description"] or "") >= _TOO_SHORT
         and load(job) is None
@@ -116,7 +148,9 @@ def request(job) -> bool:
 
 
 def _key(job) -> str:
-    return f"vacancy:{tenancy.user_id()}:{job['content_hash']}"  # A key belongs to one owner.
+    path = _cache(job)
+    namespace = "public" if path.parent.parent == config.DATA_DIR else "private"
+    return f"vacancy:{tenancy.user_id()}:{namespace}:{path.stem}"
 
 
 def _asked_at(job) -> str:
@@ -126,6 +160,7 @@ def _asked_at(job) -> str:
 
 
 def read_now(mgr, job) -> dict | None:
+    _cache(job)  # Validate ownership before any provider request.
     description = job["description"] or ""
     reading = application_plan.call_json(
         mgr,
@@ -140,9 +175,9 @@ def read_now(mgr, job) -> dict | None:
     invented = _numbers(text) - known
     if invented or not reading["sections"]:
         log.warning("vacancy reading discarded: %s unknown numbers", len(invented))
-        _save(job["content_hash"], {"discarded": True})  # Asking again would cost the same.
+        _save(job, {"discarded": True})  # Asking again would cost the same.
         return None
-    _save(job["content_hash"], reading)
+    _save(job, reading)
     return reading
 
 
@@ -192,16 +227,9 @@ def view(job) -> dict:
 
 @tasks.handler("vacancy")
 def _task(task):
-    from . import auth
-
-    user = auth._get_user_by_id(task["owner"]) if task["owner"] else None
-    if user is None:
-        raise RuntimeError("unknown task owner")
+    tenancy.require_owner(task)
     payload = json.loads(task["payload_json"])
-    with tenancy.scope(
-        {"id": user["id"], "username": user["username"], "display_name": user["display_name"], "role": user["role"]}
-    ):
-        job = store.get_job(int(payload["job_id"]))
-        if job and worth_reading(job):
-            read_now(get_manager(), dict(job))
+    job = store.get_job(int(payload["job_id"]))
+    if job and worth_reading(job):
+        read_now(get_manager(), dict(job))
     return {}

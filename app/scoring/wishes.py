@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import re
 
-_AMOUNT = re.compile(r"(?:€|eur(?:o)?)\s*(\d{1,3}(?:[.,]\d{3})+|\d{3,6})(?:[.,]\d{2})?")
+_NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,6})(?!\d)"
+_EUR_AMOUNT = re.compile(rf"eur(?:o)?\s*({_NUMBER})(?:[.,]\d{{2}})?")
+_EURO_AMOUNT = re.compile(rf"€\s*({_NUMBER})(?:[.,]\d{{2}})?")
+_SUFFIX_AMOUNT = re.compile(rf"\b({_NUMBER})(?:[.,]\d{{2}})?\s+eur(?:o)?\b")
+_FROM_ONLY = re.compile(r"(?:vanaf|minimaal|ten minste|starting (?:at|from))\s*$")
 _FULL_REMOTE = re.compile(r"\b(?:volledig (?:remote|thuis)|100% (?:remote|thuis)|fully remote|remote[- ]first)\b")
-_HYBRID = re.compile(r"\b(?:hybride?|deels thuis|thuiswerk\w*|gedeeltelijk thuis|remote)\b")
-_ONSITE = re.compile(r"\b(?:geen thuiswerk\w*|alleen op (?:kantoor|locatie)|volledig op (?:kantoor|locatie))\b")
+_HYBRID = re.compile(r"\b(?:hybride?|deels thuis|thuiswerk\w*|gedeeltelijk thuis|remote|vanuit huis|work from home)\b")
+_ONSITE = re.compile(r"\b(?:geen thuiswerk\w*|(?:alleen|volledig|100%) op (?:kantoor|locatie)|on[- ]?site)\b")
 _CONTRACTS = {
     "vast": re.compile(r"\b(?:vast (?:contract|dienstverband)|vaste (?:aanstelling|baan|contract)|permanent (?:contract|position))\b"),
     "tijdelijk": re.compile(r"\b(?:tijdelijk\w*|jaarcontract|bepaalde tijd|detachering|fixed[- ]term|temporary)\b"),
@@ -26,20 +30,31 @@ _SENIORITY = {
 YEAR_TO_MONTH = 12.96  # Dutch yearly pay usually includes holiday pay and a thirteenth month
 # "€ 3.000 - 4.000" and "€ 3000 tot 4000": the upper amount often has no euro sign of its own.
 _RANGE_END = re.compile(
-    r"\s*(?:,-)?\s*(?:bruto\s+)?(?:-|–|tot en met|tot maximaal|tot|t/m|en maximaal)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})(?![\d%])"
+    rf"\s*(?:,-)?\s*(?:bruto\s+)?(?:-|–|tot en met|tot maximaal|tot|t/m|en maximaal|en)\s*({_NUMBER})(?!%)"
 )
 # A training budget or a bonus is money, but not what the job pays a month.
-NOT_PAY_BEFORE = re.compile(
+_ALLOWANCE = r"(?:\w*budget|\w*bonus|(?:reiskosten|thuiswerk|onkosten|internet|telefoon)\w*vergoeding)"
+_ALLOWANCE_HINT = re.compile("budget|bonus|vergoeding|waarde", re.I)
+_NOT_PAY_BEFORE = re.compile(
     # Only when the amount belongs to that word: "opleidingsbudget van € 2.000", "bonus: € 500".
     # Not "onze bonusregeling en een salaris van € 3.500".
-    r"(?:\w*budget|\w*bonus|(?:reiskosten|thuiswerk|onkosten|internet|telefoon)\w*vergoeding)"
+    rf"(?:{_ALLOWANCE}|ter waarde van)"
     r"(?:\s+(?:van|tot|is|bedraagt|maximaal|minimaal|max\.?|wel|ter|waarde|à))*\s*[:=(]?\s*$",
     re.I,
 )
+_NOT_PAY_AFTER = re.compile(rf"(?:,-)?\s+(?:aan\s+|als\s+)?{_ALLOWANCE}\b", re.I)
 _PER_YEAR_AFTER = re.compile(r"(?:[.,]\d{2}|,-)?\s*(?:bruto\s+|netto\s+)?(?:per jaar|p/j|jaarlijks|eenmalig)")
 
-HOURS = re.compile(r"\b(\d{1,2})(?:\s*(?:-|–|tot|to|à)\s*(\d{1,2}))?\s*(?:uur|uren|hours)\b", re.I)
+_HOUR_VALUE = r"\d{1,2}(?:[.,]\d{1,2})?"
+# "en" only expresses a range after "tussen". In "schaal 11 en 36 uur" only 36 is a duration.
+HOURS = re.compile(
+    rf"\b(?:(?:tussen|between)\s+({_HOUR_VALUE})\s+(?:en|and)\s+|"
+    rf"minimaal\s+({_HOUR_VALUE})\s*uur\s+(?:en|tot)\s+maximaal\s+|"
+    rf"({_HOUR_VALUE})\s*(?:-|–|tot|to|à)\s*)?({_HOUR_VALUE})\s*(?:uur|uren|hours)\b", re.I
+)
 _WEEK_AFTER = re.compile(r"\s*(?:per\s+(?:werk)?week|p\.?\s?/?\s?w\b|/\s*week|in de week|per wk)", re.I)
+_CLOCK_BEFORE = re.compile(r"\b(?:werktijden|openingstijden|om)\s*:?\s*$", re.I)
+_CLOCK_RANGE = re.compile(r"\b(?:van|tussen|from|between)\s+$", re.I)
 # "bij 36 uur" and "op basis van 36 uur" say what a salary is counted on, not what the job is.
 _NOT_JOB_HOURS_BEFORE = re.compile(
     r"(?:binnen|within|na|elke|iedere|every|om de|per|bij|basis van|o\.b\.v\.|gebaseerd op)\s+(?:een\s+)?$", re.I
@@ -50,16 +65,40 @@ _NOT_JOB_HOURS_AFTER = re.compile(
 )
 
 
-def monthly_salary(text: str) -> float | None:
-    """Highest plausible monthly gross pay named in a vacancy, if any."""
+def is_pay_context(text: str, start: int, end: int) -> bool:
+    """Keep the same rule for salary facts, score adjustments and hard exclusions."""
+    before = text[max(0, start - 60) : start]
+    return not ((_ALLOWANCE_HINT.search(before) and _NOT_PAY_BEFORE.search(before))
+                or _NOT_PAY_AFTER.match(text, end))
+
+
+def monthly_salary(text: str, *, include_starting: bool = False, normalized: bool = False) -> float | None:
+    """Top monthly pay. A starting figure alone doesn't establish an upper limit."""
+    text = (text or "") if normalized else (text or "").lower()
+    if "€" not in text and "eur" not in text:
+        return None
     best = None
-    for match in _AMOUNT.finditer(text):
-        if NOT_PAY_BEFORE.search(text[max(0, match.start() - 60) : match.start()]):
+    # A literal prefix lets the regex engine skip directly to € in long listings.
+    matches = list(_EURO_AMOUNT.finditer(text))
+    if "eur" in text:
+        # A regex beginning with a word boundary scans every character even
+        # for ordinary words ending in -eur. Find the literal, then check it.
+        for match in _EUR_AMOUNT.finditer(text):
+            prior = text[match.start() - 1] if match.start() else ""
+            if not prior.isalnum() and prior != "_":
+                matches.append(match)
+        if " eur" in text:
+            matches.extend(_SUFFIX_AMOUNT.finditer(text))
+    for match in matches:
+        before = text[max(0, match.start() - 60) : match.start()]
+        if not is_pay_context(text, match.start(), match.end()):
             continue
         amounts = [match.group(1)]
         upper = _RANGE_END.match(text, match.end())
         if upper:
             amounts.append(upper.group(1))
+        elif not include_starting and _FROM_ONLY.search(before):
+            continue
         yearly_small = bool(_PER_YEAR_AFTER.match(text, (upper or match).end()))
         for raw in amounts:
             amount = float(re.sub(r"[.,]", "", raw))
@@ -72,17 +111,32 @@ def monthly_salary(text: str) -> float | None:
     return best
 
 
+def _hours(match: re.Match) -> list[float]:
+    return [float(number.replace(",", ".")) for number in match.groups() if number]
+
+
 def working_hours(text: str) -> re.Match | None:
     """The hours of the job itself: the first figure said to be per week, else the first that
     can be. Not "binnen 24 uur reactie", "24 uur per dag bereikbaar" or "bij 36 uur"."""
+    lower = text.lower()
+    if "uur" not in lower and "uren" not in lower and "hours" not in lower:
+        return None
     possible = None
     for match in HOURS.finditer(text):
         after = text[match.end() : match.end() + 24]
-        before = text[max(0, match.start() - 20) : match.start()]
-        highest = max(int(number) for number in match.groups() if number)
-        if highest > 60 or _NOT_JOB_HOURS_BEFORE.search(before) or _NOT_JOB_HOURS_AFTER.match(after):
+        before = text[max(0, match.start() - 48) : match.start()]
+        highest = max(_hours(match))
+        if not 1 <= highest <= 60 or _NOT_JOB_HOURS_BEFORE.search(before) or _NOT_JOB_HOURS_AFTER.match(after):
+            continue
+        if re.search(r"\d[:.]\s*$", before):  # 09:30 uur
             continue
         weekly = bool(_WEEK_AFTER.match(after)) or "werkweek" in before.lower()
+        contract = re.search(r"\b(?:contract|arbeidsovereenkomst|aanstelling|dienstverband|werkweek)\s*(?:van|voor)?\s*$", before, re.I)
+        clock = match[1] or _CLOCK_BEFORE.search(before) or (match[3] and _CLOCK_RANGE.search(before))
+        if not weekly and not contract and highest <= 24 and clock:
+            continue  # "Werktijden van 9 tot 17 uur" says nothing about weekly hours.
+        if not weekly and re.search(r"\.\d{2}\b", match.group()):  # 09.30 uur
+            continue
         if highest > 40 and not weekly:
             continue  # "45 uur per week" is a working week; a bare "56 uur" is something else
         if weekly:
@@ -91,12 +145,12 @@ def working_hours(text: str) -> re.Match | None:
     return possible
 
 
-def hours_range(text: str) -> tuple[int, int] | None:
+def hours_range(text: str) -> tuple[float, float] | None:
     """(fewest, most) hours a week the vacancy offers."""
     match = working_hours(text)
     if not match:
         return None
-    numbers = sorted(int(number) for number in match.groups() if number)
+    numbers = sorted(_hours(match))
     return numbers[0], numbers[-1]
 
 
@@ -110,13 +164,17 @@ def seniority_of(title: str) -> str | None:
 
 
 def adjust(text: str, title: str, wishes: dict | None) -> tuple[float, list[str]]:
+    pay = monthly_salary(text) if (wishes or {}).get("salary_min") else None
+    return score_wishes(text, title, wishes, pay)
+
+
+def score_wishes(text: str, title: str, wishes: dict | None, pay: float | None) -> tuple[float, list[str]]:
     wishes = wishes or {}
     delta = 0.0
     notes: list[str] = []
 
     minimum = wishes.get("salary_min")
     if minimum:
-        pay = monthly_salary(text)
         if pay is not None and pay < minimum:
             delta -= 12.0
             notes.append("salaris onder je wens")
@@ -124,17 +182,9 @@ def adjust(text: str, title: str, wishes: dict | None) -> tuple[float, list[str]
             delta += 3.0
             notes.append("salaris past")
 
-    remote = wishes.get("remote") or "any"
-    if remote in ("remote", "hybrid"):
-        if _ONSITE.search(text):
-            delta -= 8.0
-            notes.append("geen thuiswerk")
-        elif _FULL_REMOTE.search(text):
-            delta += 6.0
-            notes.append("volledig thuis mogelijk")
-        elif _HYBRID.search(text):
-            delta += 6.0 if remote == "hybrid" else 2.0
-            notes.append("deels thuis mogelijk")
+    remote_delta, remote_notes = remote_adjust(text, wishes.get("remote") or "any")
+    delta += remote_delta
+    notes.extend(remote_notes)
 
     wanted = set(wishes.get("contracts") or [])
     offered = contract_types(text) if wanted else set()
@@ -162,3 +212,26 @@ def remote_kind(text: str) -> str:
     if _FULL_REMOTE.search(text):
         return "Volledig thuis"
     return "Deels thuis" if _HYBRID.search(text) else ""
+
+
+def remote_adjust(text: str, remote: str) -> tuple[float, list[str]]:
+    delta = 0.0
+    notes: list[str] = []
+    if remote == "onsite":
+        if _FULL_REMOTE.search(text):
+            delta -= 8.0
+            notes.append("volledig thuiswerk")
+        elif _ONSITE.search(text):
+            delta += 6.0
+            notes.append("op locatie")
+    elif remote in ("remote", "hybrid"):
+        if _ONSITE.search(text):
+            delta -= 8.0
+            notes.append("geen thuiswerk")
+        elif _FULL_REMOTE.search(text):
+            delta += 6.0
+            notes.append("volledig thuis mogelijk")
+        elif _HYBRID.search(text):
+            delta += 6.0 if remote == "hybrid" else 2.0
+            notes.append("deels thuis mogelijk")
+    return delta, notes

@@ -18,7 +18,7 @@
         <div><dt>wacht op antwoord</dt><dd>{{ week.waiting }}</dd></div>
         <div><dt>{{ 'gesprek' if week.talks == 1 else 'gesprekken' }}</dt><dd>{{ week.talks }}</dd></div>
       </dl>
-      <p class="small muted week-note">{% if week.rate is not none %}{{ week.rate }}% van je sollicitaties leidde tot een gesprek. {% elif week.sent_week == 0 %}Drie per week houdt je zoektocht in beweging. {% endif %}<a href="/sollicitaties">Naar je sollicitaties</a></p>
+      <p class="small muted week-note">{% if week.rate is not none %}Bij {{ week.rate }}% van je sollicitaties heb je een gesprek geregistreerd. {% endif %}<a href="/sollicitaties">Naar je sollicitaties</a></p>
     </div>
   </section>
 </div>
@@ -37,7 +37,7 @@
     {% else %}
       <p class="kicker">Niets dringends</p>
       <h2 id="first-title">Kies een vacature om op te reageren</h2>
-      <p>Bewaar wat je aanspreekt. Dan zetten we hier wat je moet doen, met een cv en brief op maat.</p>
+      <p>Bewaar wat je aanspreekt. Kies bij Sollicitaties voor ‘Ik wil reageren’ om hier een herinnering te krijgen.</p>
     {% endif %}
   </div>
   {% if first %}<a class="button primary" href="{{ first.href }}">{{ first.label }}</a>
@@ -47,7 +47,6 @@
 
 <div class="today-grid">
   <div class="today-do">
-    {{ judge.round(judge_round, ui) }}
     {% if tasks | length > 1 %}
     <section class="today-block" aria-labelledby="tasks-title">
       <h2 id="tasks-title">Daarna</h2>
@@ -64,12 +63,13 @@
       </ol>
     </section>
     {% endif %}
+    {{ judge.round(judge_round, ui) }}
   </div>
 
   <div class="today-new">
     <section class="today-block" id="nieuw" aria-labelledby="new-title">
       <div class="panel-head">
-        <h2 id="new-title">Nieuw en kansrijk</h2>
+        <h2 id="new-title">{{ 'Nieuw en kansrijk' if has_profile else 'Nieuwe vacatures' }}</h2>
         {% if fresh %}<span class="small subtle">{{ fresh }} nieuw sinds je vorige bezoek</span>{% endif %}
       </div>
       {% if matches %}
@@ -85,10 +85,12 @@
               {{ ui.travel(job['travel']) }}
               {% if job['hours'] %}<li>{{ ui.icon('clock') }}<span>{{ job['hours'] }}</span></li>{% endif %}
             </ul>
+            {% if job.reason_line %}<p class="small">{{ job.reason_line }}</p>{% endif %}
+            {% if job.check %}<p class="small muted">Let op · {{ job.check }}</p>{% endif %}
           </div>
           <div class="pick-actions">
             <form method="post" action="/jobs/{{ job['id'] }}/status" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="next" value="/"><button class="button small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button></form>
-            <form method="post" action="/vandaag/oordeel/{{ job['id'] }}" data-pending-form>{% include '_csrf.html' %}<button class="button small quiet" type="submit" name="answer" value="nee" title="Minder passend: vergelijkbare vacatures zakken meteen">Niet voor mij</button></form>
+            <form method="post" action="/vandaag/oordeel/{{ job['id'] }}" data-pending-form>{% include '_csrf.html' %}<button class="button small quiet" type="submit" name="answer" value="nee" title="Vergelijkbare vacatures komen lager in je lijst">Minder passend</button></form>
           </div>
         </li>
         {% endfor %}
@@ -97,7 +99,7 @@
       {% else %}
       <div class="panel empty-state">
         <h3>{% if has_jobs %}Je bent bij{% else %}Nog geen vacatures{% endif %}</h3>
-        <p class="muted small">{% if judge_round and judge_round.job %}Je laatste nieuwe vacature binnen je reisbereik staat hierboven bij Vijf voor vandaag. Er komen er twee keer per dag nieuwe bij.{% elif has_jobs %}Alle nieuwe vacatures binnen je reisbereik heb je al bekeken. Er komen er twee keer per dag nieuwe bij.{% else %}Zodra er vacatures zijn opgehaald, zie je hier de best passende.{% endif %}</p>
+        <p class="muted small">{% if judge_round and judge_round.job %}Je kunt nog een vacature bekijken bij <a href="#vijf">Vandaag beoordelen</a>.{% elif has_jobs %}Er zijn nu geen nieuwe vacatures binnen je voorkeuren.{% else %}Zodra er vacatures zijn opgehaald, zie je hier de best passende.{% endif %}</p>
         <a class="button" href="/jobs/toevoegen">Zelf een vacature toevoegen</a>
       </div>
       {% endif %}

@@ -6,7 +6,7 @@ import json
 
 from test_jobs_page import client  # noqa: F401
 
-from app import judgements, store
+from app import judgements, store, systemone
 
 
 def add(title, company, rank, signals=None, verdict=None):
@@ -24,7 +24,8 @@ def add(title, company, rank, signals=None, verdict=None):
     )
     store.set_rank_scores({job_id: rank})
     if signals:
-        store.update_job_signals(job_id, rank, json.dumps(signals), "key", signals.get("confidence", 0.9))
+        key = systemone.signals_key(store.get_job(job_id), "")
+        store.update_job_signals(job_id, rank, json.dumps(signals), key, signals.get("confidence", 0.9))
     if verdict is not None:
         store.update_job_match(job_id, verdict, "", "stale")
     return job_id
@@ -58,13 +59,15 @@ def test_answers_vote_move_on_and_ask_why_after_a_no(client):  # noqa: F811
     second = add("Tuinman", "B", 80)
     third = add("Boomverzorger", "C", 70)
     page = client.get("/").text
-    assert "Vijf voor vandaag" in page and "Vacature 1 van 3" in page
+    assert "Vandaag beoordelen" in page and "Vacature 1 van 3" in page
     assert f'action="/vandaag/oordeel/{first}"' in page
 
     answered = client.post(f"/vandaag/oordeel/{first}", data={"answer": "nee"}, follow_redirects=False)
     assert answered.headers["location"] == "/#vijf"
     assert store.get_job(first)["vote"] == -1
-    assert judgements._record(first) | {"at": ""} == {"answer": "nee", "asked": True, "rank_before": 95, "at": ""}
+    recorded = judgements._record(first)
+    assert recorded["answer"] == "nee" and recorded["asked"] and recorded["rank_before"] == 95
+    assert recorded["date_before"] and 0 <= recorded["rule_before"] <= 100
     page = client.get("/").text
     assert "Waarom past Hovenier niet?" in page and "Vacature 2 van 3" in page
 

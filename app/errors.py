@@ -45,7 +45,8 @@ def _page(request: Request, status_code: int, detail: str | None, headers=None) 
         {
             "heading": HEADINGS.get(status_code, "Er ging iets mis"),
             "message": message or GENERIC.get(status_code, GENERIC[500]),
-            "action_url": "/account" if status_code == 409 else "",
+            # Only the account pages refuse with something the account page solves.
+            "action_url": "/account" if status_code == 409 and request.url.path.startswith("/account") else "",
             "action_label": "Naar je account",
         },
         status_code=status_code,

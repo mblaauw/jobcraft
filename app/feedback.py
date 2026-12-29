@@ -1,15 +1,13 @@
 """Deterministic learning from the user's up/down votes.
 
-The vote buttons write to the ``jobs.vote`` column; this module turns those
-votes into a small, transparent feedback profile:
+Account votes become a small, transparent feedback profile:
 
 - keyword sets that recur in upvoted versus downvoted jobs (contrastive, so a
   word that shows up in both classes is ignored);
 - companies and sources the user consistently likes or dislikes.
 
-The rule pre-score and the matcher prompt both consume this file, so every new
-vote changes future ranking immediately — no extra LLM call needed. The file is
-human-readable and can be inspected or reset (delete it and vote again).
+Only deterministic scoring consumes this profile. A stated constraint is
+specific to the vacancy and does not imply a dislike of similar work.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ import json
 import re
 from collections import Counter
 
-from . import config, memory, store
+from . import config, memory, store, tenancy
 from .util import now_iso
 
 FEEDBACK_FILE = config.PROFILE_DIR / "feedback.json"
@@ -227,23 +225,23 @@ def _tokens(row) -> set[str]:
 
 def _compute_document_frequency() -> tuple[Counter, int]:
     corpus: Counter = Counter()
-    with store.connect() as con:
-        rows = con.execute("SELECT title, description FROM jobs").fetchall()
     total = 0
-    for row in rows:
-        tokens = _tokens(row)
-        if not tokens:
-            continue
-        total += 1
-        for token in tokens:
-            corpus[token] += 1
+    with store.connect() as con:
+        for row in con.execute(
+            "SELECT title, description FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%'"
+        ):
+            tokens = _tokens(row)
+            if tokens:
+                total += 1
+                corpus.update(tokens)
     return corpus, total
 
 
 def refresh_document_frequency() -> None:
     with memory.catalogue():
+        stamp = store.catalogue_stamp()
         corpus, total = _compute_document_frequency()
-    store.save_token_df(dict(corpus), total)
+    store.save_token_df(dict(corpus), total, stamp)
 
 
 def _document_frequency() -> tuple[Counter, int]:
@@ -252,8 +250,9 @@ def _document_frequency() -> tuple[Counter, int]:
     if cached is not None:
         return Counter(cached[0]), cached[1]
     with memory.catalogue():
+        stamp = store.catalogue_stamp()
         corpus, total = _compute_document_frequency()
-    store.save_token_df(dict(corpus), total)
+    store.save_token_df(dict(corpus), total, stamp)
     return corpus, total
 
 
@@ -274,57 +273,91 @@ def _contrast(
     return items
 
 
+def negative_reasons() -> dict[int, str]:
+    """Fetch once per pass so learning remains linear in the number of votes."""
+    with store.connect() as con:
+        rows = con.execute(
+            "SELECT key,value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'",
+            (tenancy.user_id(),),
+        ).fetchall()
+    reasons = {}
+    for key, value in rows:
+        try:
+            record = json.loads(value)
+            job_id = int(key.split(":", 1)[1])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(record, dict) and record.get("reason"):
+            reasons[job_id] = str(record["reason"])
+    return reasons
+
+
+def revision() -> str:
+    return store.meta_get("feedback_revision", "0")
+
+
 def rebuild() -> dict:
+    version = revision()
     votes = store.list_votes()
+    reasons = negative_reasons()
+    # "Ander soort werk" says something about the work, never about the employer.
+    generic = [row for row in votes["down"] if row["id"] not in reasons]
+    work = [row for row in votes["down"] if reasons.get(row["id"]) in (None, "soort")]
     liked: Counter = Counter()
     disliked: Counter = Counter()
     for row in votes["up"]:
         liked.update(_tokens(row))
-    for row in votes["down"]:
+    for row in work:
         disliked.update(_tokens(row))
     corpus, total = _document_frequency()
 
     liked_sources: Counter = Counter(row["source_id"] or "?" for row in votes["up"])
-    disliked_sources: Counter = Counter(row["source_id"] or "?" for row in votes["down"])
+    disliked_sources: Counter = Counter(row["source_id"] or "?" for row in generic)
     payload = {
+        "revision": version,
+        "reason_aware": True,
+        "public_corpus": True,
         "updated_at": now_iso(),
         "counts": {"up": len(votes["up"]), "down": len(votes["down"])},
         "liked_keywords": _contrast(liked, disliked, corpus, total),
         "disliked_keywords": _contrast(disliked, liked, corpus, total),
         "liked_companies": sorted({row["company"] for row in votes["up"] if row["company"]})[:25],
-        "disliked_companies": sorted({row["company"] for row in votes["down"] if row["company"]})[
-            :25
-        ],
+        "disliked_companies": sorted({row["company"] for row in generic if row["company"]})[:25],
         "liked_titles": [row["title"] for row in votes["up"][:15] if row["title"]],
-        "disliked_titles": [row["title"] for row in votes["down"][:15] if row["title"]],
+        "disliked_titles": [row["title"] for row in work[:15] if row["title"]],
         "liked_sources": dict(liked_sources.most_common(8)),
         "disliked_sources": dict(disliked_sources.most_common(8)),
     }
-    config.user_path(FEEDBACK_FILE).parent.mkdir(parents=True, exist_ok=True)
-    config.user_path(FEEDBACK_FILE).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     store.set_feedback_profile(payload)
     return payload
 
 
 def load() -> dict:
     stored = store.get_feedback_profile()
-    if stored is not None:
-        return stored
-    if not config.user_path(FEEDBACK_FILE).exists():
+    # Old disk copies may contain other accounts' imported keywords. Votes are authoritative.
+    if not isinstance(stored, dict) or stored.get("public_corpus") is not True:
         return rebuild()
-    try:
-        return json.loads(config.user_path(FEEDBACK_FILE).read_text())
-    except ValueError:
+    if stored.get("revision", "0") != revision():
         return rebuild()
+    if not stored.get("reason_aware") and negative_reasons():
+        return rebuild()
+    return stored
+
+
+def prepared(data: dict) -> dict:
+    """Per-pass lookup sets. Keep the saved spelling and order intact."""
+    return {**data, **{key: frozenset(name.lower() for name in data.get(key, ()))
+                       for key in ("liked_companies", "disliked_companies")}}
 
 
 def rule_adjust(
-    text: str, company: str | None, source_id: str | None, data: dict | None = None
+    text: str, company: str | None, source_id: str | None, data: dict | None = None,
+    *, normalized: bool = False,
 ) -> tuple[float, list[str]]:
     data = data if data is not None else {}
     if not data.get("counts", {}).get("up") and not data.get("counts", {}).get("down"):
         return 0.0, []
-    low = text.lower()
+    low = text if normalized else text.lower()
     delta = 0.0
     notes: list[str] = []
 
@@ -342,11 +375,13 @@ def rule_adjust(
         notes.append("feedback-: " + ", ".join(disliked_hits[:4]))
 
     if company:
+        if not isinstance(data.get("liked_companies"), frozenset):
+            data = prepared(data)
         company_low = company.lower()
-        if company_low in {name.lower() for name in data.get("liked_companies", [])}:
+        if company_low in data["liked_companies"]:
             delta += 4.0
             notes.append("eerdere upvote voor organisatie")
-        elif company_low in {name.lower() for name in data.get("disliked_companies", [])}:
+        elif company_low in data["disliked_companies"]:
             delta -= 6.0
             notes.append("eerdere downvote voor organisatie")
 

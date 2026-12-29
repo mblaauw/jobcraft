@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -12,6 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import (
     account_data,
+    account_lifecycle,
     applications,
     auth,
     document_edits,
@@ -26,7 +28,7 @@ from .. import (
 )
 from ..auth import require_user
 from ..auth.credentials import verify_password
-from ..auth.users import _deactivate_without_losing_last_admin, _get_user_by_id
+from ..auth.users import _get_user_by_id
 from ..scoring import reasons
 from ..web import templates
 from ..web_helpers import _jobs_return_target
@@ -58,13 +60,19 @@ def board_page(request: Request):
 
 @router.post("/sollicitaties/{job_id}")
 def board_update(
-    job_id: int, status: str = Form(...), deadline: str = Form(""), note: str = Form("")
+    job_id: int, status: str = Form(...), deadline: str = Form(""), note: str = Form(""),
+    reminder: str = Form("keep"),
 ):
-    _job_or_404(job_id)
-    if status not in applications.STATUSES:
+    job = _job_or_404(job_id)
+    planned = status == "planned"
+    if planned:
+        status = "saved"
+    if status not in applications.STATUSES or reminder not in applications.REMINDERS:
         raise HTTPException(status_code=400, detail="unknown status")
+    if status != job["status"]:
+        reminder = "active"  # The form shows the reminder for the stage we just left.
     store.update_job_status(job_id, status)
-    applications.save_details(job_id, deadline, note, status)
+    applications.save_details(job_id, deadline, note, status, planned=planned, reminder=reminder)
     return RedirectResponse(url="/sollicitaties", status_code=303)
 
 
@@ -77,7 +85,7 @@ def jobs_swipe(request: Request, overslaan: int = 0):
     rows = store.list_jobs_page(
         1, skip, "new", sort="rank", within_travel=True, only_unvoted=True
     )
-    job = rows[0] if rows else None
+    job = ranking.for_display(rows[0]) if rows else None
     return templates.TemplateResponse(
         request,
         "jobs_swipe.html",
@@ -304,10 +312,10 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
         raise HTTPException(
             status_code=400, detail="Vul je wachtwoord in en typ VERWIJDER om te bevestigen."
         )
-    problem = _deactivate_without_losing_last_admin(user["id"])
-    if problem:
-        raise HTTPException(status_code=409, detail="De laatste beheerder kan niet worden verwijderd.")
-    account_data.delete_account()
+    try:
+        account_data.delete_account()
+    except account_lifecycle.AccountBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     response = RedirectResponse(url="/login", status_code=303)
     response.delete_cookie(auth.COOKIE_NAME)
     return response
@@ -315,6 +323,12 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
 
 @router.post("/account/dagmail")
 def account_digest(email: str = Form(""), enabled: str = Form("")):
-    store.meta_set("digest_email", email.strip()[:200])
-    store.meta_set("digest_enabled", "1" if enabled == "1" and "@" in email else "0")
+    address = email.strip()
+    # One recipient: a list here would send someone's vacancies to addresses nobody checked.
+    one = re.fullmatch(r"[^@\s,;<>]{1,64}@[^@\s,;<>]{1,190}", address)
+    if enabled == "1" and not one:
+        return RedirectResponse(url="/account?dagmail=fout", status_code=303)
+    if one or not address:
+        store.meta_set("digest_email", address)
+    store.meta_set("digest_enabled", "1" if enabled == "1" else "0")  # switching off always works
     return RedirectResponse(url="/account?dagmail=1", status_code=303)

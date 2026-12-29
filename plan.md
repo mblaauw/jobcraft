@@ -1,6 +1,412 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint
+## Active delivery checkpoint · full rerank and follow-up audit
+
+### Priority and acceptance
+
+- **P0.** Preserve account isolation, voting authority and paid work. A late Jev
+  answer keeps the current vote's rank. The studio binds retries to the failed
+  attempt and submits only the missing document. Backups filter member folders
+  against the copied user registry, including inactive accounts and excluding
+  deleted accounts. No live cleanup or database migration is needed.
+- **P1.** Rank and record routes from one snapshot. Reuse eligibility and
+  commute inputs, bound the top 200 queue calculation, stream labels and skip
+  unchanged score writes. Normalize index batches before half-precision
+  transfer and keep reading existing Unicode-key caches.
+- **P1.** Publish CV, insight and career tasks with their initial state.
+  Preserve edits through slow imports, recheck changed CVs before provider
+  use and before saving, and keep queued work visible. Clear stranded match
+  and consolidation flags on terminal failure or cancellation. A missing fit
+  can be retried on a later match run without buying the shared facts again.
+- **P1.** Clear removed roles from public profile input. Reject stale commute
+  forms and drop old coordinates after a move to an unknown location.
+- **P2.** Rotate capped sitemap reads so an unusable first page cannot
+  monopolize the source's detail allowance.
+
+### Offline comparison against effbaa4
+
+Run the current `scripts/bench_vote.py` on both trees in separate processes.
+Use `--route --repeat 4 --labels 1500 --model /path/to/potion-multilingual-128M`
+with `--jobs 25000` and `--jobs 60000`. The 256-dimensional model runs locally
+on synthetic vacancies. The POST column is a median of four votes. Each worker
+time is one coalesced queued task after those votes, excluding queue delay.
+
+| Jobs | Version | Vote POST | Full rank and route | Vote worker | Index peak | Parent peak | Model child peak |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | effbaa4 | 8.0 ms | 3.02 s | 3.12 s | 189 MiB | 228 MiB | 828 MiB |
+| 25,000 | Updated | 6.6 ms | 1.36 s | 1.40 s | 154 MiB | 180 MiB | 828 MiB |
+| 60,000 | effbaa4 | 6.9 ms | 7.89 s | 7.53 s | 262 MiB | 266 MiB | 835 MiB |
+| 60,000 | Updated | 6.5 ms | 3.65 s | 3.10 s | 198 MiB | 216 MiB | 833 MiB |
+
+Final rank and ordered route history checksums, match counts, coverage and
+top-of-list wait counts matched at each size. Index peak measures parent RSS
+through the first reuse check. Parent and child peaks occur at different
+times. Tokenizer loading still dominates the disposable model process.
+A second run alongside the test suite also matched both baseline checksums.
+With that concurrent load, the 60,000-job task took 3.86 s at 235 MiB parent
+peak and the 25,000-job task took 1.75 s at 188 MiB.
+Regression tests enforce work bounds and output equivalence independently
+of timings. Local gates use fake providers and isolated application data.
+
+### Review corrections
+
+- Preserve the original personal question snapshot for partial answers.
+  Retry eligibility depends on the presence of a usable score. A new quick
+  answer refreshes hard-filter penalties before checking the paid threshold.
+- Count every provider attempt against its batch before sending it. A timeout
+  or invalid response cannot reopen that slot. Ignore unrequested fields,
+  reject boolean scores and preserve a legitimate zero.
+- Keep slow work visible, release cancelled document attempts immediately
+  and distinguish repeated budget failures. A retry sent through CV preview
+  still belongs to the same failed import.
+- Consolidate duplicate role sections without dropping nested private text.
+  Detect changes to every saved commute setting. Rebuild invalid cached
+  travel objects on demand.
+
+## Previous delivery · vote latency, model memory and queue recovery
+
+- Large catalogues now persist a provisional score, the vote and one owner-scoped
+  rerank together. The existing web walk limit is 400 vacancies. Small selections
+  still reblend immediately. A click never needs to generate a wish vector.
+- The worker compares all neighbours, recalculates feedback and routes the full
+  selection. Each vote or rejection reason advances an account revision. A
+  stale pass cannot overwrite a newer score. Overlapping votes request one
+  follow-up and an interrupted rerank can resume once after restart.
+- The embedding child maps dense tables read-only, keeps one tokenizer and
+  streams batches of at most 256 vectors. The index stays in float16 between
+  comparisons. The ranker still uses float32 for the actual matrix products.
+  The original library loader handles weighted and alternate model formats.
+- The [offline guide](docs/privacy-migration.md) covers an abandoned retry of
+  a shared scan. Reporting stays read-only. The optional cancellation command
+  rechecks eligibility under both locks and preserves queue history.
+
+### Paired synthetic benchmark
+
+Use the updated `scripts/bench_vote.py` on both revisions. Alternate baseline
+and updated runs at each size in fresh processes. Use `--route --repeat 4
+--labels 1500 --model /path/to/potion-multilingual-128M` with `--jobs 25000`
+and `--jobs 60000`. The real offline model has 256 dimensions. POST times
+include persistence and queueing. The worker column times the coalesced pass
+after the four votes, excluding any wait for a busy worker.
+
+| Jobs | Revision | Median POST | Slowest POST | Cold index | Full rank and route | Vote worker | Parent peak | Model child peak |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | 8acaff6 | 399.4 ms | 411.8 ms | 4.46 s | 3.26 s | 2.95 s | 268 MiB | 1795 MiB |
+| 25,000 | Updated | 7.1 ms | 7.2 ms | 2.76 s | 3.03 s | 3.07 s | 225 MiB | 828 MiB |
+| 60,000 | 8acaff6 | 918.8 ms | 1093.8 ms | 5.79 s | 7.65 s | 7.25 s | 408 MiB | 1815 MiB |
+| 60,000 | Updated | 7.1 ms | 7.6 ms | 4.94 s | 7.39 s | 7.18 s | 265 MiB | 833 MiB |
+| 25,000 | After review | 10.0 ms | 10.8 ms | 3.79 s | 3.55 s | 3.72 s | 216 MiB | 829 MiB |
+| 60,000 | After review | 7.2 ms | 10.5 ms | 5.35 s | 7.93 s | 8.66 s | 269 MiB | 834 MiB |
+
+After the review corrections both sizes ran again. All final score digests matched within each size, as did the preview counts
+and both full route totals. The original model and the mapped encoder also
+agreed exactly on 320 inputs including multilingual, empty and truncated text.
+These timings vary with host load. Single-pass measurements describe this run.
+The two RSS peaks are measured separately. The parent includes setup, the
+index build, test client and worker. Production runs web and worker separately.
+
+`test_vote_latency.py` checks the HTTP and daily flows, queue failure rollback,
+late votes, reason changes, account isolation, restart and eventual scores.
+`test_embedding_privacy.py` checks encoder parity, model layouts, bounded
+writes and benchmark completion. `test_privacy_migration.py` exercises both
+successful recovery and refusal cases on synthetic workspaces.
+
+### Review corrections
+
+- Commit daily answers, reasons, history, round state and their required queue
+  work atomically. Inject queue failures on both sides of the web walk limit.
+- A refresh during a pending worker pass must avoid rebuilding stale feedback.
+  Show the update in progress. Exercise this with a paused worker in both
+  request and Chromium tests.
+
+## Previous delivery · historical privacy and indexed ranking
+
+This pass follows `ea14f40`. See [the offline migration guide](docs/privacy-migration.md)
+for inventory, rehearsal, cutover and rollback. The audit never needs real
+provider requests. Keep private inventory results out of source control.
+
+| Priority | Finding and change | Regression coverage |
+| --- | --- | --- |
+| P0 | A shared fact lookup could read a private import, and historical foreign overlays contributed to derived scores. Match by exact job and owner and filter exports. | `test_store_privacy.py` |
+| P0 | Restored pointers depended on the old directory. PDF previews trusted arbitrary data-root files and reused stale PNGs. Bind history, downloads and previews to owner-relative, unlinked files. Render previews in memory. | `test_history_privacy.py` |
+| P0 | Unverified shared readings, diagnostics and session records survived in backups. Build a verified, compacted copy under both process locks. Migrate legacy fields and facts transactionally, invalidate derived artifacts and reject ambiguous or busy inputs. | `test_privacy_migration.py`, restore and repeat at schema 8 and 9 |
+| P0 | Recursive deployment could upload an old restore alongside code. Use a committed source archive and require a new destination for first-install data. | `test_historical_caches.py`, isolated Git repository and inert transports |
+| P1 | Failed proposals left raw replies on disk. Historical log links and old diagnostic text remained readable. Restrict reads, stop saving failed replies and default new runtime files to owner-only. | `test_history_privacy.py`, `test_historical_caches.py`, `test_privacy_migration.py` |
+| P1 | Mixed models, changes in word frequency, corrupt vectors and stale wishes could break ranking or reuse unrelated inputs. Validate the index, recheck content and publish atomically. | `test_embedding_privacy.py`, including a tiny offline model2vec end-to-end run |
+| P2 | Vector normalization duplicated a full matrix. Normalize in chunks of at most 2,048 rows. | Bounded allocation and score tests in `test_embedding_privacy.py` |
+
+### Review corrections
+
+- Verify original and member accounts before migrating. Refuse foreign plans
+  and linked profile inputs. Keep archived databases, credentials and nested
+  archives out of individual exports and recovery copies.
+- Interrupt active tasks only in regular backup copies. Clean migrations
+  still require an idle queue. Run first-install cleanup from the same
+  committed source as the deployment and check host file ownership.
+- Restrict exported job files to registered versions. Reject unassigned
+  profile rows and linked seed CVs before importing or replacing a template.
+- Reject mixed-case private source changes and incompatible vector widths.
+  Tests exercise these cases alongside the privacy and restore checks above.
+
+### Offline benchmark with a local model
+
+Use a fresh process for each row. Run `uv run python scripts/bench_vote.py --jobs
+25000 --labels 1500 --repeat 4 --route` with and without `--model` pointing to
+the pinned 256-dimensional multilingual model from the image. Repeat at 60,000.
+Both sizes use ten synthetic job families, one wish and 1,500 historical votes.
+The preview counts were 7,050 and 17,550 respectively with either setting.
+All jobs were ranked and routed. Cold and full passes are single observations.
+Votes are medians of four alternating HTTP submissions including persistence,
+feedback, reblending and queueing. The queued work does not run inside the request.
+
+| Jobs | Embeddings | Cold index | Unchanged refresh | Full rank and route | HTTP vote | Parent peak RSS | Model child peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25,000 | Off | — | — | 2.76 s | 89 ms | 149 MiB | — |
+| 25,000 | On | 3.93 s | 60 ms | 3.06 s | 380 ms | 280 MiB | 1,795 MiB |
+| 60,000 | Off | — | — | 7.10 s | 132 ms | 148 MiB | — |
+| 60,000 | On | 6.15 s | 177 ms | 7.98 s | 788 ms | 408 MiB | 1,805 MiB |
+
+A cold wish took another 2.07 s and 2.15 s respectively. Parent peak RSS
+includes setup, indexing and earlier operations in the same process. Child
+peaks are measured separately. Neither gives simultaneous container usage.
+Before bounded normalization the equivalent 60,000-job run peaked at 467 MiB
+in the parent. Warm vote latency still rises with the number of labelled rows.
+Timing varies with host load. These measurements do not measure ranking quality.
+
+## Previous delivery · performance and re-audit
+
+The follow-up to `9adc918` addresses the full-ranking memory regression first.
+Keep the same local feature branch and synthetic-only acceptance process. The
+audit covers the web and worker entry points, SQLite, catalogue and ranking,
+account boundaries, imported data, documents, profile editing, application
+states, interface and operational scripts. Live sources, real provider billing,
+production restore and applicant outcomes require separate verification.
+
+### Measurements on 25,000 vacancies
+
+Run `uv run python scripts/bench_vote.py --jobs 25000 --repeat 4` in a fresh
+process per revision. Repeat with `--route` to include worker routing and writing
+route history. Use the same updated harness on both revisions. Each preview returned
+7,500 matches and both routed passes recorded 25,000 decisions. The list, preview
+and local vote measurements are medians. Travel and ranking are single passes.
+
+| Operation | 9adc918 | Re-audit |
+| --- | ---: | ---: |
+| Peak RSS through the web pass | 256 MiB | 137 MiB |
+| Peak RSS including full rank | 405 MiB | 146 MiB |
+| Full rank, all 25,000 | 1,183 ms | 899 ms |
+| Separate run with routing, peak RSS | 414 MiB | 145 MiB |
+| Full rank with routing | 2,482 ms | 1,639 ms |
+| Interactive rank, same 400 jobs | 132 ms | 53 ms |
+| List | 601 ms | 503 ms |
+| Proposed preferences | 792 ms | 762 ms |
+| Local vote reblend | 87 ms | 23 ms |
+| Travel refresh | 584 ms | 579 ms |
+
+The earlier pre-regression comparison measured 386 MiB through full rank.
+RSS includes setup, synthetic text, SQLite, the test client and all preceding
+operations. Results vary between runs. The benchmark disables embeddings,
+network access and paid AI. The indexed path has separate numerical and batch
+size tests. A vote here measures reblending after persistence, excluding HTTP,
+feedback rebuild and the queued full pass. Do not extrapolate to production.
+
+### Findings and regression coverage
+
+| Priority and location | Observed failure | Implemented correction and check |
+| --- | --- | --- |
+| P0 · `app/ranking.py:175`, `app/store/job_walk.py:81` | Full copies of all vacancy texts, then another copy for routing | Sort IDs, stream score inputs from a consistent snapshot, batch route bodies and shared facts, keep only the best paid candidates. `test_ranking_reaudit.py` checks traced allocations, snapshot, calibration, order and limits. |
+| P0 · `app/profile_sections.py:37`, `app/application_plan.py:211` | Pasted headings escaped private sections. Generated questions established experience never claimed. | Keep headings nested in section edits and use answer text alone as evidence. Test private POSTs, outbound inputs, current and remembered answers for letters and CVs. |
+| P0 · `app/feedback.py:226`, `app/job_index.py:151`, `app/vacancy_reader.py:66` | Private text influenced public statistics or another account's cached reading. | Stream public-only statistics and index inputs, retire earlier cache keys, isolate private readings by workspace and employer. Verify deletion and counts across accounts. |
+| P0 · `app/account_data.py:95`, `app/auth/security.py:213` | Live requests or workers could recreate an erased workspace. | Coordinate deletion across processes, recheck sessions and active task owners, and return 409 while busy. Exercise paused workers, stale sessions and late scan dispatch. |
+| P1 · `app/store/recovery.py:9` | Restart incorrectly marked queued work interrupted, permitting duplicate generation. | Keep pending work by owner, job and task kind. Repair abandoned status separately. See `test_lifecycle_reaudit.py` and `test_scan_tasks.py`. |
+| P1 · `app/profile_drafts.py:16` | A stale tab could accept an unseen proposal, overwrite preferences or consume newer answers. | Check proposal and source revisions under the edit lock, capture the answer boundary, retain invalid editor input. See `test_profile_reaudit.py`. |
+| P1 · `app/job_import.py:142` | Fragment links and boilerplate could merge distinct applications. Reimport could reset progress. | Preserve source links and original stages, disambiguate pasted jobs and refuse cross-owner updates. See `test_import_and_evidence_reaudit.py`. |
+| P1 · `app/static/ui.js:135`, `app/templates/_studio_document.html:91` | A delayed assessment could replace another job's score. Applying a style could discard edits. | Verify attached job identity and require explicit confirmation before dropping unsaved edits. Chromium exercises cancellation and successful updates. |
+| P1 · `app/insights.py:98`, `app/static/job-drawer.js:149` | Comparisons remained current after profile edits. Drawer progress could stall. | Fingerprint the actual public prompt, offer an explicit refresh and monitor the active drawer. See `test_interface_reaudit.py` and the browser suite. |
+| P2 · `app/taste.py`, `app/matching.py:114` | Tied vectors received different scores. Stale wishes affected ranking and memory rose with labels. Offline matching ranked twice. | Average ties, skip stale wish vectors, bound vector batches and skip redundant work. Test score parity, vote changes and offline route publication. |
+| P2 · `app/digest.py:26` | Older listings could crowd all new arrivals out of the email. | Filter before the result limit and test fifty higher-ranked older jobs. |
+
+### Review corrections and additional regression gates
+
+- `app/task_submission.py` publishes initial status and queued work atomically.
+  `test_lifecycle_reaudit.py` restarts recovery at the enqueue boundary and forces
+  a status failure to verify rollback. It also deletes an account during password
+  verification and checks that login creates neither a session nor activity.
+- `app/vacancy_reader.py` deduplicates syndicated copies by owner, cache location
+  and employer-specific content. Private sources and their local link identifiers
+  stay out of `app/matching.py` prompts. See `test_import_and_evidence_reaudit.py`.
+- `app/profile_sections.py` uses the same visibility rules for public output
+  and local preservation. `test_profile_reaudit.py` covers nested and flattened
+  notes through proposal creation and acceptance.
+
+### Upgrade considerations
+
+- Review existing profiles for unintended headings. Old documents and historical
+  inputs are unchanged. Earlier proposals lacking source snapshots are viewable
+  and discardable. Generate a new proposal before accepting changes.
+- Old insight comparisons lack verifiable inputs. Request fresh results only
+  when needed. The public embedding index rebuilds locally. Legacy derived files
+  are ignored in place. Check them and historical backups separately.
+- Local acceptance uses the same gates below. No release, live data cleanup,
+  schema change, external write or new provider spend is included.
+
+## Previous delivery · audit remediation
+
+The original audit covered `cb036fd`. The first remediation pass landed locally at
+`5364216` with 1,139 tests. The follow-up on `fix/audit-trust-and-usability` starts
+with strict spending controls and catalogue performance, then closes the engineering
+items below. Synthetic data only. No paid calls, migration, deployment or release.
+
+### Execution order and acceptance
+
+1. **P0.1 · Protect private inputs.** Trace upload → review → public projection → provider →
+   logs and separately contact suggestions → rendered header. Remove raw-note and digest fallbacks,
+   redact uploaded names even with an alias, defer suggestions until confirmation and surface
+   the AI boundary. Verify private-only markers absent from actual DOCX and outbound inputs.
+2. **P0.2 · Immutable publication.** Coordinate both document writers across web and worker.
+   Reserve versions by owner, job and kind before writing, stage output and publish without
+   replacement. Test simultaneous processes, abandoned files, failed rendering and metadata parity.
+3. **P0.3 · Recovery.** Include original-account outputs in backups and exports without exposing
+   member files. Validate archive entries against database paths and a content manifest. Test
+   both layouts, a missing or corrupted file and an actual restore into an empty directory.
+4. **P0.4 · CV state.** Make the profile authoritative on upload, restore and manual edit.
+   Prevent a stale structured CV, coach or draft overwriting newer sections. Test language-only
+   edits after replacement and preserve history. Keep direct edits usable without AI.
+5. **P0.5 · Evidence.** Separate applicant claims from vacancy facts across draft, rewrite and
+   tone. Remove deleted stories from future briefs, invalidate derived strategies, keep old
+   documents. Never attach a previous draft's review to a rewrite or predict an invitation.
+   Exercise invented experience, removed evidence and exhausted budget.
+6. **P1.1 · Search.** Share parsed intervals, pay and eligibility across count, swipe, list
+   and recommendations. Keep unknowns, support onsite, preview travel without writes. Test
+   salary vs reimbursement, response time vs hours, odd hours and conflicting requirements.
+7. **P1.2 · Ranking.** Share freshness across stamp, reason, task and rank. Fingerprint actual
+   job inputs without votes. Correct grade confidence and distinguish user votes from independent
+   fit. Limit learning from reason-specific rejection. Compare before-vote human outcomes,
+   avoid circular agreement and fix tiny or empty quality samples.
+8. **P1.3 · Applications.** Preserve historical interview milestones after rejection and
+   distinguish active offers. Put same-day deadlines ahead of optional training. Separate
+   bookmarks from commitments, allow finishing and deferring tasks, and handle terminal outcomes.
+   Test five undated interviews vs a deadline and post-interview rejection.
+9. **P1.4 · Interface.** F1 focused shortcuts, F2 consistent vote/hide language, F3 active tabs,
+   F4 sticky feedback, F5 honest AI availability and no failed-plan side effects, F11 urgency.
+   Use actual browser interaction and regression assertions, including no-provider and empty states.
+10. **P1.5 · Operations.** Task failures must agree across queue and UI. Require worker readiness
+    at deployment, check budgets per call, expire inactive logs and prevent deletion logging
+    from recreating workspaces. Exercise errors and retention offline with fixture clocks.
+11. **P2 · Interaction and access.** F6–10 counts, return paths, board targets and privacy copy.
+    F12–20 score explanation, multiple choice indicators, document readiness, duplicate focus
+    stops, mobile reading order, weekly spacing, stale counters, format disclosure and visible
+    accessible names. Cover 375/1024/1440, light/dark and narrow keyboard paths.
+12. **P2 · Product and maintenance.** Clarify local setup, capabilities, real resource limits,
+    source quality and duplicate detection. Reduce onboarding work. Improve ownership and typed
+    boundaries without replacing the stack. Compare chronological, rules-only and full rankings
+    on the same eligible sample. Measure time to shortlist, false exclusions, supported claims,
+    correction time and historical interviews per submission with consent before claiming benefit.
+
+### Acceptance and handoff
+
+Run focused tests per change, then freeze the diff, run `scripts/check.sh`, synthetic
+`scripts/matching_quality.py`, UI checks and independent review. Repeat on changed bytes.
+Use container smoke for image/startup changes. Archive verification must precede rollout.
+Roll back code via the local feature branch, retaining immutable files and data. Never roll
+back a database or regenerate old documents implicitly.
+
+### Regression map and remaining decisions
+
+| Priority | Coverage | Failure that blocks acceptance |
+| --- | --- | --- |
+| P0.1–2, P0.4–5 | `tests/test_audit_documents.py`, `tests/test_audit_studio.py`, `test_cv.py`, `test_studio.py` | Private marker in DOCX or provider request, stale edit overwrites, collision, unsupported evidence reused |
+| P0.3 | `tests/test_audit_recovery.py`, `test_backup.py` | Missing, changed or misowned output verifies, or either restored layout cannot open |
+| P1.1 | `tests/test_audit_eligibility.py` | Count writes preferences, known conflicts leak into pools, unknown data or distinct postings disappear |
+| P1.2 | `tests/test_audit_freshness.py`, `test_audit_feedback.py` | Stale score shown as current, extra calls from votes, unrelated negative training or invalid denominator |
+| P1.3 | `tests/test_audit_board.py`, `test_today.py` | Missing interview, wrong urgency, dead target or task cannot be completed |
+| P1.4 and P2 | `tests/test_audit_ui.py`, `scripts/browser_regression.cjs` | Wrong focused job, dead return link, hidden controls or false claim of AI availability |
+| P1.5 | `tests/test_audit_operations.py`, `test_auth_events.py` | False success, unbound owner, dormant log retention, deletion residue or web-only readiness |
+
+### Follow-up implementation and regression gates
+
+1. **Spending · release gate.** Reserve maximum dollars and LLM tokens or one
+   System One attempt in a SQLite write transaction before every HTTP attempt.
+   Release the lock before network I/O. Use independent settlement for known fields,
+   retain uncertain charges and stop on provider overruns. Show pending holds in
+   admin and disable unbounded providers. See [settings and rollout](README.md#spending-limits).
+   `tests/test_strict_spend.py` covers process races, abandonment, owner and UTC
+   boundaries, precise totals, retries, fallbacks, interrupted streams, independent
+   allowances and admin probes. Provider mocks exercise the actual HTTP adapters.
+2. **Catalogue performance · interactive paths.** Share one filtered selection
+   across list controls. Fetch bodies only as needed. Keep the pre-save count
+   read-only and coalesce overlapping requests. Bound interactive ranking to 400
+   jobs and defer full ranking to the owner’s worker. Compute travel in resumable
+   batches and reuse equivalent routes. Protect selection, eligibility, missing
+   estimates, preview, foreign rows and worker completion with
+   `tests/test_catalogue_performance.py`, `tests/test_catalogue_limits.py`,
+   `tests/test_geo.py` and the browser suite. No persistent cache migration.
+3. **Source clarity.** Show safe alternate posting links within visible duplicate
+   groups. Distinguish extraction gaps such as missing text or hours from known
+   facts. Exercise absent links, conflicting evidence and visibility in
+   `tests/test_catalogue_performance.py`.
+4. **Account ownership and maintenance.** Require explicit scope for personal
+   operations. Bind startup, worker jobs and maintenance scripts to an account.
+   Check absent contexts, cross-owner access, public routes and the original
+   account in `tests/test_explicit_ownership.py`. Use typed CV, task and ranking
+   contracts at their producers and check returned fields in `tests/test_catalogue_limits.py`.
+5. **Product evidence.** The [offline study](docs/shortlist-evaluation.md)
+   freezes a single eligible pool, hides scores during review and compares first-ten
+   usefulness, exclusions, unknowns, time to three roles, claim support, correction
+   time and interview outcomes. Test consent, frozen inputs, missing observations
+   and denominators in `tests/test_shortlist_evaluation.py`. Keep weights unchanged
+   pending held-out results. Solicited votes alone cannot establish user benefit.
+
+### Reproducible performance comparison
+
+Run the current `scripts/bench_vote.py` against each revision in a fresh process
+with `--jobs 10000 --repeat 4`. Jobs have about 2,200 characters each. List, preview
+and vote are warm medians. Travel and ranking are single passes. These are local
+synthetic observations, unsuitable as production guarantees or CI time thresholds.
+
+| Operation | Baseline 5364216 | Follow-up |
+| --- | ---: | ---: |
+| Vacancy list | 1,362 ms | 251 ms |
+| Proposed preferences, 3,000 matches on both | 1,175 ms | 364 ms |
+| Refresh travel, all jobs | 1,089 ms | 227 ms |
+| Interactive rank, 10,000 then 400 jobs | 684 ms | 86 ms |
+| Full rank, all 10,000 jobs, routing off | 685 ms | 489 ms |
+| Apply a vote | 41 ms | 38 ms |
+| Peak RSS through interactive rank | 252 MiB | 182 MiB |
+| Peak RSS including full rank | 252 MiB | 245 MiB |
+
+At 1,000 jobs, list time fell from 172 to 51 ms and preview from 120 to 35 ms
+with 300 matches each. Peak memory including full rank stayed near 138 MiB.
+Full ranking still scales with catalogue size. Recheck with representative workload
+and concurrent accounts before sizing a deployment.
+
+### Operational and research work outside local acceptance
+
+- Before rollout, verify a fresh backup and isolated restore on the target filesystem,
+  including hard links. Check worker readiness. Inspect historical documents for
+  unintended contacts separately. Never silently replace immutable outputs.
+- Verify provider-enforced ceilings across every enabled route and drain old workers
+  at a UTC boundary. Upgrading cannot recover unreported prior charges. Cache changes
+  can cause assessments to refresh when normal paid work resumes.
+- With consent, measure unaided task completion and run the shortlist study on a
+  held-out sample. Inspect names and unsupported claims manually. Synthetic tests
+  establish calculation and isolation only.
+
+### Review corrections
+
+The first full run passed 1,234 tests. Independent review identified missing
+provider readiness checks, partial reports hiding overruns, unchecked commutes
+in swipe queues and an unbound stale-score projection. The next run passed 1,243
+tests. The final regression cases cover a usage report arriving just before a
+stream disconnect, a second report contradicting the first and a stalled count
+followed by an edit. The browser check allows time for the request to expire.
+
+---
+
+The sections below preserve earlier project history. Their dates, open items and
+authorizations apply to those past milestones only.
+
+## Historical checkpoint · P6
 
 - **Current milestone: whole P6**, authorized 2026-10-24. Start 09:51 UTC;
   delivery window through 11:21 UTC (90 minutes). Branch `phase-6-web-structure`

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
+from functools import lru_cache
 
 from .. import geo, store
 from ..contracts import JobRow
@@ -60,7 +62,8 @@ def travel_of(job: JobRow, settings: dict | None = None) -> dict:
         cached = _job_value(job, "travel_json") if same_row else store.get_job_travel(job_id, key)
         if cached:
             try:
-                found = json.loads(cached)
+                parsed = json.loads(cached)
+                found = parsed if isinstance(parsed, dict) else None
             except ValueError:
                 found = None
     if found is None:
@@ -68,6 +71,30 @@ def travel_of(job: JobRow, settings: dict | None = None) -> dict:
         if job_id is not None:
             store.set_job_travel(job_id, key, json.dumps(found, ensure_ascii=False))
     return geo.judge(found, settings)
+
+
+def batch_travel() -> Callable[[JobRow], dict]:
+    """Reuse identical estimates only within this account and home snapshot."""
+    settings = geo.home()
+    home_key = _home_key(settings)
+
+    @lru_cache(maxsize=256)
+    def judge(raw: str) -> dict:
+        times = json.loads(raw)
+        if not isinstance(times, dict):
+            raise ValueError("Malformed travel cache")
+        return geo.judge(times, settings)
+
+    def travel(job: JobRow) -> dict:
+        raw = _job_value(job, "travel_json")
+        if raw and _job_value(job, "travel_key") == store.travel_key(home_key, job):
+            try:
+                return judge(raw)
+            except ValueError:
+                pass
+        return travel_of(job, settings)
+
+    return travel
 
 
 TRAVEL_CURRENT = "travel_current"
@@ -85,18 +112,44 @@ def refresh_travel(limit: int | None = None) -> int:
     marker = f"{home_key}|{store.catalogue_stamp()}"
     if store.meta_get(TRAVEL_CURRENT) == marker:
         return 0
-    missing = store.jobs_missing_travel(home_key, limit)
-    entries = {
-        job["id"]: (
-            store.travel_key(home_key, job),
-            json.dumps(_times(job, settings), ensure_ascii=False),
-        )
-        for job in missing
-    }
+    after, total = 0, 0
+    size = limit or WORKER_TRAVEL_BATCH
+    while True:
+        missing = (store.jobs_missing_travel(home_key, limit) if limit else
+                   store.jobs_missing_travel(home_key, size, after=after))
+        entries = {row["id"]: _entry(row, settings, home_key) for row in missing}
+        store.set_job_travels(entries)
+        total += len(entries)
+        if len(entries) < size:
+            store.meta_set(TRAVEL_CURRENT, marker)
+            break
+        if limit:
+            break
+        after = missing[-1]["id"]
+    return total
+
+
+WORKER_TRAVEL_BATCH = 512
+
+
+def _entry(row: JobRow, settings: dict, home_key: str) -> tuple[str, str]:
+    return store.travel_key(home_key, row), json.dumps(_times(row, settings), ensure_ascii=False)
+
+
+def prepare_travel(rows: list[JobRow]) -> list[JobRow]:
+    """Fill just the selected rows, once, without an extra database read per rule."""
+    settings = geo.home()
+    home_key = _home_key(settings)
+    entries = {}
+    ready = []
+    for row in rows:
+        if _job_value(row, "travel_json") and _job_value(row, "travel_key") == store.travel_key(home_key, row):
+            ready.append(row)
+        else:
+            key, value = entries[row["id"]] = _entry(row, settings, home_key)
+            ready.append({**row, "travel_key": key, "travel_json": value})
     store.set_job_travels(entries)
-    if not limit or len(missing) < limit:
-        store.meta_set(TRAVEL_CURRENT, marker)
-    return len(entries)
+    return ready
 
 
 def excluded_from_matching(job: JobRow) -> bool:

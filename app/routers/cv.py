@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
-from .. import application_plan, cv_ai, cv_model, cv_text
+from .. import application_plan, cv_ai, cv_model, cv_text, cv_uploads, document_contact
 from ..auth import require_user
+from ..web import templates
+from ..workspace_edits import editing
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
@@ -22,11 +24,17 @@ def _back(anchor: str = "", **params) -> RedirectResponse:
     return RedirectResponse(url=f"{HERE}{query}{'#' + anchor if anchor else ''}", status_code=303)
 
 
-def _cv() -> dict:
+def _cv(base: str = "") -> dict:
     data = cv_model.load()
     if data is None:
         raise HTTPException(status_code=409, detail="Er is nog geen cv.")
+    if base and base != cv_model.digest(data):
+        raise cv_model.StaleEdit
     return data
+
+
+async def edit_conflict(request: Request, exc: cv_model.StaleEdit) -> RedirectResponse:
+    return _back(probleem="Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
 
 
 def _anchor(data: dict, target: str) -> str:
@@ -41,25 +49,84 @@ def _anchor(data: dict, target: str) -> str:
 
 
 @router.post("/profile/cv/inlezen")
-async def read_in(bron: str = Form("tekst"), tekst: str = Form(""), bestand: UploadFile | None = File(None)):
-    if bron == "opnieuw" and cv_ai.text_waiting():  # after a failed reading: the same text again
-        return _back(probleem=cv_ai.request("import"))
+async def read_in(
+    request: Request,
+    bron: str = Form("tekst"),
+    tekst: str = Form(""),
+    bestand: UploadFile | None = File(None),
+    actie: str = Form("controle"),
+    contact_token: str = Form(""),
+    attempt: str = Form(""),
+    base: str = Form(""),
+):
+    session = request.state.auth_session_id
+    if actie == "annuleren":
+        cv_uploads.take_contact(contact_token, session)
+        return _back("inlezen")
+    if actie == "delen":
+        with editing():
+            return _submit_import(request, base, tekst, bron, contact_token, session, attempt)
+    if bron == "opnieuw":
+        with editing():
+            waiting = cv_ai.pending_import()
+            if not waiting or waiting.get("attempt", "") != attempt:
+                return _back("inlezen", probleem="Deze poging is al afgehandeld. Controleer je cv.")
+            if waiting.get("base") and waiting["base"] != cv_model.profile_digest():
+                return templates.TemplateResponse(request, "cv_preview.html", {
+                    "text": waiting["text"], "source": waiting.get("source", "tekst"),
+                    "base": cv_model.profile_digest(), "attempt": attempt or "legacy",
+                    "contact_token": cv_uploads.stage_contact(waiting.get("contact") or {}, session),
+                    "problem": "Je profiel is intussen gewijzigd. Controleer de bewaarde tekst opnieuw.",
+                })
+            return _back(probleem=cv_ai.request("import"))
     raw = await bestand.read(cv_text.MAX_BYTES + 1) if bestand and bestand.filename else b""
     if len(raw) > cv_text.MAX_BYTES:
         return _back("inlezen", probleem="Het bestand mag maximaal 5 MB zijn.")
     choice = "bestand" if raw else ("profiel" if bron == "profiel" else "tekst")
     try:
-        text = await run_in_threadpool(cv_ai.source_text, choice, tekst, raw, bestand.filename if bestand else "")
+        contact = {}
+        text = await run_in_threadpool(cv_ai.source_text, choice, tekst, raw, bestand.filename if bestand else "", contact=contact)
     except ValueError as exc:
         return _back("inlezen", probleem=str(exc))
-    return _back(probleem=cv_ai.request("import", text=text, source=choice))
+    return templates.TemplateResponse(
+        request, "cv_preview.html",
+        {"text": text, "source": choice, "base": cv_model.profile_digest(),
+         "contact_token": cv_uploads.stage_contact(contact, session)},
+    )
+
+
+def _submit_import(request, base, tekst, bron, contact_token, session, attempt):
+    if attempt:
+        waiting = cv_ai.pending_import()
+        if not waiting or (waiting.get("attempt") or "legacy") != attempt:
+            return _back("inlezen", probleem="Deze poging is al afgehandeld. Controleer je cv.")
+    if cv_ai.status().get("state") == "running":
+        return templates.TemplateResponse(request, "cv_preview.html", {
+            "text": tekst, "source": bron, "base": base, "contact_token": contact_token, "attempt": attempt,
+            "problem": "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw.",
+        })
+    if base != cv_model.profile_digest():
+        return _back("inlezen", probleem="Je profiel is intussen gewijzigd. Controleer je cv opnieuw.")
+    try:
+        text = cv_ai.source_text("controle", tekst)
+    except ValueError as exc:
+        return _back("inlezen", probleem=str(exc))
+    source = bron if bron in ("tekst", "bestand", "profiel") else "tekst"
+    return _back(probleem=cv_ai.request("import", text=text, source=source, contact=cv_uploads.take_contact(contact_token, session)))
 
 
 @router.post("/profile/cv/omzetting")
-def conversion(wat: str = Form(...)):
+@editing()
+def conversion(wat: str = Form(...), draft_key: str = Form("")):
     found = cv_ai.draft()
+    if draft_key and draft_key != cv_model.digest(found):
+        return _back(probleem="Het voorstel is intussen gewijzigd. Controleer het opnieuw.")
     if found and wat == "overnemen":
-        cv_model.save(found["data"], note="cv ingelezen")
+        if found.get("base") and found["base"] != cv_model.profile_digest():
+            cv_ai.discard_draft()
+            return _back(probleem="Je cv is intussen gewijzigd. Lees het opnieuw in.")
+        cv_model.save(found["data"], note="cv ingelezen", replacing=True)
+        document_contact.suggest(found.get("contact") or {})
         cv_ai.discard_draft()
         cv_ai.request("coach")  # the coach reads the new CV straight away
         return _back(opgeslagen="cv")
@@ -68,8 +135,8 @@ def conversion(wat: str = Form(...)):
 
 
 @router.post("/profile/cv/over-mij")
-def save_summary(tekst: str = Form("")):
-    data = _cv()
+def save_summary(tekst: str = Form(""), base: str = Form("")):
+    data = _cv(base)
     data["summary"] = tekst.replace("\r\n", "\n").strip()
     cv_model.save(data, note="cv: over mij")
     return _back("cv-summary", opgeslagen="deel")
@@ -83,8 +150,9 @@ def save_role(
     plaats: str = Form(""),
     periode: str = Form(""),
     punten: str = Form(""),
+    base: str = Form(""),
 ):
-    data = _cv()
+    data = _cv(base)
     if not functie.strip():
         return _back("cv-roles", probleem="Vul de functie in.")
     role = cv_model.find_role(data, id) if id else None
@@ -100,8 +168,8 @@ def save_role(
 
 
 @router.post("/profile/cv/functie/{role_id}/{actie}")
-def role_action(role_id: str, actie: str):
-    data = _cv()
+def role_action(role_id: str, actie: str, base: str = Form("")):
+    data = _cv(base)
     roles = data["roles"]
     index = next((i for i, role in enumerate(roles) if role["id"] == role_id), None)
     if index is None or actie not in ("verwijderen", "omhoog", "omlaag"):
@@ -117,8 +185,8 @@ def role_action(role_id: str, actie: str):
 
 
 @router.post("/profile/cv/opleiding")
-def save_education(tekst: str = Form("")):
-    data = _cv()
+def save_education(tekst: str = Form(""), base: str = Form("")):
+    data = _cv(base)
     education = []
     for line in cv_model.lines(tekst):
         parts = [part.strip() for part in line.split("|")]
@@ -129,10 +197,10 @@ def save_education(tekst: str = Form("")):
 
 
 @router.post("/profile/cv/lijst/{key}")
-def save_list(key: str, tekst: str = Form("")):
+def save_list(key: str, tekst: str = Form(""), base: str = Form("")):
     if key not in cv_model.LISTS:
         raise HTTPException(status_code=404, detail="unknown list")
-    data = _cv()
+    data = _cv(base)
     data[key] = cv_model.lines(tekst)
     cv_model.save(data, note=f"cv: {cv_model.LISTS[key].lower()}")
     return _back(f"cv-{key}", opgeslagen="deel")
@@ -148,6 +216,8 @@ def ask_coach():
 def act_on_note(note_id: str, actie: str = Form(...), antwoord: str = Form("")):
     data = _cv()
     found = cv_ai.notes()
+    if found.get("digest") and found["digest"] != cv_model.digest(data) and actie != "laat":
+        return _back(probleem="Je cv is gewijzigd. Vraag de coach opnieuw om advies.")
     note = next((item for item in found.get("notes", []) if item["id"] == note_id), None)
     if note is None:
         raise HTTPException(status_code=404, detail="unknown note")

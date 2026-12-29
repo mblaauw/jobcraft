@@ -160,6 +160,7 @@ def test_private_files_and_geo_cache_never_reuse_another_owner(isolated):
 
 
 def test_background_workers_capture_owner_without_cross_account_leak(isolated):
+    previous = tenancy.current()
     with tenancy.scope(A):
         worker_a = tenancy.capture(lambda: (tenancy.user_id(), store.meta_set("fixture", "A")))
     with tenancy.scope(B):
@@ -171,7 +172,7 @@ def test_background_workers_capture_owner_without_cross_account_leak(isolated):
         assert store.meta_get("fixture") == "A"
     with tenancy.scope(B):
         assert store.meta_get("fixture") == "B"
-    assert tenancy.current() is None
+    assert tenancy.current() is previous
 
 
 def test_migration_is_idempotent_and_keeps_legacy_state(isolated):
