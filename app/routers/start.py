@@ -28,7 +28,7 @@ from .. import (
     vacancy_text,
 )
 from ..auth import require_user
-from ..profile_sections import public_answer
+from ..profile_sections import left_out, public_answer
 from ..scoring import reasons
 from ..store.swipes import answer_swipe
 from ..submitted_form import SubmittedForm
@@ -326,6 +326,7 @@ def start_questions(request: Request):
         total=onboarding.MAX_QUESTIONS,
         waiting=status in ("queued", "running"),
         unavailable=status == "error",
+        aside=request.query_params.get("apart") == "1",
     )
 
 
@@ -348,12 +349,17 @@ def start_questions_answer(answer: str = Form(...), question_id: str = Form(""))
     if pending is None or not answer.strip() or question_id != pending.get("id", "legacy"):
         return RedirectResponse(url="/start/vragen", status_code=303)
     pending["answer"] = text
+    aside = left_out(answer)
+    if aside:  # Nothing typed is thrown away: the whole answer waits here for the private section.
+        kept = json.loads(store.meta_get("start_aside") or "[]")
+        kept.append(f"**{public_answer(pending['question'])}** {' '.join(answer.split())}")
+        store.meta_set("start_aside", json.dumps(kept, ensure_ascii=False))
     store.meta_set("start_questions", json.dumps(exchanges, ensure_ascii=False))
     profile.append_answer(public_answer(pending["question"]), text)
     if len(exchanges) >= onboarding.MAX_QUESTIONS:
         return _finish()
     paid_work.enqueue_question()
-    return RedirectResponse(url="/start/vragen", status_code=303)
+    return RedirectResponse(url="/start/vragen" + ("?apart=1" if aside else ""), status_code=303)
 
 
 @editing()
@@ -371,6 +377,10 @@ def _finish(assess: bool = True) -> RedirectResponse:
         )
     if not profile.profile_exists():
         profile.merge_sections({onboarding.ROLES_HEADING: "Staat nog open."})
+    aside = json.loads(store.meta_get("start_aside") or "[]")
+    if aside:
+        profile.add_private("### Apart gezet uit het gesprek\n" + "\n\n".join(aside))
+        store.meta_set("start_aside", "[]")
     if not store.meta_get("start_finished_at"):
         store.meta_set("start_finished_at", now_iso())
         store.count_event("profile_finished")
@@ -378,7 +388,7 @@ def _finish(assess: bool = True) -> RedirectResponse:
     store.meta_set("start_swipe", "[]")
     if assess:
         _assess_soon()
-    return RedirectResponse(url="/jobs?welkom=1", status_code=303)
+    return RedirectResponse(url="/jobs?welkom=1" + ("&apart=1" if aside else ""), status_code=303)
 
 
 @router.post("/start/klaar")

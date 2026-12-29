@@ -619,6 +619,27 @@ def test_stale_answers_do_not_pay_for_another_question_or_disclose_private_text(
         assert "GEHEIM" not in onboarding.question_prompt([{"question": "Wat?", "answer": first["answer"]}])
 
 
+def test_text_cut_from_an_answer_is_kept_under_private_and_reaches_no_prompt(flow, monkeypatch):
+    manager = FakeManager()
+    monkeypatch.setattr(runtime, "manager", manager)
+    owner = _begin_questions(flow)
+    first = _answer(flow, "Balans tussen werk en privé: BEWAARD1\n## Werkervaring\nBEWAARD2")
+    assert "apart gezet" in flow.post("/start/vragen/antwoord", data=first).text
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    flow.post("/start/vragen/antwoord", data=first)  # a stale repeat keeps nothing twice
+    assert "apart gezet" not in flow.post("/start/vragen/antwoord", data=_answer(flow, "Tien jaar roostermaker in C#")).text
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    last = _answer(flow, "lang " * 600 + "BEWAARD3")  # too long for the public part, and the answer that finishes
+    assert "onder Privé" in flow.post("/start/vragen/antwoord", data=last).text
+    assert "onder Privé" not in flow.post("/start/klaar").text  # and a second finish adds nothing
+    with tenancy.scope({"id": owner}):
+        whole, shown = profile.read_profile(), profile.read_public_excerpt()
+        assert whole.count("BEWAARD1") == whole.count("BEWAARD2") == whole.count("BEWAARD3") == whole.count("roostermaker in C#") == 1
+        assert "GEHEIM_MEDISCH" in whole and "Balans tussen werk en" in shown and "roostermaker" in shown
+        prompts = "".join(manager.prompts) + profile.build_consolidation_prompt() + profile.read_answer_log()
+        assert not any(word in shown + prompts for word in ("BEWAARD", "GEHEIM"))
+
+
 @pytest.mark.parametrize("modes", [["fiets", "ov"], ["ov"]])
 def test_quick_start_preserves_individual_limits_during_preview_and_save(flow, monkeypatch, modes):
     home = onboarding.proposed_home("Amsterdam", 5, ["fiets", "ov"])

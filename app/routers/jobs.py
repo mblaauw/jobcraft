@@ -226,6 +226,7 @@ def jobs_page(
             "queue": ranking.queue_depth(digest, compute=False),
             "return_to": return_to,
             "welcome": request.query_params.get("welkom") == "1",
+            "aside": request.query_params.get("apart") == "1",
             "new_match_total": notifications.badge_count(),
         },
     )

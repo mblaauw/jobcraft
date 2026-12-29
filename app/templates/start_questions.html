@@ -10,6 +10,7 @@
   <p class="lede">Overslaan mag altijd. AI gebruikt je antwoorden voor de volgende vraag. Deel alleen wat je daarvoor wilt gebruiken. Je antwoorden komen in je profiel en helpen vacatures te beoordelen, ook met AI. Je kunt ze daar aanpassen. Ze komen niet in je cv of brieven.</p>
 </div></div>
 {% if unavailable %}<p class="banner" role="status">{{ ui.icon('clock') }}<span>De vragen zijn nu niet beschikbaar. Je kunt gewoon verder; dit gesprek kan later ook.</span></p>{% endif %}
+{% if aside %}<p class="banner" role="status">{{ ui.icon('lock') }}<span>Je antwoord is geheel of voor een deel apart gezet, omdat een deel privé lijkt of omdat het antwoord erg lang is. AI krijgt dat niet te zien. Na het gesprek staat je hele antwoord onder Privé in je profiel. Daar kun je het aanpassen.</span></p>{% endif %}
 <section class="panel form-stack">
   {% if pending %}
   <p class="start-question">{{ pending.question }}</p>
