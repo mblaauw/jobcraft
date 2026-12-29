@@ -76,17 +76,26 @@ def _public_heading(name: str) -> bool:
     return name.strip(" :#*").casefold() in _PUBLIC
 
 
-def _mark_visibility(sections: list[dict]) -> None:
-    """Keep ambiguous siblings private, including during local edits and restoration."""
-    hidden = 0
+def _mark_visibility(sections: list[dict]) -> list[str]:
+    """Keep ambiguous siblings private, including during local edits and restoration.
+
+    Returns, for each section, the line in an earlier section that keeps it private; empty
+    when it is public or its own heading says so."""
+    hidden, cause, causes = 0, "", []
     for part in sections:
-        if is_hidden_heading(part["heading"]):
+        own = is_hidden_heading(part["heading"])
+        if own:
+            cause = cause if hidden and part["level"] > hidden else ""
             hidden = min(hidden or 6, part["level"])
         elif hidden and part["level"] <= hidden and _public_heading(part["heading"]):
             hidden = 0
         part["private"] = bool(hidden)
-        if not hidden and any(not _SUBHEADING.match(line) and is_hidden_heading(line) for line in part["text"].splitlines()):
-            hidden = part["level"]
+        causes.append(cause if hidden and not own else "")
+        label = "" if hidden else next(
+            (line for line in part["text"].splitlines() if not _SUBHEADING.match(line) and is_hidden_heading(line)), "")
+        if label:
+            hidden, cause = part["level"], label
+    return causes
 
 
 def public_answer(text: str) -> str:
@@ -130,6 +139,20 @@ def partition_body(body: str, *, conversation: bool = False) -> tuple[str, str]:
                 hidden_level = 1
         (private if hidden_level else kept).append(line)
     return "\n".join(kept).strip(), "\n".join(private).strip()
+
+
+def unread(markdown: str) -> list[dict]:
+    """For the person's own page, never for a prompt: each section AI does not read in full,
+    with the text where reading stops or the earlier line that keeps the whole section apart."""
+    sections, found = split_sections(markdown), []
+    for part, cause in zip(sections, _mark_visibility(sections), strict=True):
+        if not part["private"]:
+            rest = partition_body(part["text"], conversation=part["heading"].casefold() == ANSWERS_HEADING.casefold())[1]
+            cause = rest.splitlines()[0] if rest else ""
+        if cause.strip():
+            line = re.sub(r"^\s*(?:#{1,6}|[-*•])\s+", "", cause).strip()
+            found.append({"heading": part["heading"] or "Inleiding", "whole": part["private"], "line": line})
+    return found
 
 
 def _shortened(chunk: str, room: int) -> str:
