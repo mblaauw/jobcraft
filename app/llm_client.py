@@ -9,7 +9,7 @@ import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -25,21 +25,6 @@ log = logging.getLogger("jobcraft.llm")
 REASONING_EFFORTS = ("low", "medium", "high")
 REASONING_OFF = "off"
 RETRY_CAP_SECONDS = 30
-
-
-def _retry_delay(header: str, attempt: int) -> float:
-    """Retry-After can be a duration or an HTTP date. Bound the total, including jitter."""
-    fallback = 2 ** min(attempt, 5)
-    try:
-        seconds = float(header)
-    except ValueError:
-        try:
-            seconds = (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds()
-        except (TypeError, ValueError, OverflowError):
-            seconds = fallback
-    if not math.isfinite(seconds):
-        seconds = fallback
-    return min(RETRY_CAP_SECONDS, max(0, seconds) + random.uniform(0, 0.25))
 
 
 def reasoning_body(reasoning: str | None) -> dict[str, Any]:
@@ -78,6 +63,25 @@ class Completion:
     usage: dict[str, Any]
     model: str
     parsed: Any | None = None
+
+
+def _retry_delay(header: str | None, attempt: int) -> float:
+    delay = 2 ** min(attempt, 5)
+    if header:
+        try:
+            seconds = float(header)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(header)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                delay = max(0, when.timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass  # Keep exponential backoff for malformed dates.
+        else:
+            if math.isfinite(seconds) and seconds >= 0:
+                delay = seconds
+    return min(RETRY_CAP_SECONDS, delay + random.uniform(0, 0.25))
 
 
 class OpenAICompatClient:
@@ -224,7 +228,7 @@ class OpenAICompatClient:
                 if response.status_code == 429:
                     last_error = LLMRateLimited("LLM-provider rate limit")
                     if attempt < self.max_retries:
-                        time.sleep(_retry_delay(response.headers.get("retry-after", ""), attempt))
+                        time.sleep(_retry_delay(response.headers.get("retry-after"), attempt))
                         continue
                     raise last_error
                 if response.status_code >= 500:
@@ -253,14 +257,13 @@ class OpenAICompatClient:
                         # Half an answer: asking again would buy the same half twice more.
                         raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
                     message = choices[0].get("message")
-                    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+                    if message is not None and not isinstance(message, dict):
                         raise LLMError("LLM response has no text message")
-                    text = message["content"]
-                    return Completion(
-                        text=text,
-                        usage=usage,
-                        model=body["model"],
-                    )
+                    text = message.get("content") if message else None
+                    if not isinstance(text, str | None):
+                        raise LLMError("LLM response has no text")
+                    # An empty answer is a verdict failure, unlike a malformed provider envelope.
+                    return Completion(text=text or "", usage=usage, model=body["model"])
             if attempt < self.max_retries:
                 time.sleep(_retry_delay("", attempt))
         raise LLMError(str(last_error or "LLM request failed"))

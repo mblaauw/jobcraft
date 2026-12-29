@@ -103,6 +103,45 @@ def test_stream_complete_yields_tokens_and_usage():
     assert "include_usage" in seen["body"]
 
 
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("3600", 30),
+        ("Thu, 01 Jan 1970 00:00:10 GMT", 10.1),
+        ("bad", 1.1),
+        ("NaN", 1.1),
+        ("-1", 1.1),
+    ],
+)
+def test_retry_after(monkeypatch, header, expected):
+    delays = []
+    monkeypatch.setattr("app.llm_client.time.time", lambda: 0)
+    monkeypatch.setattr("app.llm_client.time.sleep", delays.append)
+    monkeypatch.setattr("app.llm_client.random.uniform", lambda a, b: 0.1)
+    responses = iter(
+        [
+            httpx.Response(429, headers={"retry-after": header}),
+            httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}),
+        ]
+    )
+    assert _client(lambda request: next(responses), retries=1).complete([]).text == "ok"
+    assert delays == [expected]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html>",
+        "[]",
+        '{"choices":[null]}',
+        '{"choices":[{"message":{"content":[]}}]}',
+    ],
+)
+def test_invalid_provider_response(body):
+    with pytest.raises(LLMError):
+        _client(lambda request: httpx.Response(200, text=body)).complete([])
+
+
 @pytest.mark.parametrize("header", ["Wed, 21 Oct 2026 07:28:00 GMT", "86400", "nan"])
 def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypatch):
     waits = []
@@ -117,6 +156,13 @@ def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypat
 
     assert _client(handler, retries=1).complete([{"role": "user", "content": "Hoi"}]).text == "ok"
     assert waits and max(waits) <= 31
+
+
+@pytest.mark.parametrize("choice", [{"message": {"content": None}}, {"message": None}, {}])
+def test_an_answer_without_text_is_empty_not_a_client_error(choice):
+    # Paid and unreadable: the match round sets that vacancy aside rather than buying it every round.
+    empty = {"choices": [choice], "usage": {}}
+    assert _client(lambda request: httpx.Response(200, json=empty)).complete([{"role": "user", "content": "x"}]).text == ""
 
 
 def test_an_answer_that_is_not_json_is_a_client_error():
@@ -140,8 +186,9 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
     assert len(seen) == 1
 
 
-def test_a_cut_off_answer_is_one_failure_not_three_purchases():
-    cut = {"choices": [{"message": {"content": '{"a": "half'}, "finish_reason": "length"}], "usage": {}}
+@pytest.mark.parametrize("message", [{"content": '{"a": "half'}, None])
+def test_a_cut_off_answer_is_one_failure_not_three_purchases(message):
+    cut = {"choices": [{"message": message, "finish_reason": "length"}], "usage": {}}
     calls = []
     client = _client(lambda request: calls.append(1) or httpx.Response(200, json=cut))
     with pytest.raises(LLMSchemaError, match="paste niet"):

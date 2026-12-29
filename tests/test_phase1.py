@@ -7,6 +7,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app import docs, matching, profile, ranking, sources, store, systemone, tenancy
 
 
@@ -245,3 +247,28 @@ def test_account_source_preferences_filter_jobs_and_matching():
     assert store.list_jobs_for_matching(50) == []
     store.set_user_source("fixture", True)
     assert any(row["id"] == job_id for row in store.list_jobs(50))
+
+
+@pytest.mark.parametrize("unreadable", ["{}", "cut off"])
+def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch, unreadable):
+    from app.llm_client import LLMError, LLMSchemaError
+
+    job_id = add_job(1, "Amsterdam", "2026-10-01T10:00:00")
+    monkeypatch.setattr(systemone, "enabled", lambda: False)
+    monkeypatch.setattr(
+        matching.ranking, "escalation_candidates", lambda *args, **kwargs: [store.get_job(job_id)]
+    )
+    monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
+    last = LLMSchemaError("paste niet") if unreadable == "cut off" else unreadable
+    outcomes = iter([LLMError("429"), LLMError("invalid response"), ValueError(), last])
+
+    class Fake:
+        def generate(self, *args, **kwargs):
+            result = next(outcomes)
+            if isinstance(result, Exception):
+                raise result
+            return result, {}
+
+    for expected in (set(), set(), set(), {job_id}):
+        assert matching.match_jobs(Fake(), limit=1)["failed"] == 1
+        assert matching._failed_today() == expected

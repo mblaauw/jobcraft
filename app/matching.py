@@ -37,6 +37,10 @@ from .util import now_local, parse_json_object
 PROFILE_PROMPT_LIMIT = 4000
 
 
+class InvalidVerdict(ValueError):
+    """The matcher returned an answer that does not fit the verdict schema."""
+
+
 def _parse_verdict(text: str) -> dict:
     data = parse_json_object(text)
     score = data.get("score")
@@ -205,19 +209,13 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
     record_result(usage, "matching", "matcher")
     try:
         verdict = _parse_verdict(text)
-    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-        raise LLMSchemaError("Het oordeel bij de vacature is niet leesbaar.", usage) from exc
-    reason = json.dumps(
-        {
-            "why": verdict["why"],
-            "concerns": verdict["concerns"],
-            "questions_for_employer": verdict["questions_for_employer"],
-            "rule_score": round(base, 1),
-            "rule_notes": notes,
-            "signals": ranking.signals_of(job),
-        },
-        ensure_ascii=False,
-    )
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        raise InvalidVerdict("Invalid matcher verdict") from exc
+    reason = json.dumps({
+        "why": verdict["why"], "concerns": verdict["concerns"],
+        "questions_for_employer": verdict["questions_for_employer"],
+        "rule_score": round(base, 1), "rule_notes": notes, "signals": ranking.signals_of(job),
+    }, ensure_ascii=False)
     store.update_job_match(job["id"], float(verdict["score"]), reason, digest)
     return float(verdict["score"])
 
@@ -294,7 +292,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
-            if isinstance(exc, LLMSchemaError):
+            if isinstance(exc, LLMSchemaError | InvalidVerdict):
                 # An answer that cannot be read is this vacancy's problem. An expired key, a
                 # rate limit or a timeout is not: those vacancies must be tried again at once.
                 failed_today.add(job["id"])
