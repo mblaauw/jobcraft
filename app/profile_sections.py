@@ -57,30 +57,10 @@ _PRIVATE = re.compile(
 )
 
 
-# Hiding stays the rule. These are the known ordinary uses of a private word: "werk en privé" where
-# the clause ends there, an employer, and job titles. Anything else is still treated as private.
-_ORDINARY = re.compile(
-    r"(?<![a-z])(?:werk|zakelijk)\s*(?:en|&|/|-)\s*priv[ée](?:\s*-?\s*balans(?![a-z])|(?=\s*(?:[,.;!?)]|$)))|"
-    r"postcode\s*-?\s*loterij|"
-    r"priv[ée]-?(?:chauffeur|detective|lera(?:ar|res)|docent|bankier|sector|kok|chef)(?:s|en)?(?![a-z])", re.IGNORECASE,
-)
-
-
-def _private(text: str) -> re.Match | None:
-    """The first private word in the text that is not part of an ordinary phrase."""
-    ordinary = [found.span() for found in _ORDINARY.finditer(text)]
-    for found in _PRIVATE.finditer(text):
-        if not any(start <= found.start() < end for start, end in ordinary):
-            return found
-    return None
-
-
 def is_hidden_heading(heading: str) -> bool:
     """Treat a private label in any flattened Word table cell as applying to the row."""
     plain = unicodedata.normalize("NFKD", heading or "").encode("ascii", "ignore").decode().casefold()
-    cells = [re.sub(r"^[^a-z]+", "", cell) for cell in plain.split("|")]
-    # After an ordinary opening ("Postcode Loterij, …") a later private word still makes the cell a label.
-    return any(_PRIVATE.match(cell) and _private(cell) for cell in cells)
+    return any(_PRIVATE.match(re.sub(r"^[^a-z]+", "", cell)) for cell in plain.split("|"))
 
 
 # An unrecognised sibling ("Schulden", for example) does not end a private block.
@@ -111,9 +91,7 @@ def _mark_visibility(sections: list[dict]) -> None:
 
 def public_answer(text: str) -> str:
     """Project each answer before adding a prompt label or flattening Markdown."""
-    safe = unicodedata.normalize("NFC", text)
-    marker = _private(safe)
-    safe = safe[:marker.start()] if marker else safe
+    safe = _PRIVATE.split(unicodedata.normalize("NFC", text), maxsplit=1)[0]
     return " ".join(public_excerpt(safe.rstrip(" #*"), 2000).split())
 
 
@@ -135,7 +113,7 @@ def partition_body(body: str, *, conversation: bool = False) -> tuple[str, str]:
         if found and not hidden_level and is_hidden_heading(found.group(2)):
             hidden_level = len(found.group(1))
         if not hidden_level and (conversation or line.startswith("**Antwoord:**") or "##" in line):
-            marker = _private(line)
+            marker = _PRIVATE.search(line)
             if marker:
                 kept.append(line[:marker.start()])
                 line = line[marker.start():]

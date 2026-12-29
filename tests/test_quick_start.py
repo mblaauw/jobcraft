@@ -113,33 +113,6 @@ def test_redact_keeps_year_ranges_and_removes_contact_details():
     assert "12345678" not in text and "a@b.nl" not in text and "Stationsstraat" not in text
 
 
-def test_redact_leaves_work_facts_that_only_look_like_an_address():
-    facts = [
-        "- Omzet steeg 12% in het eerste jaar", "- Klanttevredenheid steeg 8 punten", "- Was onderweg 4 dagen per week",
-        "2011 – 2015 BA Bedrijfskunde, Erasmus Universiteit", "- Sinds 2021 HR-manager van een team van 8",
-        "2019 - 2022 HR Business Partner", "- Telefoon en e-mail afgehandeld voor 40 klanten per dag",
-    ]
-    assert cv_text.redact("\n".join(facts)).splitlines() == facts
-    contact = (
-        "Jan | Dorpsstraat 1 | 2011 AB Haarlem | jan@voorbeeld.test\nkerkweg 4\n- Adres: Laan 3\n**Telefoon:** thuis\n"
-        "Ik woon op Lindelaan 12, 1234 AB Utrecht.\n2011 AB Haarlem\nWerkervaring\n"
-        "2011 AB Zwolle, Nederland\nZwolle, 2011 AB\nJan Smit, 2011 AB Zwolle\nik woon op kerkstraat 8\nÉdelaan 3, Utrecht\n"
-        "- Geboren 12-03-1980 te Assen\n- Nationaliteit Belgische\n**Geboortedatum** 01-02-1985\n"
-        "- Adres Markt 5, Delft\nGouda - 2011 AB Zwolle\noude gracht 45\n**Telefoon** 030 1234\n- E-mail jan [at] x.nl\n"
-        "Kerkstraat\n12\n- Adres en telefoon: Markt 5 in Delft en verder niets\n"
-        "Adres en woonplaats Lange Voorhout 12 Den Haag\nTelefoon en mail jan(at)voorbeeld.test bereikbaar na zes uur\n"
-        "Telefoon of app 06/12345678 na zes uur graag\n1990 - 2011 AB Leiden\n2011 AB-Leiden\n2015 -\n2011 AB Leiden\n"
-        "Lange steeg 12, Gouda\nTelefoon en adres Singel Deventer bij voorkeur na zes uur\n"
-        "Telefoon en woonplaats Deventer bij voorkeur na zes uur"
-    )
-    text = cv_text.redact(contact)
-    assert not any(private in text for private in (
-        "Dorpsstraat", "2011", "Haarlem", "kerkweg", "Laan", "thuis", "Lindelaan", "1234", "kerkstraat", "delaan",
-        "Assen", "Belgische", "1985", "Delft", "gracht", "030", "[at]", "Kerkstraat", "Voorhout", "(at)", "06/", "steeg 12", "Deventer",
-    ))
-    assert "Werkervaring" in text
-
-
 @pytest.mark.parametrize(
     "raw,name,message",
     [

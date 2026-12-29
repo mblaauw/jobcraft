@@ -225,44 +225,11 @@ def header_names(text: str) -> list[str]:
     return [name] if name else []
 
 
-# Removing stays the rule. The functions below keep the known shapes of ordinary work text.
-_JOINED = re.compile(r"^[ \t#*•\-]*(?:telefoon|phone|e-?mail)-?\s+(?:en|of|and|or)\s", re.I)
-# An address or number however it is written, or a second label that names where someone lives.
-_REACHABLE = re.compile(r"@|[(\[]at[)\]]|(?<!\d)[0+]\d|adres|address|woonplaats|postcode|postbus", re.I)
-_DEGREES = ("BA", "MA", "HR", "IT", "PR", "QA", "UX", "AI", "BI", "AD")
-
-
-def _identity(found: re.Match) -> str:
-    """Work, as in "- Telefoon en e-mail afgehandeld voor 40 klanten": joined words, no colon, no contact detail."""
-    line = found.group(0)
-    work = (
-        _JOINED.match(line) and ":" not in line and len(re.findall(r"[^\W\d_]{2,}", line)) >= 5
-        and not any(pattern.search(line) for pattern in (_REACHABLE, _URL, _PHONE, _POSTCODE, _STREET))
-    )
-    return line if work else ""
-
-
-def _postcode(found: re.Match) -> str:
-    """A year with two capitals is also the shape of a postcode. It stays as a degree or department
-    at the end of a period ("2011 – 2015 BA Bedrijfskunde") or joined to a word ("2021 HR-manager")."""
-    before, after = found.string[:found.start()], found.string[found.end():]
-    year = re.match(r"(?:19|20)\d\d\s?([A-Z]{2})", found.group(0))
-    period = year and year[1] in _DEGREES and re.search(r"(?:19|20)\d\d[ \t]*(?:[-–—/]|t/m|tot)[ \t]*$", before)
-    return found.group(0) if year and (period or re.match(r"-[a-z]", after)) else ""
-
-
-def _street(found: re.Match) -> str:
-    """The verb in "omzet steeg 12%" and "onderweg 4 dagen" is no street: a measure follows the number."""
-    after = found.string[found.end():]
-    verb = found.group(0).split()[0] in ("steeg", "onderweg") and re.match(r"\s*(?:%|procent|punt|keer|dag|uur|we[ek]k|maand)", after)
-    return found.group(0) if verb else ""
-
-
 def redact(text: str, names: list[str] | None = None) -> str:
     """Remove contact and identity details; deliberately errs on the side of removing."""
-    text = _IDENTITY_LINE.sub(_identity, text)
-    for pattern, kept in ((_EMAIL, ""), (_URL, ""), (_POSTCODE, _postcode), (_STREET, _street)):
-        text = pattern.sub(kept, text)
+    text = _IDENTITY_LINE.sub("", text)
+    for pattern in (_EMAIL, _URL, _POSTCODE, _STREET):
+        text = pattern.sub("", text)
     text = _PHONE.sub(lambda match: "" if not _YEAR_RANGE.search(match.group(0)) else match.group(0), text)
     for name in names or []:
         text = re.sub(re.escape(name), "", text, flags=re.I)

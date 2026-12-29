@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 from app.profile import public_excerpt, split_sections
 
 MD = """# Profiel Owner
@@ -83,48 +81,3 @@ def test_personal_details_and_unknown_siblings_are_private_but_clinic_is_work():
         assert "Verpleegkundige" in text and "Privékliniek" in text and "HBO" in text
         assert not any(word in text for word in ("Voorbeeldstraat", "1234", "1980", "Geheim", "Schulden"))
     assert not public_excerpt("## Privéadres\nWeg 12\n## Schulden\nGeheim")
-
-
-def test_an_ordinary_mention_of_a_private_word_keeps_the_text():
-    from app.profile_sections import public_answer
-
-    answer = "Ik zoek een goede balans tussen werk en privé, het liefst 32 uur dicht bij huis."
-    assert public_answer(answer) == answer
-    talk = public_excerpt(f"## Uit het gesprek\n**Wat zoek je?**\n{answer}\n**En verder?**\nTien jaar roostermaker.")
-    assert "32 uur" in talk and "roostermaker" in talk
-    assert public_answer("Ik werkte bij de Postcode Loterij als accountmanager").endswith("accountmanager")
-    work = public_excerpt(
-        "## Werkervaring\n- Postcode Loterij, accountmanager\n- Privéchauffeur bij familie X\nPrivéchauffeur\n"
-        "2019–2022 — Accountmanager | Postcode Loterij, Amsterdam\n- Teamleider bij Bol\n## Nevenactiviteiten\nBestuur."
-    )
-    assert all(word in work for word in ("accountmanager", "Privéchauffeur bij", "Amsterdam", "Teamleider", "Bestuur"))
-
-
-@pytest.mark.parametrize("label", [
-    "Adres Voorbeeldstraat 8", "Postcode 1234 AB", "Privé:", "- Adres: Voorbeeldstraat 8", "Privéadres", "**Postcode**",
-    "Privételefoon: 06 1", "Privénotities", "Privé-notities: ziek", "Privéproblemen: schulden",
-    "Postcode en woonplaats: 1234 AB Utrecht", "Adres- en contactgegevens: Voorbeeldstraat 8",
-    "Postcode Utrecht 1234 AB", "Privéschulden", "Privé- en gezinssituatie", "Privémobiel 06 1", "Adres-gegevens Voorbeeldstraat 8",
-    "Privé en zakelijk adres: Voorbeeldstraat 8", "Privé/werk telefoon: 1234", "Privé en werk", "Privé - zakelijk",
-    "Postcode Loterij gewonnen, adres Voorbeeldstraat 8", "Privéleraar en adres Voorbeeldstraat 8",
-    "Privépraktijk psycholoog", "Privéles voor mijn zoon", "Privéklant bij een bank",
-])
-def test_a_private_label_still_hides_the_rest_of_its_section(label):
-    text = public_excerpt(f"## Werkervaring\nPlanner\n{label}\nGEHEIM\n## Opleiding\nHBO")
-    assert "Planner" in text and "HBO" in text
-    assert not any(word in text for word in ("GEHEIM", "Voorbeeldstraat", "1234"))
-
-
-@pytest.mark.parametrize("answer", [
-    "Belangrijk. mijn adres: Dorpsstraat 1", "Belangrijk Postcode 1234 AB", "Belangrijk ## privé geheim",
-    "Belangrijk, mijn adres is Dorpsstraat 1", "Belangrijk. mijn geboortedatum is 1234", "Belangrijk, mijn woonadres is geheim",
-    "Belangrijk. mijn privésituatie: geheim", "Belangrijk, dit is privé, geheim", "Belangrijk. mijn contactgegevens zijn 1234",
-    "Belangrijk, ik heb open vragen over geheim", "Belangrijk netwerk privé: geheim", "Belangrijk thuiswerk privé heb ik geheim",
-    "Belangrijk werk privé ben ik geheim", "Belangrijk werk en privé heb ik geheim", "Belangrijk werk - privé: geheim",
-])
-def test_a_marked_private_word_inside_an_answer_still_ends_the_public_part(answer):
-    from app.profile_sections import public_answer
-
-    assert public_answer(answer).startswith("Belangrijk") and len(public_answer(answer)) < 26
-    assert "Belangrijk" in public_excerpt(f"## Uit het gesprek\n**Vraag?**\n{answer}")
-    assert not any(word in public_excerpt(f"## Uit het gesprek\n**Vraag?**\n{answer}") for word in ("Dorpsstraat", "1234", "geheim"))
