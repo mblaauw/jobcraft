@@ -50,7 +50,7 @@ from .ingestion import (
     touch_recent_detail as touch_recent_detail,
 )
 from .job_events import list_job_events, record_job_event, record_routes, status_funnel  # noqa: F401
-from .job_facts import delete_job_facts, get_job_facts, load_job_facts, save_job_facts  # noqa: F401
+from .job_facts import get_job_facts, load_job_facts, save_job_facts  # noqa: F401
 from .job_list_filters import full_text_share_by_source  # noqa: F401
 from .job_state import (  # noqa: F401
     _set_job_state,
@@ -113,15 +113,6 @@ from .schema import (  # noqa: F401
     _search_text,
     init_db,
     migrate,
-)
-from .sessions import (  # noqa: F401
-    add_message,
-    add_session_usage,
-    create_session,
-    get_session,
-    list_messages,
-    list_sessions,
-    update_session,
 )
 from .sources import (  # noqa: F401
     list_sources,

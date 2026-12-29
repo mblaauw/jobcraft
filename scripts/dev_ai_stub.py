@@ -3,14 +3,15 @@
 For design work on a synthetic demo only: it answers with filler, never real advice.
 It speaks the two contracts the app calls:
   * OpenAI-compatible: GET /v1/models, POST /v1/chat/completions (plain and streamed);
-    a request with a JSON schema gets the smallest answer that fits the schema; one
-    without (the vacancy insights) gets plain text and so shows its error state
+    document tasks receive structured samples. Vacancy insights receive the JSON
+    requested by the preparation and comparison prompts.
   * Runware System One: POST /v1/decisions
 Each request first reads control.json beside --dir, so the delay and mode change while
 it runs: {"delay": 20, "mode": "ok" | "fail" | "slow-stream"}.
 
     uv run python scripts/dev_ai_stub.py --dir /tmp/ai-stub          # port 8099
     LLM_BASE_URL=http://127.0.0.1:8099/v1 LLM_API_KEY=stub \
+    LLM_MAX_CALL_USD=0 LLM_MAX_CALL_TOKENS=32768 SYSTEMONE_MAX_CALL_USD=0 \
     RUNWARE_API_KEY=stub SYSTEMONE_URL=http://127.0.0.1:8099/v1/decisions ...
     (from a container on Docker Desktop or OrbStack: host.docker.internal instead of
     127.0.0.1; on Linux Docker it listens on loopback only, so run the app on the host)
@@ -24,7 +25,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(".")
-TEXT = "Voorbeeldtekst van de lokale stand-in. Deze zin is alleen bedoeld om het scherm te vullen."
+TEXT = "Voorbeeldtekst van de lokale demo."
+# The application deliberately removes string bounds from provider schemas.
+# Keep general examples short and give the longer CV introduction its own text.
+SAMPLES = {
+    "period": "2021 – heden",
+    "profile": "Ik maak de planning voor mijn team en stem de bezetting af met de teamleider.",
+    "headline": "Planner in de voorbeeldorganisatie",
+    "salutation": "Beste sollicitatiecommissie,",
+}
 
 
 def control() -> dict:
@@ -56,12 +65,21 @@ def fill(schema: dict, root: dict, depth: int = 0):
         kind = next((k for k in kind if k != "null"), "null")
     if kind == "object" or "properties" in schema:
         props = schema.get("properties", {})
-        return {name: fill(sub, root, depth + 1) for name, sub in props.items()}
+        result = {name: fill(sub, root, depth + 1) for name, sub in props.items()}
+        for name, sample in SAMPLES.items():
+            field = props.get(name, {})
+            if field.get("type") == "string" and not field.get("enum") and "const" not in field:
+                result[name] = sample[:field.get("maxLength")]
+        return result
     if kind == "array":
         count = max(2, int(schema.get("minItems", 0)))
         if "maxItems" in schema:
             count = min(count, int(schema["maxItems"]))
-        return [fill(schema.get("items", {}), root, depth + 1) for _ in range(count)]
+        items = [fill(schema.get("items", {}), root, depth + 1) for _ in range(count)]
+        for index, item in enumerate(items, 1):
+            if isinstance(item, dict) and item.get("id") == TEXT:
+                item["id"] = f"item{index}"
+        return items
     if kind == "integer":
         return int(schema.get("minimum", 3)) if "minimum" in schema else 3
     if kind == "number":
@@ -71,6 +89,28 @@ def fill(schema: dict, root: dict, depth: int = 0):
     if kind == "null":
         return None
     return TEXT[: int(schema["maxLength"])] if "maxLength" in schema else TEXT
+
+
+def completion_text(body: dict) -> str:
+    schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema")
+    if schema:
+        return json.dumps(fill(schema, schema), ensure_ascii=False)
+    system = next((msg["content"] for msg in body.get("messages", []) if msg["role"] == "system"), "")
+    if '"ask_them"' in system:
+        return json.dumps({
+            "questions": [{"question": question, "angle": "Gebruik een voorbeeld uit je eigen werk."}
+                          for question in (
+                              "Hoe maak je een planning?", "Wat doe je bij een uitvaller?",
+                              "Hoe verdeel je het werk?", "Wat doe je bij tijdsdruk?",
+                              "Hoe geef je feedback?", "Hoe help je nieuwe collega's?",
+                          )],
+            "ask_them": ["Hoe groot is het team?", "Hoe ziet de eerste week eruit?", "Hoe meten jullie succes?"],
+        }, ensure_ascii=False)
+    if '"missing"' in system and '"have"' in system:
+        return json.dumps({"have": ["Een planning maken."], "missing": [
+            {"requirement": "Een team begeleiden", "how": "Beschrijf een moment waarop je iemand inwerkte."},
+        ]}, ensure_ascii=False)
+    return TEXT
 
 
 def answer(question: dict):
@@ -131,8 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if not self.path.endswith("/chat/completions"):
             return self._send(404, {"error": "not found"})
-        schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema")
-        text = json.dumps(fill(schema, schema), ensure_ascii=False) if schema else TEXT
+        text = completion_text(body)
         usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150, "cost": 0}
         if body.get("stream"):
             self.send_response(200)

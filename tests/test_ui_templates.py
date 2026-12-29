@@ -240,7 +240,7 @@ def test_status_tabs_show_counts_when_provided():
     tabs = {
         tab["data-status"]: tab.get_text(" ", strip=True) for tab in html.select(".status-tabs a")
     }
-    assert tabs[""] == "Alle 4"
+    assert tabs[""] == "Alle"
     assert tabs["saved"] == "Bewaard 2"
 
 

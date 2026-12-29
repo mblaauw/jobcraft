@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request
@@ -16,9 +15,11 @@ from fastapi.responses import (
 
 from .. import (
     ai_budget,
+    ai_log,
     applications,
     auth,
     config,
+    digest,
     judgements,
     profile,
     ranking,
@@ -30,6 +31,7 @@ from .. import (
     today,
 )
 from ..auth.users import _list_users
+from ..config import env
 from ..web import templates
 from ..web_helpers import refresh_travel_for_page
 
@@ -45,7 +47,7 @@ def dashboard(request: Request):
     """Today: what to do to get closer to an interview, what is new, and how the week goes."""
     if auth.require_user(request)["role"] == auth.ROLE_ADMIN:
         return RedirectResponse(url="/admin", status_code=303)
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         return RedirectResponse(url="/start", status_code=303)
     refresh_travel_for_page()  # the picks below hide what is too far, so their times must be current
     columns = applications.board()
@@ -76,7 +78,7 @@ def dashboard(request: Request):
 
 def _worker_state() -> dict:
     """In the combined role the worker runs inside this process, without its own heartbeat."""
-    if os.environ.get("APP_ROLE", "all") != "web":
+    if env("APP_ROLE") != "web":
         return {"separate": False}
     raw = store.meta_get("worker_heartbeat")
     try:
@@ -149,18 +151,24 @@ def _attention(health: dict, worker: dict, sources: list, gaps: list | None = No
             rounds = item["failures"]
             reason = (item.get("reason") or "").split(":")[0][:60]
             text = f"{names[source_id]}: {'laatste ronde mislukt' if rounds == 1 else f'{rounds} rondes achter elkaar mislukt'}"
-            items.append({"level": "warn", "text": text + (f", {reason}" if reason else ""), "href": "/sources", "label": "Bron"})
+            items.append({
+                "level": "warn", "text": text + ". Controleer de bron en probeer het opnieuw.",
+                "detail": reason, "href": "/sources", "label": "Bron",
+            })
         elif item.get("dropped"):
             items.append({"level": "info", "text": f"{names[source_id]}: veel minder gevonden dan normaal", "href": "/sources", "label": "Bron"})
     for failure in tasks.failure_kinds():
         label = TASK_LABELS.get(failure["kind"], failure["kind"])
         parts = []
         if failure["n"]:
-            parts.append(f"{label} mislukte {_times(failure['n'])}" + (f": {failure['error']}" if failure["error"] else ""))
+            parts.append(f"{label} mislukte {_times(failure['n'])}")
         if failure["interrupted"]:
             restarts = f"{_times(failure['interrupted'])} onderbroken door een herstart"
             parts.append(restarts if parts else f"{label} {restarts}")
-        items.append({"level": "warn", "text": ", ".join(parts), "href": "/admin/ai", "label": "AI"})
+        items.append({
+            "level": "warn", "text": ", ".join(parts) + ". Controleer de instellingen voordat je het opnieuw probeert.",
+            "detail": failure["error"] if failure["n"] else "", "href": "/admin/ai", "label": "AI",
+        })
     for row in store.failed_attempts(days=1):
         if row["n"] >= 5:
             items.append({"level": "warn", "text": f"{row['n']} mislukte inlogpogingen op {row['names']} namen vanaf {row['ip'] or 'onbekend adres'}", "href": "/users/activiteit", "label": "Inlogactiviteit"})
@@ -238,12 +246,12 @@ def admin_settings(request: Request):
             "schedule_enabled": scheduler.schedule_enabled(),
             "schedule_times": scheduler.schedule_times(),
             "schedule_last_fire": store.meta_get("scheduler_last_fire"),
-            "smtp": bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM")),
-            "digest_time": os.environ.get("DIGEST_TIME", "08:30"),
+            "smtp": digest.smtp_configured(),
+            "digest_time": env("DIGEST_TIME"),
             "token_limit": ai_budget.display_limits().tokens,
             "budget": ai_budget.display_limits().money / ai_budget.DENOMINATOR,
             "jev_limit": ai_budget.display_limits().decisions,
-            "ai_log_days": int(os.environ.get("AI_LOG_DAYS", "30") or 30),
+            "ai_log_days": ai_log._retention_days(),
             "auth_log_days": store.auth_events.retention_days(),
             "paths": {
                 "data": str(config.DATA_DIR),

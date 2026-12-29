@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -71,9 +71,12 @@ def board_update(
         raise HTTPException(status_code=400, detail="unknown status")
     if status != job["status"]:
         reminder = "active"  # The form shows the reminder for the stage we just left.
+    try:
+        applications.save_details(job_id, deadline, note, status, planned=planned, reminder=reminder)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     store.update_job_status(job_id, status)
-    applications.save_details(job_id, deadline, note, status, planned=planned, reminder=reminder)
-    return RedirectResponse(url="/sollicitaties", status_code=303)
+    return RedirectResponse(url=f"/sollicitaties?opgeslagen={job_id}#sollicitatie-{job_id}", status_code=303)
 
 
 # -------------------------------------------------------- one vacancy at a time
@@ -133,7 +136,7 @@ async def import_submit(request: Request):
             fields = await run_in_threadpool(job_import.fetch_page, url)
         except job_import.ImportBlocked as exc:
             return templates.TemplateResponse(
-                request, "job_import.html", {"error": str(exc), "url": url}, status_code=400
+                request, "job_import.html", {"error": str(exc), "url": url, "submitted": form}, status_code=400
             )
     job_id = job_import.add(fields, url)
     return RedirectResponse(url=f"/jobs/{job_id}", status_code=303)
@@ -149,18 +152,22 @@ def job_insight(job_id: int, kind: str, url: str = Form("", alias="next")):
         raise HTTPException(status_code=404, detail="unknown insight")
     job = _job_or_404(job_id)
     target = _jobs_return_target(url) if url else f"/jobs/{job_id}"
-    if not target.startswith(f"/jobs/{job_id}"):
-        target = f"/jobs/{job_id}"
+    parts = urlsplit(target)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k == "return_to"]
     if problem := insights.request(kind, job):
-        separator = "&" if "?" in target else "?"
-        target += f"{separator}inzicht_fout={problem}"
-    return RedirectResponse(url=f"{target}#inzicht", status_code=303)
+        query.append(("inzicht_fout", f"{problem}-{kind}"))
+    target = parts._replace(path=f"/jobs/{job_id}", query=urlencode(query), fragment="inzicht")
+    return RedirectResponse(url=target.geturl(), status_code=303)
 
 
 @router.post("/jobs/{job_id}/oordeel/dieper")
-def job_deeper_assessment(job_id: int):
-    """The person's own escalation: a full assessment, whatever the quick one said."""
-    job_verdict.deeper(_job_or_404(job_id))
+def job_deeper_assessment(job_id: int, retry: str = Form("")):
+    """A retry follows the original route. Only an explicit escalation asks for more."""
+    job = _job_or_404(job_id)
+    if retry:
+        job_verdict.retry(job, retry)
+    else:
+        job_verdict.deeper(job)
     return RedirectResponse(url=f"/jobs/{job_id}#detail-assessment", status_code=303)
 
 

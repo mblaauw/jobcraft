@@ -17,7 +17,6 @@ from app import (
     store,
     tasks,
     tenancy,
-    workspace,
 )
 from app.auth import security
 
@@ -34,7 +33,7 @@ def test_shared_work_cannot_read_or_change_original_account():
         assert store.meta_get("scan_status") == "done"
         for access in (
             tenancy.user_id, tenancy.display_name, config.workspace_dir, config.profile_dir,
-            config.jobs_dir, config.seed_dir, config.seed_files, workspace.current,
+            config.jobs_dir, config.seed_dir, config.seed_files,
             profile.read_profile, profile.ensure_dirs, store.usage_total,
             lambda: config.user_path(profile.PROFILE_FILE),
             lambda: store.meta_get("private"),
@@ -93,7 +92,6 @@ def test_startup_binds_only_original_workspace_initialization(monkeypatch):
     monkeypatch.setattr(runtime.sources, "ensure_sources_file", observe("sources"))
     monkeypatch.setattr(runtime.sources, "load_sources", lambda: [])
     monkeypatch.setattr(runtime.profile, "ensure_dirs", observe("profile"))
-    monkeypatch.setattr(runtime.interview_state, "ensure_state", observe("interview"))
     monkeypatch.setattr(runtime.docs, "ensure_templates", observe("templates"))
     monkeypatch.setattr(tasks, "start_workers", observe("worker"))
     monkeypatch.setattr(tasks, "stop_workers", observe("stop-worker"))
@@ -105,7 +103,7 @@ def test_startup_binds_only_original_workspace_initialization(monkeypatch):
             assert tenancy.current() is None
         assert tenancy.user_id() == MEMBER["id"]
     assert dict(calls) == {
-        "auth": None, "sources": None, "profile": tenancy.LEGACY_ID, "interview": tenancy.LEGACY_ID,
+        "auth": None, "sources": None, "profile": tenancy.LEGACY_ID,
         "templates": tenancy.LEGACY_ID, "worker": None, "scheduler": None,
         "stop-worker": None, "stop-scheduler": None,
     }

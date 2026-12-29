@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import json
-import os
 
-from . import feedback, geo, llm, profile, ranking, standards, store, systemone
+from . import (
+    decision_batch,
+    feedback,
+    geo,
+    llm,
+    profile,
+    ranking,
+    standards,
+    store,
+    systemone,
+    tasks,
+)
 from .ai_budget import BudgetExceeded, budget_reached, display_limits, record_result
+from .config import env
 from .llm_client import LLMSchemaError
-from .scoring import digests, eligibility
+from .scoring import digests
 
 # Bump when the matcher prompt or its instructions change: cached verdicts must
 # not survive a prompt change even when preferences and vacancy text are equal.
@@ -123,116 +134,10 @@ def _ranked_with_facts():
 
 
 def _system_one_round(preferences, feedback_data, digest_base, summary, incomplete=None) -> str:
-    """Spend one batch of the daily calls on the most promising jobs first.
-
-    Facts about a vacancy are asked once for all accounts and survive profile edits; the
-    personal fit is only asked for the jobs ranked highest for this account. Returns
-    "covered" when every job above the fit line has its answer, "spent" when the batch
-    ran out, "budget" for the shared cap and "failed" on repeated errors.
-    """
-    excerpt = profile.read_public_excerpt(4000)
-    questions = systemone.questions_for(preferences)
-    batch = int(os.environ.get("SYSTEMONE_BATCH", "40"))
-    calls_left = min(batch, _systemone_calls_left())
-    fit_top = int(os.environ.get("SYSTEMONE_FIT_TOP", "200"))
-    top_waiting = False
-
-    ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
-    signal_digest = systemone.signals_digest(excerpt, preferences=preferences, questions=questions)
-    consecutive_failures = 0
-    position = 0
-    for job, known in _ranked_with_facts():
-        if eligibility.conflicts(job, preferences) or ranking.excluded_from_matching(job):
-            continue
-        position += 1
-        key = systemone.job_signals_key(job, signal_digest)
-        fact_key = systemone.facts_key(job)
-        facts = known["answers"] if known and known.get("key") == fact_key else None
-        if incomplete and job["id"] in incomplete:
-            continue  # no second paid attempt within the same match run
-        if job["signals_key"] == key:
-            saved = ranking.signals_of(job) or {}
-            if facts is None:  # A combined answer from before facts were shared.
-                old = systemone.facts_from_signals(saved)
-                if old:
-                    store.save_job_facts(job["id"], fact_key, old)
-                    facts = old
-            if saved.get("fit") is not None:
-                continue
-        wants_fit = position <= fit_top
-        if facts is not None and not wants_fit and job["signals_key"] == f"facts:{fact_key}":
-            continue
-        needed = (facts is None) + (wants_fit and bool(calls_left))
-        if wants_fit and calls_left <= 0:
-            top_waiting = True  # the batch ran out above the fit line: another batch is worth it
-        if facts is None and calls_left <= 0:
-            continue
-        if wants_fit and calls_left <= 0 and ranking.signals_of(job):
-            # Out of calls: the last answer, fit included, is better than facts alone.
-            continue
-        try:
-            if facts is None:
-                if budget_reached(jev=True):
-                    summary["budget_reached"] = budget_reached()
-                    return "budget"
-                if not _systemone_calls_left():
-                    return "spent"
-                # Even a timeout or malformed response may already have cost money.
-                calls_left -= 1
-                facts = _ask_system_one(
-                    job, systemone.compose_facts_state(job), systemone.facts_questions()
-                )
-                store.save_job_facts(job["id"], fact_key, facts)
-            answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
-            new_key = f"facts:{fact_key}"
-            if wants_fit and calls_left > 0:
-                if budget_reached(jev=True):
-                    summary["budget_reached"] = budget_reached()
-                    return "budget"
-                if not _systemone_calls_left():
-                    return "spent"
-                calls_left -= 1
-                answers.update(
-                    _ask_system_one(
-                        job,
-                        systemone.compose_state(job, excerpt, preferences=preferences),
-                        systemone.personal_questions(questions),
-                    )
-                )
-                new_key = key
-            signals = systemone.signals_from_answers(answers, questions)
-            if new_key == key and signals["fit"] is None:
-                # Retain the actual personal question key, even for a partial
-                # answer. Only an answer with a score satisfies the fit gate.
-                if incomplete is not None:
-                    incomplete.add(job["id"])
-                summary["failed"] = summary.get("failed", 0) + 1
-                summary["errors"].append(f"job {job['id']} systemone: ontbrekende score")
-                summary["incomplete_fit"] = True
-            raw = json.dumps(signals, ensure_ascii=False)
-            rank, _ = ranking.rank_for({**job, "typed_signals": raw}, preferences, feedback_data, signals, digest_base)
-            store.update_job_signals(
-                job["id"], rank, raw, new_key, float(signals["confidence"]),
-                expected_vote=int(job["vote"] or 0),
-            )
-            if needed:
-                summary["signals"] += 1
-            if incomplete and len(incomplete) >= 3:
-                return "failed"  # stop paying a provider that is returning unusable scores
-            consecutive_failures = 0
-        except BudgetExceeded:
-            return "spent"
-        except Exception as exc:
-            if incomplete is not None:
-                incomplete.add(job["id"])
-            summary["incomplete_fit"] = True
-            summary["failed"] = summary.get("failed", 0) + 1
-            summary["errors"].append(f"job {job['id']} systemone: {type(exc).__name__}")
-            consecutive_failures += 1
-            if consecutive_failures >= 3:
-                summary["errors"].append("systemone gestopt na 3 opeenvolgende fouten")
-                return "failed"
-    return "spent" if top_waiting else "covered"
+    return decision_batch.run(
+        _ranked_with_facts(), preferences, feedback_data, digest_base, summary, incomplete,
+        ask_one=_ask_system_one, calls_remaining=_systemone_calls_left,
+    )
 
 
 def signal_one(
@@ -298,7 +203,10 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
     if summary is not None:
         summary["cost_usd"] += float(usage.get("cost_usd") or 0.0)
     record_result(usage, "matching", "matcher")
-    verdict = _parse_verdict(text)
+    try:
+        verdict = _parse_verdict(text)
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise LLMSchemaError("Het oordeel bij de vacature is niet leesbaar.", usage) from exc
     reason = json.dumps(
         {
             "why": verdict["why"],
@@ -315,7 +223,7 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
 
 
 def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
-    limit = limit or int(os.environ.get("MATCH_BATCH", "12"))
+    limit = limit or int(env("MATCH_BATCH"))
     preferences = profile.read_preferences()
     profile_md = profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2)
     feedback_data = feedback.load()
@@ -335,7 +243,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     # allow, so a scan that brings in thousands does not leave the top of the list unassessed.
     if systemone.enabled():
         incomplete = set()
-        for _ in range(max(1, int(os.environ.get("SYSTEMONE_ROUNDS", "20")))):
+        for _ in range(max(1, int(env("SYSTEMONE_ROUNDS")))):
             before = summary["signals"]
             with geo.remembered_home():  # read once per batch; it was read again for every vacancy
                 outcome = _system_one_round(preferences, feedback_data, digest_base, summary, incomplete)
@@ -371,6 +279,8 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
             if job["id"] not in failed_today
         ][: max(0, limit - len(sample))]
     for index, job in enumerate([*candidates, *sample]):
+        if tasks.stopping():
+            raise tasks.Interrupted("De beoordeling is onderbroken door een herstart.")
         if budget_reached():
             summary["budget_reached"] = True
             break
@@ -384,7 +294,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
-            if isinstance(exc, ValueError | KeyError | TypeError | LLMSchemaError):
+            if isinstance(exc, LLMSchemaError):
                 # An answer that cannot be read is this vacancy's problem. An expired key, a
                 # rate limit or a timeout is not: those vacancies must be tried again at once.
                 failed_today.add(job["id"])

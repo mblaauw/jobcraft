@@ -8,6 +8,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from .connection import connect, now, stale_cutoff
+from .job_list_filters import save_list_facts, update_overview
 from .jobs import normalize_posted_at
 from .schema import _search_text
 
@@ -206,6 +207,13 @@ def upsert_job(job: dict) -> tuple[int, bool]:
                     existing["id"],
                 ),
             )
+            if not after.lower().startswith("import:"):
+                update_overview(con, job, existing)
+            if not after.lower().startswith("import:") and (
+                existing["search_text"] != search_text or existing["hours"] != job["hours"]
+                or existing["description"] != job["description"]
+            ):
+                save_list_facts(con, existing["id"], job["hours"], search_text, len(job["description"] or ""))
             return existing["id"], False
         bump_catalogue(con)
         cursor = con.execute(
@@ -229,4 +237,7 @@ def upsert_job(job: dict) -> tuple[int, bool]:
                 search_text,
             ),
         )
+        if not (job.get("source_id") or "").lower().startswith("import:"):
+            update_overview(con, {"source_id": job.get("source_id"), "description": job.get("description")})
+            save_list_facts(con, cursor.lastrowid, job.get("hours"), search_text, len(job.get("description") or ""))
         return cursor.lastrowid, True

@@ -156,7 +156,20 @@ def load(job_id: int) -> dict | None:
     if not raw:
         return None
     try:
-        return json.loads(raw)
+        plan = json.loads(raw)
+        # Match answers by the same unique key on display and submission, also for older plans.
+        questions = (plan.get("strategy") or {}).get("questions") or []
+        reserved = {str(item.get("id") or "") for item in questions}
+        seen = set()
+        for index, item in enumerate(questions, 1):
+            key = str(item.get("id") or "")
+            if not key.isidentifier() or key in seen:
+                key = f"q{index}"
+                while key in seen or key in reserved:
+                    key += "_"
+            item["id"] = key
+            seen.add(key)
+        return plan
     except ValueError:
         return None
 

@@ -108,6 +108,25 @@ its `data-reach-*` partners, `#jobs-progress`, and the keys j, k, Enter, s, x an
 `.vacancy-votes`, `.vacancy-save`, `.vacancy-flags`, `.status-tabs a[data-status]`.
 Keep these names when restructuring a template.
 
+## Terms and controls
+
+Use “Interessant” and “Minder passend” for voting. “Weet ik niet” skips a choice.
+“Bewaar” adds a vacancy to Sollicitaties. “Verberg vacature” takes it out of the
+new list. Use “cv” in sentences, “Mijn cv” as the tab name and “Bronnen” for
+the list of sources. Use Dutch dates, number separators and singular counts.
+A completed download still requires sending the application yourself.
+
+At 720 px the Studio switches to stacked sheet controls. At 640 px the
+vacancy list puts secondary actions inside Filters. Keep every detail section
+in reading order, starting with the vacancy text. Allow keyboard users to
+turn shortcuts off. On coarse pointers, aim for 44 px standalone actions.
+Text links within sentences follow the line height of their paragraph.
+
+The CSS regression counts lines containing `px` in `app/static/app.css`,
+including declarations, documentation and breakpoints. The baseline was 507
+lines. Use spacing and color tokens for repeated values. Keep structural
+dimensions near the affected layout.
+
 ## Checks before a change ships
 
 `scripts/check.sh`, then the page in the browser at 1440, 1024 and 375 wide, in

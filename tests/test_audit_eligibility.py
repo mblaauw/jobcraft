@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from test_jobs_page import client  # noqa: F401
 
 from app import (
     geo,
@@ -95,7 +94,7 @@ def test_non_salary_benefits_never_supply_salary_evidence(benefit):
     assert dict(vacancy_text.facts_of(combined))["Salaris"] == "€ 3.200"
 
 
-def test_known_conflicts_drop_from_every_new_job_pool_but_can_be_inspected(client):  # noqa: F811
+def test_known_conflicts_drop_from_every_new_job_pool_but_can_be_inspected(client):
     low = _add("under", "32 uur per week", "8-23 uur")
     high = _add("over", "€ 4.500 per maand", "33-40 uur")
     cheap = _add("cheap", "€ 3.000 tot 3.999 per maand", "25 uur")
@@ -130,7 +129,7 @@ def test_known_conflicts_drop_from_every_new_job_pool_but_can_be_inspected(clien
     ("23 uur", False), ("25 uur", True), ("16 tot 24 uur", True), ("32-40 uur", True),
     ("33 uur", False), ("20-28", True), (None, None),
 ])
-def test_score_and_eligibility_agree_on_range_edges_and_unknowns(client, hours, fit):  # noqa: F811
+def test_score_and_eligibility_agree_on_range_edges_and_unknowns(client, hours, fit):
     job = store.get_job(_add("planner", "Bij 36 uur. Reactie binnen 24 uur.", hours))
     prefs = _limits()
     assert eligibility.overlapping_hours(hours, job["search_text"], 24, 32) is fit
@@ -139,7 +138,7 @@ def test_score_and_eligibility_agree_on_range_edges_and_unknowns(client, hours, 
     assert score == {True: 44, False: 37, None: 40}[fit]
 
 
-def test_explicit_filters_require_a_real_mention_and_include_odd_hours(client):  # noqa: F811
+def test_explicit_filters_require_a_real_mention_and_include_odd_hours(client):
     short = _add("brief", hours="6 uur")
     odd = _add("odd", "25 uur per week. EUR 4000.")
     flexible = _add("flex", "€ 3000 tot 4500", "32-40 uur")
@@ -150,7 +149,7 @@ def test_explicit_filters_require_a_real_mention_and_include_odd_hours(client): 
     assert _ids(store.list_jobs_page(10, list_filters={"salaris": "salaris"})) == {odd, flexible}
 
 
-def test_preview_computes_proposed_travel_without_writing_even_on_stale_cache(client, monkeypatch):  # noqa: F811
+def test_preview_computes_proposed_travel_without_writing_even_on_stale_cache(client, monkeypatch):
     original = profile.write_preferences({"home": onboarding.proposed_home("Amsterdam", 15, ["ov"])})
     proposed = onboarding.proposed_home("Utrecht", 30, ["ov"])
     local = _add("near", location="Utrecht")
@@ -170,7 +169,7 @@ def test_preview_computes_proposed_travel_without_writing_even_on_stale_cache(cl
     assert store.get_job(distant)["travel_key"] is None
 
 
-def test_onsite_is_a_real_preference_and_missing_contract_or_mode_stays_in_preview(client):  # noqa: F811
+def test_onsite_is_a_real_preference_and_missing_contract_or_mode_stays_in_preview(client):
     _add("office", "Alleen op kantoor. Vast contract.")
     _add("home", "Volledig remote. Vast contract.")
     _add("temporary", "Geen thuiswerk. Jaarcontract.")
@@ -182,7 +181,7 @@ def test_onsite_is_a_real_preference_and_missing_contract_or_mode_stays_in_previ
     assert client.post("/start/keuzes/teller", data=data).json()["count"] == 2
 
 
-def test_distinct_work_and_hours_are_preserved_while_true_copies_stay_folded(client):  # noqa: F811
+def test_distinct_work_and_hours_are_preserved_while_true_copies_stay_folded(client):
     first = _add("a", "Team Noord", "32 uur", title="Planner")
     _add("b", "Team  Noord", "32 uur", title="PLANNER")
     other_team = _add("c", "Team Zuid", "32 uur", title="Planner")
@@ -195,7 +194,7 @@ def test_distinct_work_and_hours_are_preserved_while_true_copies_stay_folded(cli
     assert onboarding.catalogue_count(profile.read_preferences()) == 2
 
 
-def test_http_override_is_temporary_and_combines_with_list_filters(client):  # noqa: F811
+def test_http_override_is_temporary_and_combines_with_list_filters(client):
     matching = _add("near", "€ 4.500", "28 uur")
     outside = _add("longer", "Salaris 4.000 euro per maand", "40 uur")
     no_pay = _add("unspecified", "Geen thuiswerk", "36 uur")
@@ -211,7 +210,7 @@ def test_http_override_is_temporary_and_combines_with_list_filters(client):  # n
     assert _ids(store.list_jobs_page(10)) == {matching}
 
 
-def test_unknown_ceiling_and_clock_time_cannot_rule_out_a_vacancy(client):  # noqa: F811
+def test_unknown_ceiling_and_clock_time_cannot_rule_out_a_vacancy(client):
     job = _add("early", "Vanaf € 2.500 per maand. Aanwezig om 08:15 uur. Geen thuiswerk.")
     _limits()
     assert _ids(store.list_jobs_page(10, list_filters={"salaris": "salaris"})) == {job}
@@ -219,7 +218,7 @@ def test_unknown_ceiling_and_clock_time_cannot_rule_out_a_vacancy(client):  # no
     assert not store.list_jobs_page(10, list_filters={"hours": "tot24"})
 
 
-def test_preview_uses_proposed_limits_and_only_current_dealbreaker_evidence(client):  # noqa: F811
+def test_preview_uses_proposed_limits_and_only_current_dealbreaker_evidence(client):
     kept = _add("planner", "€ 4.500 per maand", "25 uur")
     heavy = _add("planner-a", "€ 4.000 per maand", "32 uur")
     _add("planner-b", "€ 3.000 per maand", "32 uur")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from test_job_verdict import VERDICT, _ai, _run
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 
 from app import job_verdict, judgements, matching, ranking, store, systemone, tasks
 
@@ -19,7 +19,7 @@ def _signals(job_id, signals, rank=70):
     store.update_job_signals(job_id, rank, json.dumps(signals), key, signals["confidence"])
 
 
-def test_a_sure_vacancy_is_explained_without_a_verdict_and_can_be_deepened(client, monkeypatch):  # noqa: F811
+def test_a_sure_vacancy_is_explained_without_a_verdict_and_can_be_deepened(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job("Planner")
     _signals(job_id, SURE)
@@ -36,7 +36,7 @@ def test_a_sure_vacancy_is_explained_without_a_verdict_and_can_be_deepened(clien
     assert "Veel klantcontact en planning" in client.get(f"/jobs/{job_id}/oordeel").text
 
 
-def test_a_low_ranked_vacancy_says_so_and_buys_nothing(client, monkeypatch):  # noqa: F811
+def test_a_low_ranked_vacancy_says_so_and_buys_nothing(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job("Planner")
     _signals(job_id, UNSURE, rank=20)
@@ -46,7 +46,7 @@ def test_a_low_ranked_vacancy_says_so_and_buys_nothing(client, monkeypatch):  # 
     assert tasks.claim_next() is None
 
 
-def test_structural_evenings_hide_the_day_work_chip(client, monkeypatch):  # noqa: F811
+def test_structural_evenings_hide_the_day_work_chip(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     evenings = add_job("Planner")
     _signals(evenings, {**SURE, "noul": {"day_hours": 0.9, "evening_weekend": 0.9}})
@@ -58,7 +58,7 @@ def test_structural_evenings_hide_the_day_work_chip(client, monkeypatch):  # noq
     assert ">Dagwerk<" in page and "Avond- of weekendwerk" not in page
 
 
-def test_an_unsure_vacancy_is_assessed_as_before(client, monkeypatch):  # noqa: F811
+def test_an_unsure_vacancy_is_assessed_as_before(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job("Planner")
     _signals(job_id, UNSURE)
@@ -66,7 +66,7 @@ def test_an_unsure_vacancy_is_assessed_as_before(client, monkeypatch):  # noqa: 
     assert _run() == 1 and store.get_job(job_id)["match_score"] == 72
 
 
-def test_without_a_quick_assessment_jev_goes_first_and_may_have_the_last_word(client, monkeypatch):  # noqa: F811
+def test_without_a_quick_assessment_jev_goes_first_and_may_have_the_last_word(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     job_id = add_job("Planner")
@@ -88,7 +88,7 @@ def test_without_a_quick_assessment_jev_goes_first_and_may_have_the_last_word(cl
     assert tasks.claim_next() is None
 
 
-def test_when_jev_has_no_room_the_matcher_judges_as_before(client, monkeypatch):  # noqa: F811
+def test_when_jev_has_no_room_the_matcher_judges_as_before(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     monkeypatch.setattr(matching, "signal_one", lambda job, *args, **kwargs: None)
@@ -97,7 +97,7 @@ def test_when_jev_has_no_room_the_matcher_judges_as_before(client, monkeypatch):
     assert _run() == 1 and store.get_job(job_id)["match_score"] == 72
 
 
-def test_signal_one_asks_facts_once_and_stops_when_the_day_is_spent(client, monkeypatch):  # noqa: F811
+def test_signal_one_asks_facts_once_and_stops_when_the_day_is_spent(client, monkeypatch):
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     monkeypatch.setattr(matching, "current_digest", lambda *args: "d")
     job_id = add_job("Planner")
@@ -121,7 +121,7 @@ def test_signal_one_asks_facts_once_and_stops_when_the_day_is_spent(client, monk
     assert matching.signal_one(dict(store.get_job(job_id))) is None
 
 
-def test_the_person_may_retry_a_failed_assessment_at_once(client, monkeypatch):  # noqa: F811
+def test_the_person_may_retry_a_failed_assessment_at_once(client, monkeypatch):
     _ai(monkeypatch, "geen json")
     job_id = add_job("Planner")
     _signals(job_id, UNSURE)
@@ -133,7 +133,7 @@ def test_the_person_may_retry_a_failed_assessment_at_once(client, monkeypatch): 
     assert tasks.claim_next() is not None
 
 
-def test_an_ignored_vacancy_buys_nothing_and_a_spent_budget_hides_the_button(client, monkeypatch):  # noqa: F811
+def test_an_ignored_vacancy_buys_nothing_and_a_spent_budget_hides_the_button(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     ignored = add_job("Planner")
     _signals(ignored, UNSURE)
@@ -148,7 +148,7 @@ def test_an_ignored_vacancy_buys_nothing_and_a_spent_budget_hides_the_button(cli
     assert "daglimiet" in page
 
 
-def test_a_budget_crossed_meanwhile_stops_the_task_before_it_pays(client, monkeypatch):  # noqa: F811
+def test_a_budget_crossed_meanwhile_stops_the_task_before_it_pays(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job("Planner")
     _signals(job_id, UNSURE)
@@ -157,7 +157,7 @@ def test_a_budget_crossed_meanwhile_stops_the_task_before_it_pays(client, monkey
     assert _run() == 1 and store.get_job(job_id)["match_score"] is None
 
 
-def test_after_signals_reblends_without_a_full_pass(client, monkeypatch):  # noqa: F811
+def test_after_signals_reblends_without_a_full_pass(client, monkeypatch):
     job_id = add_job("Planner")
     _signals(job_id, SURE)
     store.set_rank_scores({job_id: 40})
@@ -167,7 +167,7 @@ def test_after_signals_reblends_without_a_full_pass(client, monkeypatch):  # noq
     assert store.get_job(job_id)["rank_score"] > 40
 
 
-def test_the_assessment_swapped_in_brings_the_new_score_along(client, monkeypatch):  # noqa: F811
+def test_the_assessment_swapped_in_brings_the_new_score_along(client, monkeypatch):
     from bs4 import BeautifulSoup
 
     _ai(monkeypatch, VERDICT)
@@ -181,7 +181,7 @@ def test_the_assessment_swapped_in_brings_the_new_score_along(client, monkeypatc
     assert extra is not None and "<strong>21<" in str(extra)  # bs4 gives no text inside a template
 
 
-def test_short_facts_only_show_what_the_quick_assessment_is_fairly_sure_of(client):  # noqa: F811
+def test_short_facts_only_show_what_the_quick_assessment_is_fairly_sure_of(client):
     from bs4 import BeautifulSoup
 
     job_id = add_job("Planner")
@@ -190,7 +190,7 @@ def test_short_facts_only_show_what_the_quick_assessment_is_fairly_sure_of(clien
     assert chips == ["Inwerkperiode"]
 
 
-def test_a_vote_outside_the_last_full_pass_queues_it_and_stays_instant(client, monkeypatch):  # noqa: F811
+def test_a_vote_outside_the_last_full_pass_queues_it_and_stays_instant(client, monkeypatch):
     """At 25,000 vacancies a full pass takes half a minute: a click must never wait for it."""
     ranked, outside = add_job("Planner"), add_job("Monteur")
     store.set_rank_scores({ranked: 40})
@@ -207,7 +207,7 @@ def test_a_vote_outside_the_last_full_pass_queues_it_and_stays_instant(client, m
     assert full == [1]
 
 
-def test_a_vacancy_that_gets_no_assessment_says_why_instead_of_come_back_later(client, monkeypatch):  # noqa: F811
+def test_a_vacancy_that_gets_no_assessment_says_why_instead_of_come_back_later(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     voted = add_job("Planner")
     judgements.vote_on(voted, 1)

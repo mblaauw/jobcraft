@@ -1,7 +1,7 @@
 {# Shared UI macros. Import with: {% import "_ui.html" as ui %} #}
 
 {% macro icon(name, cls="") -%}
-<svg class="icon{% if cls %} {{ cls }}{% endif %}" aria-hidden="true" focusable="false"><use href="/static/icons.svg#i-{{ name }}"></use></svg>
+<svg class="icon{% if cls %} {{ cls }}{% endif %}" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v={{ asset_version }}#i-{{ name }}"></use></svg>
 {%- endmacro %}
 
 {# Work that takes a while: what is happening, how long it usually takes and how long it has run.
@@ -48,5 +48,3 @@
 {% macro nl_date(iso, time=False) -%}
 {%- if iso -%}{% set local = iso | amsterdam %}{{ local[8:10] }}-{{ local[5:7] }}-{{ local[0:4] }}{% if time and local|length > 15 %} {{ local[11:16] }}{% endif %}{%- endif -%}
 {%- endmacro %}
-
-{% macro num(value) -%}{{ '%g' | format(value) }}{%- endmacro %}

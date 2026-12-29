@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 
-from test_jobs_page import client  # noqa: F401
-
 from app import judgements, store, systemone
 
 
@@ -31,7 +29,7 @@ def add(title, company, rank, signals=None, verdict=None):
     return job_id
 
 
-def test_the_round_asks_the_best_then_where_jev_is_least_sure(client, monkeypatch):  # noqa: F811
+def test_the_round_asks_the_best_then_where_jev_is_least_sure(client, monkeypatch):
     best = add("Hovenier", "A", 95, {"fit": 80, "confidence": 0.9, "escalate": False})
     unsure = add("Tuinman", "B", 80, {"fit": 50, "confidence": 0.4, "escalate": True})
     less_unsure = add("Boomverzorger", "C", 70, {"fit": 60, "confidence": 0.6, "escalate": True})
@@ -44,7 +42,7 @@ def test_the_round_asks_the_best_then_where_jev_is_least_sure(client, monkeypatc
     assert best not in judgements.pick({best})
 
 
-def test_a_disagreement_between_jev_and_the_matcher_is_asked(client, monkeypatch):  # noqa: F811
+def test_a_disagreement_between_jev_and_the_matcher_is_asked(client, monkeypatch):
     add("Hovenier", "A", 95)
     split = add("Tuinman", "B", 40, {"fit": 20, "confidence": 0.9, "escalate": False}, verdict=80)
     agree = add("Boomverzorger", "C", 50, {"fit": 80, "confidence": 0.9, "escalate": False}, verdict=85)
@@ -54,7 +52,7 @@ def test_a_disagreement_between_jev_and_the_matcher_is_asked(client, monkeypatch
     assert judgements.pick(set())[1] == split
 
 
-def test_answers_vote_move_on_and_ask_why_after_a_no(client):  # noqa: F811
+def test_answers_vote_move_on_and_ask_why_after_a_no(client):
     first = add("Hovenier", "A", 95)
     second = add("Tuinman", "B", 80)
     third = add("Boomverzorger", "C", 70)
@@ -84,7 +82,7 @@ def test_answers_vote_move_on_and_ask_why_after_a_no(client):  # noqa: F811
     assert second not in judgements.pick(set(judgements._state()["skipped"]))
 
 
-def test_a_reason_only_for_a_vacancy_turned_down_and_only_one_we_offer(client):  # noqa: F811
+def test_a_reason_only_for_a_vacancy_turned_down_and_only_one_we_offer(client):
     job_id = add("Hovenier", "A", 95)
     assert client.post(f"/jobs/{job_id}/reden", data={"reason": "ver"}).status_code == 400
     store.update_job_status(job_id, "ignored")
@@ -94,7 +92,7 @@ def test_a_reason_only_for_a_vacancy_turned_down_and_only_one_we_offer(client): 
     assert done.headers["location"] == f"/jobs/{job_id}?gedaan=reden#acties"
 
 
-def test_the_vacancy_page_asks_why_after_not_for_me(client):  # noqa: F811
+def test_the_vacancy_page_asks_why_after_not_for_me(client):
     job_id = add("Hovenier", "A", 95)
     assert "Past dit bij je?" in client.get(f"/jobs/{job_id}").text
     client.post(f"/jobs/{job_id}/status", data={"status": "ignored", "next": f"/jobs/{job_id}"})
@@ -103,7 +101,7 @@ def test_the_vacancy_page_asks_why_after_not_for_me(client):  # noqa: F811
     assert f'action="/jobs/{job_id}/reden"' not in client.get(f"/jobs/{job_id}?gedaan=saved").text
 
 
-def test_not_for_me_on_vandaag_goes_through_the_same_answer(client):  # noqa: F811
+def test_not_for_me_on_vandaag_goes_through_the_same_answer(client):
     add("Hovenier", "A", 95)
     other = add("Tuinman", "B", 80)
     page = client.get("/").text

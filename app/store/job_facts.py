@@ -62,19 +62,3 @@ def save_job_facts(job_id: int, key: str, answers: dict) -> None:
             )
         else:
             raise ValueError("Vacancy unavailable")
-
-
-def delete_job_facts(job_ids: list[int]) -> None:
-    ids = json.dumps(job_ids)
-    with connect() as con:
-        con.execute(
-            "DELETE FROM meta WHERE key IN (SELECT ?||id FROM jobs "
-            f"WHERE id IN (SELECT value FROM json_each(?)) AND {PUBLIC_SOURCE})",
-            (_PREFIX, ids),
-        )
-        if tenancy.current():
-            con.execute(
-                "DELETE FROM user_meta WHERE owner=? AND key IN (SELECT ?||id FROM jobs "
-                "WHERE id IN (SELECT value FROM json_each(?)) AND source_id=?)",
-                (tenancy.user_id(), _PREFIX, ids, import_source()),
-            )

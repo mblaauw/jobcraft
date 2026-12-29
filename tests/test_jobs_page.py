@@ -8,58 +8,20 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
-from fastapi.testclient import TestClient
 
-from app import applications, auth, config, main, runtime, store, systemone, tenancy
+from app import (
+    applications,
+    feedback,
+    matching,
+    ranking,
+    runtime,
+    store,
+    systemone,
+    tenancy,
+    workflows,
+)
 
-_real_queue_depth = main.ranking.queue_depth  # before the fixture swaps it out
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "app.db")
-    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path / "runtime")
-    monkeypatch.setattr(config, "APP_USER", "test")
-    monkeypatch.setattr(config, "APP_PASSWORD", "test-password")
-    store.init_db()
-    auth.init_auth()
-    monkeypatch.setattr(main.matching, "current_digest", lambda: "test")
-    monkeypatch.setattr(main.ranking, "queue_depth", lambda digest, **kwargs: 0)
-    monkeypatch.setattr(
-        main.feedback,
-        "load",
-        lambda: {"counts": {"up": 2, "down": 1}, "liked_keywords": [], "disliked_keywords": []},
-    )
-    monkeypatch.setattr(main.feedback, "rebuild", lambda: None)
-    monkeypatch.setattr(main.ranking, "rerank_all", lambda: None)
-    monkeypatch.setattr(
-        main.geo, "home", lambda: {"label": "Amsterdam", "lat": 52.37, "lon": 4.9, "bike_minutes": 30, "transit_minutes": 35}
-    )
-    monkeypatch.setattr(
-        main.geo,
-        "times",
-        lambda location, *args, **kwargs: {"transit_min": 99, "ebike_min": 99, "car_min": 60}
-        if location == "far"
-        else {"transit_min": None, "located": True},
-    )
-    # No lifespan: don't start the LLM client or initialise personal files.
-    client = TestClient(main.app)
-    token = BeautifulSoup(client.get("/login").text, "html.parser").select_one(
-        'input[name="_csrf"]'
-    )["value"]
-    response = client.post(
-        "/login",
-        data={"username": "test", "password": "test-password", "_csrf": token},
-        follow_redirects=False,
-    )
-    assert response.status_code == 303
-    token = BeautifulSoup(client.get("/jobs").text, "html.parser").select_one(
-        'input[name="_csrf"]'
-    )["value"]
-    client.headers["x-csrf-token"] = token
-    yield client
-    client.close()
+_real_queue_depth = ranking.queue_depth  # before the fixture swaps it out
 
 
 def add_job(title="Groenmedewerker", location="unknown", date="2026-10-01", rank=61):
@@ -105,7 +67,7 @@ def test_cards_scores_and_collapsed_history(client, monkeypatch):
     assert not html.select("table")
     assert not html.select(".jobs-active-filters a")
     assert all(not detail.has_attr("open") for detail in html.select(".jobs-insights details"))
-    assert html.select_one('script[src="/static/jobs.js"]')
+    assert html.select_one('script[src^="/static/jobs.js"]')
 
 
 def test_task_status_api_is_owner_scoped(client):
@@ -157,7 +119,7 @@ def test_status_tab_counts_match_travel_filtered_results(client):
     tabs = {
         tab["data-status"]: tab.get_text(" ", strip=True) for tab in html.select(".status-tabs a")
     }
-    assert tabs[""] == "Alle 1"
+    assert tabs[""] == "Alle"  # the selected count appears once, in the results heading
     assert tabs["new"] == "Nieuw 1"
     assert "1 resultaat" in html.get_text()
     assert "1 buiten je reisbereik verborgen" in html.get_text()
@@ -166,7 +128,7 @@ def test_status_tab_counts_match_travel_filtered_results(client):
 def test_signal_tags_are_collapsed_below_the_results(client, monkeypatch):
     add_job()
     monkeypatch.setattr(
-        main.feedback,
+        feedback,
         "load",
         lambda: {
             "counts": {"up": 2, "down": 1},
@@ -358,9 +320,9 @@ def test_match_action_preserves_view_and_starts_only_once(client, monkeypatch):
 
 def test_match_history_records_completion_time_without_provider_calls(client, monkeypatch):
     monkeypatch.setattr(
-        main.matching, "match_jobs", lambda manager: {"matched": 0, "signals": 0, "cost_usd": 0}
+        matching, "match_jobs", lambda manager: {"matched": 0, "signals": 0, "cost_usd": 0}
     )
-    main._run_match()
+    workflows._run_match()
     summary = json.loads(store.meta_get("match_summary"))
     assert summary["finished_at"].endswith("+00:00")
     assert store.meta_get("match_status") == "done"
@@ -370,7 +332,7 @@ def test_drawer_links_are_real_detail_urls_with_list_context(client):
     job_id = add_job()
     html = soup(client.get("/jobs?q=Groen&within=0&sort=newest&per_page=10"))
     assert html.select_one('dialog#job-drawer[aria-labelledby="job-drawer-title"]')
-    assert html.select_one('script[src="/static/job-drawer.js"]')
+    assert html.select_one('script[src^="/static/job-drawer.js"]')
     links = html.select(f"#job-{job_id} [data-job-link]")
     assert len(links) == 2
     for link in links:
@@ -554,6 +516,7 @@ def test_the_reach_panel_tries_other_minutes_and_keeps_them_on_request(client):
     assert "Bewaar als mijn reisbereik" not in same.get_text()
     wider = soup(client.get(f"/jobs?met=&met=ebike&met=ov&reis=105&vanaf={base}"))
     assert {f"job-{near}", f"job-{far}"} <= {row["id"] for row in wider.select("article.vacancy-row")}
+    assert wider.select("main .button.primary") == [wider.select_one('button[form="reach-save"]')]
     assert "Bewaar als mijn reisbereik" in wider.get_text() and "Ander reisbereik" in wider.select_one(".jobs-active-filters").get_text()
     for link in wider.select(".status-tabs a"):
         assert "reis=105" in link["href"] and "met=ebike%2Cov" in link["href"]
@@ -593,9 +556,9 @@ def test_company_car_quick_filter_reads_the_travel_estimate(client, monkeypatch)
 
 def test_the_queue_is_told_as_what_still_gets_a_full_assessment(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
-    monkeypatch.setattr(main.ranking, "queue_depth", lambda digest, **kwargs: 133)
+    monkeypatch.setattr(ranking, "queue_depth", lambda digest, **kwargs: 133)
     assert "Nog 133 vacatures krijgen een uitgebreide beoordeling" in soup(client.get("/jobs")).select_one(".jobs-matching").get_text()
-    monkeypatch.setattr(main.ranking, "queue_depth", lambda digest, **kwargs: 1)
+    monkeypatch.setattr(ranking, "queue_depth", lambda digest, **kwargs: 1)
     assert "Nog 1 vacature krijgt een uitgebreide beoordeling" in soup(client.get("/jobs")).select_one(".jobs-matching").get_text()
 
 
@@ -604,7 +567,7 @@ def test_the_page_never_counts_the_queue_itself_but_asks_the_worker(client, monk
     from app import ranking as ranking_module
     from app import tasks
 
-    monkeypatch.setattr(main.ranking, "queue_depth", _real_queue_depth)
+    monkeypatch.setattr(ranking, "queue_depth", _real_queue_depth)
     monkeypatch.setattr(ranking_module, "routed", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a full pass in a request")))
     store.meta_set("queue_depth_digest", "an older digest")
     store.meta_set("queue_depth", "40")

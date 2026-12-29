@@ -13,6 +13,7 @@
   let controller = null;
   let version = 0;
   let pollTimer = null;
+  let delay = 4000;
   let posting = false;
   let closing = false;
   const rowVersions = new Map();
@@ -51,8 +52,8 @@
       if (tab.dataset.status !== from && tab.dataset.status !== to) return;
       const count = tab.querySelector(".tab-count");
       if (!count) return;
-      const value = Number(count.textContent) || 0;
-      count.textContent = String(Math.max(0, value + (tab.dataset.status === to ? 1 : -1)));
+      const value = Number(count.textContent.replaceAll(".", "")) || 0;
+      count.textContent = new Intl.NumberFormat("nl-NL").format(Math.max(0, value + (tab.dataset.status === to ? 1 : -1)));
     });
   }
 
@@ -62,6 +63,15 @@
     const row = document.getElementById("job-" + detail.dataset.jobId);
     if (!row) return;
     const vote = Number(detail.dataset.jobVote);
+    const impact = row.querySelector(".vote-impact");
+    if (vote) {
+      const note = impact || document.createElement("p");
+      note.className = "small vote-impact";
+      note.textContent = "Jouw stem telt mee · " + (vote > 0 ? "minstens 80" : "hoogstens 10");
+      if (!impact) row.querySelector(".meta").after(note);
+    } else {
+      impact?.remove();
+    }
     row.querySelectorAll(".vacancy-votes button").forEach((button, index) => {
       const direction = index === 0 ? 1 : -1;
       const selected = vote === direction;
@@ -111,15 +121,16 @@
     } else if (flags) {
       flags.remove();
     }
-    const score = Number(detail.dataset.jobScore);
+    // Keep the list link and its accessible id, including when a previously
+    // unscored vacancy gains its first score or a provisional score disappears.
+    const stamp = detail.querySelector("#detail-stamp .vacancy-score");
     const scoreBox = row.querySelector(".vacancy-score");
-    if (scoreBox && detail.dataset.jobScore !== "" && Number.isFinite(score)) {
-      scoreBox.classList.remove("high", "mid", "low");
-      scoreBox.classList.add(score >= 70 ? "high" : score >= 50 ? "mid" : "low");
-      scoreBox.classList.toggle("is-provisional", detail.dataset.jobProvisional === "true");
-      scoreBox.style.setProperty("--p", String(Math.round(score)));
-      const strong = scoreBox.querySelector("strong");
-      if (strong && strong.firstChild) strong.firstChild.textContent = String(Math.round(score));
+    if (scoreBox && stamp) {
+      scoreBox.className = stamp.className;
+      scoreBox.classList.remove("big");
+      scoreBox.style.cssText = stamp.style.cssText;
+      scoreBox.title = stamp.title;
+      scoreBox.replaceChildren(...stamp.cloneNode(true).childNodes);
     }
   }
 
@@ -155,7 +166,15 @@
       }
     }
     if (detail.dataset.documentState === "running" || detail.querySelector("#inzicht [data-auto-refresh]")) {
-      pollTimer = window.setTimeout(() => loadDetail(true), 4000);
+      const retry = () => {
+        if (document.hidden) {
+          pollTimer = window.setTimeout(retry, delay);
+          return;
+        }
+        delay = Math.min(30000, delay * 1.5);
+        loadDetail(true);
+      };
+      pollTimer = window.setTimeout(retry, delay);
     }
     // Parts still being made (assessment, tidy text) swap themselves in, as on the full page.
     if (window.jobcraftWatchSwaps) window.jobcraftWatchSwaps();
@@ -171,7 +190,7 @@
     body.setAttribute("aria-busy", "true");
     if (!preserveScroll) announce("Vacaturedetails laden…");
     try {
-      const response = await fetch(context.url, { signal: controller.signal, cache: "no-store" });
+      const response = await window.jobcraftFetch(context.url, { signal: controller.signal, cache: "no-store" });
       if (signedOut(response)) return;
       if (!response.ok) throw new Error("detail unavailable");
       const html = await response.text();
@@ -189,6 +208,7 @@
   function showDetail(state, origin) {
     clearRequest();
     context = state;
+    delay = 4000;
     const links = document.querySelectorAll('#job-' + state.jobId + ' [data-job-link]');
     opener = origin || links[state.openerIndex || 0] || links[0];
     document.querySelectorAll(".vacancy-row.is-open").forEach((row) => row.classList.remove("is-open"));
@@ -311,7 +331,7 @@
     try {
       // Closing the panel must not cancel a mutation whose outcome is unknown.
       // Let it complete and reconcile only that row, never reorder the list.
-      const response = await fetch(form.action, { method: "POST", body: new URLSearchParams(data) });
+      const response = await window.jobcraftFetch(form.action, { method: "POST", body: new URLSearchParams(data) });
       if (signedOut(response)) return;
       if (!response.ok) throw new Error("save unavailable");
       const html = await response.text();

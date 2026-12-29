@@ -26,7 +26,6 @@ ROLES = (
     ("job_gap", "Wat ontbreekt", "De vergelijking tussen vacature en profiel."),
     ("job_prep", "Gesprek voorbereiden", "Vragen en voorbereiding voor het gesprek."),
     ("onboarding", "Startvragen", "De korte vervolgvragen na de cv-upload."),
-    ("interviewer", "Gesprek", "Het doorlopende gesprek."),
     ("writer", "Profiel samenvatten", "Maakt het profiel uit gesprekken."),
 )
 _ROLE_IDS = {role[0] for role in ROLES}
@@ -34,7 +33,7 @@ _ROLE_IDS = {role[0] for role in ROLES}
 STAGES = (
     ("Vacatures lezen en beoordelen", ("vacancy_reader", "matcher", "job_gap", "job_prep")),
     ("Sollicitatie schrijven", ("doc_researcher", "doc_strategist", "cv_writer", "letter_writer", "doc_critic")),
-    ("Profiel", ("cv_reader", "onboarding", "interviewer", "writer", "career_coach", "cv_coach")),
+    ("Profiel", ("cv_reader", "onboarding", "writer", "career_coach", "cv_coach")),
 )
 _MODEL_ID = re.compile(r"[\w./:@-]{1,120}")
 _CACHE_SECONDS = 600

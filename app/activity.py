@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import config, tenancy
+from .config import env
 
 log = logging.getLogger("jobcraft")
 
@@ -96,7 +97,7 @@ _guard = threading.Lock()
 
 def retention_days() -> int:
     try:
-        return max(1, int(os.environ.get("ACTIVITY_LOG_DAYS", DEFAULT_RETENTION_DAYS)))
+        return max(1, int(env("ACTIVITY_LOG_DAYS")))
     except ValueError:
         return DEFAULT_RETENTION_DAYS
 

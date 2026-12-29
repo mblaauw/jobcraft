@@ -2,14 +2,18 @@
   <h2 id="contact-title">Jouw gegevens</h2>
   <p class="small muted">Boven aan je cv en brief. Deze gegevens gaan niet naar de AI.</p>
   {% if contact_from_cv %}<p class="small">{{ ui.icon('info') }} Controleer de suggesties uit je cv. Pas na opslaan{{ ' of schrijven' if tab == 'plan' }} komen ze op nieuwe documenten.</p>{% endif %}
-  <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/gegevens" class="contact-form" id="contact-form" data-pending-form data-carry="plan-form">
+  <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/gegevens" class="contact-form" id="contact-form" data-protect-draft="studio-edits" data-pending-form data-carry="plan-form">
     {% include '_csrf.html' %}
     <input type="hidden" name="tab" value="{{ tab }}">
-    <div class="field"><label for="c-name">Volledige naam</label><input id="c-name" name="name" value="{{ contact.name }}" autocomplete="name" required></div>
-    <div class="field"><label for="c-email">E-mailadres</label><input id="c-email" type="email" name="email" value="{{ contact.email }}" autocomplete="email"></div>
-    <div class="field"><label for="c-phone">Telefoon</label><input id="c-phone" name="phone" value="{{ contact.phone }}" autocomplete="tel"></div>
-    <div class="field"><label for="c-place">Woonplaats</label><input id="c-place" name="place" value="{{ contact.place }}" autocomplete="address-level2"></div>
-    <div class="field"><label for="c-linkedin">LinkedIn</label><input id="c-linkedin" name="linkedin" value="{{ contact.linkedin }}" autocomplete="url"></div>
+    {% for key, label, autocomplete in [('name','Volledige naam','name'), ('email','E-mailadres','email'), ('phone','Telefoon','tel'), ('place','Woonplaats','address-level2'), ('linkedin','LinkedIn','url')] %}
+    <div class="field">
+      <label for="c-{{ key }}">{{ label }}</label>
+      <input id="c-{{ key }}" name="{{ key }}" value="{{ contact[key] }}" maxlength="160" autocomplete="{{ autocomplete }}"
+        {% if key == 'email' %}type="email"{% elif key == 'linkedin' %}type="url" pattern="https?://.+" title="Vul een volledige link in die begint met https:// of http://."{% elif key == 'name' %}required{% endif %}
+        {% if key in contact_errors %}aria-invalid="true" aria-describedby="c-{{ key }}-error"{% if key == contact_errors | first %} autofocus{% endif %}{% endif %}>
+      {% if key in contact_errors %}<span id="c-{{ key }}-error" class="warn-text small">{{ contact_errors[key] }}</span>{% endif %}
+    </div>
+    {% endfor %}
     <button class="button small" type="submit">Gegevens opslaan</button>
   </form>
 </section>

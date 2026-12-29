@@ -156,6 +156,9 @@ def init_db() -> None:
         _fill_search_text(con)
         _fill_places_from_text(con)
         migrate(con)
+        # Repeated starts are idempotent, including on installations predating these indexes.
+        con.execute("CREATE INDEX IF NOT EXISTS jobs_source_seen ON jobs(source_id, last_seen)")
+        con.execute("CREATE INDEX IF NOT EXISTS usage_log_created ON usage_log(created_at)")
         _promote_schedule_meta(con)
 
 

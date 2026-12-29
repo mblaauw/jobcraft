@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 
-from test_jobs_page import client  # noqa: F401
-
 from app import matching, ranking, store, systemone
 from app.scoring.digests import job_match_digest
 
@@ -38,7 +36,7 @@ def add(title, rank, signals=None, fresh=False, vote=0):
     return job_id
 
 
-def test_candidates_are_the_unsure_above_the_floor_best_first(client, monkeypatch):  # noqa: F811
+def test_candidates_are_the_unsure_above_the_floor_best_first(client, monkeypatch):
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     low = add("Laag", 80, UNSURE)
     high = add("Hoog", 90, UNSURE)
@@ -51,7 +49,7 @@ def test_candidates_are_the_unsure_above_the_floor_best_first(client, monkeypatc
     assert [job["id"] for job in ranking.escalation_candidates(DIGEST, 1)] == [high]
 
 
-def test_without_jev_a_vacancy_without_signals_still_reaches_the_matcher(client, monkeypatch):  # noqa: F811
+def test_without_jev_a_vacancy_without_signals_still_reaches_the_matcher(client, monkeypatch):
     monkeypatch.setattr(systemone, "enabled", lambda: False)
     plain = add("Zonder signalen", 85)
     facts_only = add("Alleen feiten", 80, {"fit": None, "confidence": 0.0, "escalate": True})
@@ -62,7 +60,7 @@ def test_without_jev_a_vacancy_without_signals_still_reaches_the_matcher(client,
     assert ranking.route_counts(DIGEST)["wait"] == 3
 
 
-def test_the_sample_takes_the_best_sure_fits_and_can_be_switched_off(client, monkeypatch):  # noqa: F811
+def test_the_sample_takes_the_best_sure_fits_and_can_be_switched_off(client, monkeypatch):
     add("Twijfel", 90, UNSURE)
     second = add("Zeker twee", 85, SURE)
     first = add("Zeker een", 95, SURE)
@@ -74,7 +72,7 @@ def test_the_sample_takes_the_best_sure_fits_and_can_be_switched_off(client, mon
     assert ranking.calibration_sample(DIGEST) == []
 
 
-def test_route_counts_cover_every_outcome(client, monkeypatch):  # noqa: F811
+def test_route_counts_cover_every_outcome(client, monkeypatch):
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     add("Twijfel", 90, UNSURE)
     add("Zeker", 95, SURE)
@@ -89,7 +87,7 @@ def test_route_counts_cover_every_outcome(client, monkeypatch):  # noqa: F811
     assert "1 niet van toepassing, 1 uitgebreid beoordeeld, 1 nog geen snelle beoordeling, 1 snelle beoordeling volstaat, 1 uitgebreide beoordeling nodig." in page
 
 
-def test_a_round_judges_the_unsure_and_the_sample_inside_one_batch(client, monkeypatch):  # noqa: F811
+def test_a_round_judges_the_unsure_and_the_sample_inside_one_batch(client, monkeypatch):
     for title, rank in (("Twijfel a", 90), ("Twijfel b", 80), ("Twijfel c", 70)):
         add(title, rank, UNSURE)
     sure = add("Zeker", 95, SURE)

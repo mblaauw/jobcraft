@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import io
 import json
+import subprocess
 
 from docx import Document
 
@@ -61,7 +62,7 @@ def save_edited_version(job, kind: str, content: dict) -> int:
             pdf_path, pdf_error = None, None
             try:
                 pdf_path = docs.convert_pdf(docx_path)
-            except (docs.subprocess.SubprocessError, OSError) as exc:
+            except (subprocess.SubprocessError, OSError) as exc:
                 pdf_error = type(exc).__name__
             meta = {
                 "kind": kind,

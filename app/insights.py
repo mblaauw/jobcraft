@@ -19,10 +19,13 @@ log = logging.getLogger("jobcraft")
 
 KINDS = {"gap": "job_gap", "prep": "job_prep"}
 STATUS_PREFIX = "insight_status:"
+FAILURES = {
+    "gap": "De vergelijking met je profiel is niet gelukt.",
+    "prep": "De voorbereiding van je gesprek is niet gelukt.",
+}
 PROBLEMS = {
     "ai": "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw.",
     "budget": "Je daglimiet voor AI is bereikt. Morgen kan het weer.",
-    "failed": "Dit lukte niet. Probeer het opnieuw.",
 }
 
 
@@ -82,15 +85,23 @@ def context(job, problem: str = "") -> dict:
     for kind, state in states.items():
         if not found[kind] and state.get("state") == "done":
             states[kind] = {"state": "stale"}
-    if not problem and any(item.get("state") == "error" for item in states.values()):
-        problem = "failed"
-    return {**found, "insight_state": states, "insight_problem": PROBLEMS.get(problem, PROBLEMS["failed"] if problem else "")}
+    reason, _, attempted = problem.partition("-")
+    messages = {}
+    for kind, state in states.items():
+        refused = attempted == kind and reason in PROBLEMS and not found[kind] and state.get("state") != "running"
+        if refused or state.get("state") == "error":
+            messages[kind] = FAILURES[kind]
+            if getattr(runtime.manager, "client", None) is None:
+                messages[kind] += " " + PROBLEMS["ai"]
+            elif _budget_reached():
+                messages[kind] += " " + PROBLEMS["budget"]
+    return {**found, "insight_state": states, "insight_problem": messages}
 
 
 def mark_seen(job_id: int) -> None:
     for kind in KINDS:
         data = status(kind, job_id)
-        if data.get("state") == "done" and not data.get("seen"):
+        if data.get("state") in ("done", "error") and not data.get("seen"):
             store.meta_set(_status_key(kind, job_id), json.dumps({**data, "seen": True}))
 
 
@@ -166,6 +177,6 @@ def _task(task):
     result = generate(kind, job) if job else None
     if result is None:
         _set_status(kind, job_id, "error")
-        return tasks.Failed(PROBLEMS["failed"])
+        return tasks.Failed(FAILURES[kind])
     _set_status(kind, job_id, "done", finished_at=datetime.now(UTC).isoformat())
     return {}

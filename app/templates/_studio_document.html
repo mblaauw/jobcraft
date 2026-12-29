@@ -5,6 +5,38 @@
 {% set latest = versions[row['kind']][0].row['id'] == row['id'] %}
 <div class="desk">
   <div class="desk-paper">
+    <details class="rail-edit">
+      <summary><h2>Tekst aanpassen</h2></summary>
+      <form method="post" action="{{ base }}/tekst" class="edit-form" id="studio-edits" data-pending-form>
+        {% include '_csrf.html' %}
+        {% if is_cv %}
+          <div class="field"><label for="e-head">Kop onder je naam</label><input id="e-head" name="kop" required pattern=".*\S.*\S.*" title="Minstens twee tekens" minlength="2" maxlength="110" value="{{ content.headline }}"></div>
+          <div class="field"><label for="e-profile">Profiel</label><textarea id="e-profile" name="profiel" rows="5" required minlength="60" maxlength="800" data-trimmed>{{ content.profile }}</textarea></div>
+          <div class="field"><label for="e-high">Voor deze rol</label><span class="hint">Eén per regel</span><textarea id="e-high" name="hoogtepunten" rows="5" data-lines="2-5">{{ content.highlights | join('\n') }}</textarea></div>
+          <input type="hidden" name="rollen" value="{{ content.experience | length }}">
+          {% for role in content.experience %}
+          <fieldset class="edit-role"><legend>{{ role.role }}</legend>
+            <div class="field"><label for="e-r{{ loop.index0 }}">Functie</label><input id="e-r{{ loop.index0 }}" name="rol_{{ loop.index0 }}" maxlength="120" value="{{ role.role }}" required pattern=".*\S.*"></div>
+            <div class="field"><label for="e-o{{ loop.index0 }}">Organisatie</label><input id="e-o{{ loop.index0 }}" name="organisatie_{{ loop.index0 }}" maxlength="120" value="{{ role.organisation }}"></div>
+            <div class="field"><label for="e-p{{ loop.index0 }}">Periode</label><input id="e-p{{ loop.index0 }}" name="periode_{{ loop.index0 }}" maxlength="60" value="{{ role.period }}"></div>
+            <div class="field"><label for="e-b{{ loop.index0 }}">Punten, één per regel</label><textarea id="e-b{{ loop.index0 }}" name="punten_{{ loop.index0 }}" rows="4" data-lines="0-7">{{ role.bullets | join('\n') }}</textarea></div>
+            <label class="choice"><input type="checkbox" name="weglaten_{{ loop.index0 }}" value="1" data-omit-role>Rol weglaten uit deze versie</label>
+          </fieldset>
+          {% endfor %}
+          <div class="field"><label for="e-edu">Opleiding</label><span class="hint">Eén per regel: opleiding | instelling | jaar</span><textarea id="e-edu" name="opleiding" rows="3" data-lines="0-8" data-parts="160,120,60">{% for item in content.education %}{{ item.title }} | {{ item.organisation }} | {{ item.period }}{{ '\n' }}{% endfor %}</textarea></div>
+          <div class="field"><label for="e-skills">Vaardigheden, één per regel</label><textarea id="e-skills" name="vaardigheden" rows="5" data-lines="0-20">{{ content.skills | join('\n') }}</textarea></div>
+          <div class="field"><label for="e-lang">Talen, één per regel</label><textarea id="e-lang" name="talen" rows="2" data-lines="0-8">{{ content.languages | join('\n') }}</textarea></div>
+        {% else %}
+          <div class="field"><label for="e-salute">Aanhef</label><input id="e-salute" name="aanhef" required pattern=".*\S.*\S.*" title="Minstens twee tekens" minlength="2" maxlength="90" value="{{ content.salutation }}"></div>
+          <div class="field"><label for="e-text">Brief</label><span class="hint">Laat een lege regel tussen alinea's.</span><textarea id="e-text" aria-describedby="letter-target" name="tekst" rows="18" data-blocks="2-6">{{ content.paragraphs | join('\n\n') }}</textarea></div>
+        {% endif %}
+        <div class="edit-save">
+          {% if not is_cv %}<span class="small" id="letter-target"><output for="e-text" id="letter-count">{{ content.paragraphs | join(' ') | wordcount }} woorden</output> · Streef naar 170 tot 270 woorden</span>{% endif %}
+          <button class="button primary" type="submit">Opslaan als nieuwe versie</button>
+        </div>
+      </form>
+    </details>
+
     {% if row['pdf_path'] and can_preview %}
       {% for page in range(1, (meta.pages or 1) + 1) %}
       <img class="sheet" src="{{ base }}/voorbeeld/{{ page }}.png" width="910" height="1286" alt="Voorbeeld van {{ 'je cv' if is_cv else 'je brief' }}, pagina {{ page }}. De tekst staat ook onder Tekst aanpassen.">
@@ -12,7 +44,13 @@
     {% else %}
       {% if not row['pdf_path'] %}
       {# The conversion failed: without a PDF nobody checked that it fits one page. #}
-      <div class="sheet sheet-none" role="status"><p><strong>De PDF maken is niet gelukt.</strong> Het Word-bestand is er wel. Kies bij Opmaak dezelfde stijl nog eens om het opnieuw te proberen, en kijk in Word of alles op één pagina past.</p></div>
+      <div class="sheet sheet-none" role="status"><p><strong>De PDF maken is niet gelukt.</strong> Het Word-bestand is er wel. Kijk in Word of alles op één pagina past.</p>
+        <form method="post" action="{{ base }}/opmaak" data-protect-draft="studio-edits" data-pending-form>
+          {% include '_csrf.html' %}
+          <input type="hidden" name="design" value="{{ meta.design }}">
+          <input type="hidden" name="colour" value="{{ meta.colour }}">
+          <button class="button small" type="submit">PDF opnieuw maken als nieuwe versie</button>
+        </form></div>
       {% else %}
       <div class="sheet sheet-none"><p>Een voorbeeld is hier niet beschikbaar. Download het document om het te bekijken.</p></div>
       {% endif %}
@@ -22,9 +60,20 @@
   <aside class="desk-rail" aria-label="Acties voor dit document">
     <div class="rail-get">
       {% if row['pdf_path'] %}<a class="button primary" id="studio-pdf" href="/jobs/{{ job['id'] }}/documents/{{ row['id'] }}/pdf">{{ ui.icon('file-text') }}Download PDF</a>{% endif %}
-      <a class="button" id="studio-docx" href="/jobs/{{ job['id'] }}/documents/{{ row['id'] }}/docx">Word</a>
+      <a class="button{% if not row['pdf_path'] %} primary{% endif %}" id="studio-docx" href="/jobs/{{ job['id'] }}/documents/{{ row['id'] }}/docx">Word</a>
     </div>
-    {% if not latest %}<p class="banner small">{{ ui.icon('clock') }}<span>Je bekijkt versie {{ row['version'] }}. <a href="?tab={{ tab }}">Naar de nieuwste</a></span></p>{% endif %}
+    {% if sent %}
+      <a class="button" href="/sollicitaties#sollicitatie-{{ job['id'] }}">Bekijk deze sollicitatie</a>
+    {% elif latest %}
+      <form method="post" action="/jobs/{{ job['id'] }}/status" data-pending-form data-protect-draft="studio-edits">
+        {% include '_csrf.html' %}
+        <input type="hidden" name="next" value="/sollicitaties#sollicitatie-{{ job['id'] }}">
+        <input type="hidden" name="status" value="applied">
+        <p class="small">Stuur zelf je documenten naar de werkgever. Leg daarna hier vast dat je hebt gereageerd.</p>
+        <button id="studio-applied" class="button" type="submit">Ik heb gereageerd</button>
+      </form>
+    {% endif %}
+    {% if not latest %}<p class="banner small">{{ ui.icon('clock') }}<span>Je bekijkt versie {{ row['version'] }}. <a data-version-link href="{{ studio_url }}?tab={{ tab }}">Naar de nieuwste</a></span></p>{% endif %}
 
     {% if contact_missing %}
     <section class="rail-check rail-contact" aria-labelledby="contact-missing-title">
@@ -37,7 +86,7 @@
     {% if contact_stale and not contact_missing and latest %}
     <section class="rail-note" aria-label="Je gegevens">
       <p class="small">{{ ui.icon('info') }} Je gegevens zijn veranderd sinds deze versie. Bovenaan staat misschien nog iets ouds.</p>
-      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/gegevens/vernieuwen" data-pending-form>
+      <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/gegevens/vernieuwen" data-protect-draft="studio-edits" data-pending-form>
         {% include '_csrf.html' %}<input type="hidden" name="tab" value="{{ tab }}">
         <button class="button small" id="studio-renew-contact" type="submit">Zet mijn gegevens erin</button>
       </form>
@@ -47,7 +96,6 @@
     {% if check_points %}
     <section class="rail-check" aria-labelledby="check-title">
       <h2 id="check-title">{{ ui.icon('triangle-alert') }}Controleer dit voor je verstuurt</h2>
-      <p class="small">Dit staat er wel, maar niet in je gegevens. Een recruiter kan ernaar vragen.</p>
       <ul>{% for item in check_points %}<li>{{ item }}</li>{% endfor %}</ul>
       {% if latest and not old_story and ai_available() and not ai_limited %}
       <form method="post" action="{{ base }}/toon" data-protect-draft="studio-edits" data-pending-form>
@@ -67,22 +115,26 @@
       {% if review.strongest %}<p class="small"><strong>Al sterk:</strong> {{ review.strongest }}</p>{% endif %}
       {% if review.score < 85 %}
       <details><summary class="small">Hoe het beter kan</summary><ul class="small">{% for item in review.fixes or [] %}<li>{{ item }}</li>{% endfor %}</ul>
-      <p class="small">Het meeste winst zit meestal in jouw details: <a href="?tab=plan">beantwoord de vragen in het plan</a> en schrijf opnieuw.</p></details>
+      <p class="small">Het meeste winst zit meestal in jouw details: <a href="{{ studio_url }}?tab=plan">beantwoord de vragen in het plan</a> en schrijf opnieuw.</p></details>
       {% endif %}
     </section>
     {% endif %}
 
+    {% if review.score is not defined or review.score is none %}
+      <p class="small" id="studio-unreviewed">Deze versie is nog niet door AI beoordeeld. Controleer zelf de tekst en de feiten.</p>
+    {% endif %}
     {% if meta.design == 'eigen' %}<p class="small">Je Word-sjabloon behoudt de oorspronkelijke werkervaring. Tekst aanpassen of herschrijven gebruikt de standaardopmaak om alle wijzigingen te tonen.</p>{% endif %}
     {% if old_story %}
-    <p class="small">Deze versie kan een verwijderd verhaal bevatten. Schrijf vanuit <a href="?tab=plan">je plan</a> een nieuwe tekst om de toon te veranderen.</p>
+    <p class="small">Deze versie kan een verwijderd verhaal bevatten. Schrijf vanuit <a href="{{ studio_url }}?tab=plan">je plan</a> een nieuwe tekst om de toon te veranderen.</p>
     {% elif ai_available() and not ai_limited %}
     <section aria-labelledby="tone-title">
       <h2 id="tone-title">Toon</h2>
+      <p class="small muted">Elke keuze maakt een nieuwe versie met AI en telt mee voor je daglimiet.</p>
       <form method="post" action="{{ base }}/toon" class="tone-row" data-protect-draft="studio-edits" data-pending-form>
         {% include '_csrf.html' %}
         {% for tone in tones %}<button class="button small" type="submit" name="tone" value="{{ tone }}">{{ tone | capitalize }}</button>{% endfor %}
       </form>
-      <p class="small muted">Maakt een nieuwe versie met AI. Duurt even en gaat door als je verder klikt.</p>
+
     </section>
 
     {% endif %}
@@ -92,7 +144,7 @@
         {% include '_csrf.html' %}
         <fieldset class="look-designs"><legend class="visually-hidden">Ontwerp</legend>
           {% for id, label in designs.items() %}
-          <label class="look-option"><input type="radio" name="design" value="{{ id }}"{% if meta.design == id %} checked{% endif %}><span><strong>{{ label.split(':')[0] }}</strong><span class="small muted">{{ label.split(':')[1] | trim | capitalize }}</span></span></label>
+          <label class="look-option"><input type="radio" name="design" value="{{ id }}"{% if meta.design == id %} checked{% endif %}><span><strong>{{ label.split(':')[0] }}</strong><span class="small muted">{% if is_cv %}{{ label.split(':')[1] | trim | capitalize | replace('Één', 'Eén') }}{% else %}{{ {'kantlijn':'Gekleurde naam met een lijn onder je gegevens', 'helder':'Eén kolom met een rustige kop', 'blok':'Je naam en gegevens op een kleurvlak'}[id] }}{% endif %}</span></span></label>
           {% endfor %}
           {% if is_cv and own_layout %}
           <label class="look-option"><input type="radio" name="design" value="eigen"{% if meta.design == 'eigen' %} checked{% endif %}><span><strong>Mijn eigen Word-cv</strong><span class="small muted">Je eigen inhoud met de opgeslagen contactgegevens, het nieuwe profiel en de sterke punten. Controleer je oude werkervaring.</span></span></label>
@@ -100,50 +152,22 @@
         </fieldset>
         <fieldset class="look-colours"><legend class="small">Kleur</legend>
           {% for id, colour in colours.items() %}
-          <label class="swatch" title="{{ colour[0] }}" style="--swatch:#{{ colour[1] }}"><input type="radio" name="colour" value="{{ id }}"{% if meta.colour == id %} checked{% endif %}><span class="visually-hidden">{{ colour[0] }}</span></label>
+          <label class="swatch" title="{{ colour[0] }}" style="--swatch:#{{ colour[1] }}"><input type="radio" name="colour" value="{{ id }}"{% if meta.colour == id %} checked{% endif %}><span>{{ colour[0] }}</span></label>
           {% endfor %}
         </fieldset>
-        <p class="small muted">De opmaak geldt voor de opgeslagen tekst. Sla je tekstwijzigingen eerst op.</p>
+        <p class="small muted">Maakt een nieuwe versie zonder AI. Sla je tekstwijzigingen eerst op.</p>
         <button class="button small" type="submit">Opmaak toepassen</button>
       </form>
     </section>
-
-    <details class="rail-edit">
-      <summary><h2>Tekst aanpassen</h2></summary>
-      <form method="post" action="{{ base }}/tekst" class="edit-form" id="studio-edits" data-pending-form>
-        {% include '_csrf.html' %}
-        {% if is_cv %}
-          <div class="field"><label for="e-head">Kop onder je naam</label><input id="e-head" name="kop" required pattern=".*\S.*\S.*" title="Minstens twee tekens" minlength="2" maxlength="110" value="{{ content.headline }}"></div>
-          <div class="field"><label for="e-profile">Profiel</label><textarea id="e-profile" name="profiel" rows="5" required minlength="60" maxlength="800" data-trimmed>{{ content.profile }}</textarea></div>
-          <div class="field"><label for="e-high">Voor deze rol</label><span class="hint">Eén per regel</span><textarea id="e-high" name="hoogtepunten" rows="5" data-lines="2-5">{{ content.highlights | join('\n') }}</textarea></div>
-          <input type="hidden" name="rollen" value="{{ content.experience | length }}">
-          {% for role in content.experience %}
-          <fieldset class="edit-role"><legend>{{ role.role }}</legend>
-            <div class="field"><label for="e-r{{ loop.index0 }}">Functie</label><input id="e-r{{ loop.index0 }}" name="rol_{{ loop.index0 }}" maxlength="120" value="{{ role.role }}"><span class="hint">Leeg laten haalt deze rol weg.</span></div>
-            <div class="field"><label for="e-o{{ loop.index0 }}">Organisatie</label><input id="e-o{{ loop.index0 }}" name="organisatie_{{ loop.index0 }}" maxlength="120" value="{{ role.organisation }}"></div>
-            <div class="field"><label for="e-p{{ loop.index0 }}">Periode</label><input id="e-p{{ loop.index0 }}" name="periode_{{ loop.index0 }}" maxlength="60" value="{{ role.period }}"></div>
-            <div class="field"><label for="e-b{{ loop.index0 }}">Punten, één per regel</label><textarea id="e-b{{ loop.index0 }}" name="punten_{{ loop.index0 }}" rows="4" data-lines="0-7">{{ role.bullets | join('\n') }}</textarea></div>
-          </fieldset>
-          {% endfor %}
-          <div class="field"><label for="e-edu">Opleiding</label><span class="hint">Eén per regel: opleiding | instelling | jaar</span><textarea id="e-edu" name="opleiding" rows="3" data-lines="0-8" data-parts="160,120,60">{% for item in content.education %}{{ item.title }} | {{ item.organisation }} | {{ item.period }}{{ '\n' }}{% endfor %}</textarea></div>
-          <div class="field"><label for="e-skills">Vaardigheden, één per regel</label><textarea id="e-skills" name="vaardigheden" rows="5" data-lines="0-20">{{ content.skills | join('\n') }}</textarea></div>
-          <div class="field"><label for="e-lang">Talen, één per regel</label><textarea id="e-lang" name="talen" rows="2" data-lines="0-8">{{ content.languages | join('\n') }}</textarea></div>
-        {% else %}
-          <div class="field"><label for="e-salute">Aanhef</label><input id="e-salute" name="aanhef" required pattern=".*\S.*\S.*" title="Minstens twee tekens" minlength="2" maxlength="90" value="{{ content.salutation }}"></div>
-          <div class="field"><label for="e-text">Brief</label><span class="hint">Laat een lege regel tussen alinea's.</span><textarea id="e-text" name="tekst" rows="18" data-blocks="2-6">{{ content.paragraphs | join('\n\n') }}</textarea></div>
-        {% endif %}
-        <button class="button primary" type="submit">Opslaan als nieuwe versie</button>
-      </form>
-    </details>
 
     <details>
       <summary><h2>Eerdere versies</h2></summary>
       <ul class="plain-list small">
         {% for item in versions[row['kind']] %}
-        <li class="version-row"><span><a href="?tab={{ tab }}&versie={{ item.row['id'] }}"{% if item.row['id'] == row['id'] %} aria-current="true"{% endif %}>Versie {{ item.row['version'] }}</a>, {{ ui.nl_date(item.row['created_at'], time=True) }}{% if item.meta.edited %}, zelf aangepast{% elif item.meta.tone %}, {{ item.meta.tone }}{% endif %}</span>
-          <details class="doc-remove">
+        <li class="version-row"><span><a data-version-link href="{{ studio_url }}?tab={{ tab }}&versie={{ item.row['id'] }}"{% if item.row['id'] == row['id'] %} aria-current="true"{% endif %}>Versie {{ item.row['version'] }}</a>, {{ ui.nl_date(item.row['created_at'], time=True) }}{% if item.meta.edited %}, zelf aangepast{% elif item.meta.tone %}, {{ item.meta.tone }}{% endif %}</span>
+          <details class="doc-remove" data-menu>
             <summary aria-label="Versie {{ item.row['version'] }} verwijderen">Verwijderen</summary>
-            <form method="post" action="/jobs/{{ job['id'] }}/documents/{{ item.row['id'] }}/verwijderen" data-pending-form>
+            <form method="post" action="/jobs/{{ job['id'] }}/documents/{{ item.row['id'] }}/verwijderen" data-protect-draft="studio-edits" data-pending-form>
               {% include '_csrf.html' %}<input type="hidden" name="next" value="/jobs/{{ job['id'] }}/sollicitatie">
               <span>Versie {{ item.row['version'] }} is daarna echt weg.</span>
               <button class="button small danger" type="submit">Definitief verwijderen</button>
@@ -155,7 +179,7 @@
     </details>
 
     {% if not contact_missing %}
-    <details>
+    <details{% if contact_errors %} open{% endif %}>
       <summary><h2>Jouw gegevens</h2></summary>
       {% include "_studio_contact.html" %}
     </details>

@@ -1,7 +1,6 @@
 # Admin review and plan
 
-Status: review done on 2026-11-06; step 1 (the login log) approved and built
-the same day on branch `login-log`. Steps 2 to 4 wait for approval.
+**Archived.** Historical review from 6 November 2026. The administration changes have shipped. See the [design record](admin-design.md) for the follow-up.
 
 Walked as a test administrator on a private copy of the local data, at 800 px
 and on a 375 px phone: Systeem (`/admin`), Gebruikers (`/users`), AI-modellen

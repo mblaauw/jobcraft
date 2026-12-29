@@ -38,7 +38,3 @@ def cv_tailoring_model(strong_count: int = 5) -> type[CvTailoring]:
         __base__=CvTailoring,
         strong_points=(list[point], Field(min_length=strong_count, max_length=strong_count)),
     )
-
-
-class Letter(BaseModel):
-    paragraphs: list[str] = Field(min_length=1)

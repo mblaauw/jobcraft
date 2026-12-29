@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
@@ -30,7 +28,7 @@ def _create_session(
     token = secrets.token_urlsafe(32)
     csrf_token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         if user_id is None:
             # Every visit of the sign-in page starts one; they are worth nothing once ended.
             con.execute("DELETE FROM auth_sessions WHERE user_id IS NULL AND expires_at<=?", (_iso(now),))
@@ -53,7 +51,7 @@ def _create_session(
 
 
 def _session_row(token_hash: str):
-    with closing(store.connect()) as con:
+    with store.connect() as con:
         return con.execute(
             "SELECT * FROM auth_sessions WHERE token_hash=?", (token_hash,)
         ).fetchone()
@@ -68,7 +66,7 @@ def _touch_session(token_hash: str, last_seen: str) -> None:
     # the worker holds the write lock (a re-rank, a scan) a five-second wait here would stall
     # every page of every user. A missed touch is made at the next request.
     try:
-        with closing(store.connect()) as con, con:
+        with store.connect() as con:
             con.execute("PRAGMA busy_timeout=50")
             con.execute(
                 "UPDATE auth_sessions SET last_seen_at=? WHERE token_hash=?", (now_iso(), token_hash)
@@ -79,19 +77,19 @@ def _touch_session(token_hash: str, last_seen: str) -> None:
 
 
 def _revoke_session(token_hash: str) -> None:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         con.execute("UPDATE auth_sessions SET revoked=1 WHERE token_hash=?", (token_hash,))
 
 
 
 def _delete_session(token_hash: str) -> None:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         con.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash,))
 
 
 
 def _revoke_sessions_for(user_id: str) -> int:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         cursor = con.execute(
             "UPDATE auth_sessions SET revoked=1 WHERE user_id=? AND revoked=0", (user_id,)
         )
@@ -100,7 +98,7 @@ def _revoke_sessions_for(user_id: str) -> int:
 
 
 def _revoke_other_sessions(user_id: str, keep_token_hash: str | None) -> int:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         cursor = con.execute(
             "UPDATE auth_sessions SET revoked=1"
             " WHERE user_id=? AND revoked=0 AND token_hash IS NOT ?",
@@ -112,7 +110,7 @@ def _revoke_other_sessions(user_id: str, keep_token_hash: str | None) -> int:
 
 def _rotate_csrf(token_hash: str) -> str | None:
     csrf_token = secrets.token_urlsafe(32)
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         cursor = con.execute(
             "UPDATE auth_sessions SET csrf_token=? WHERE token_hash=?", (csrf_token, token_hash)
         )
@@ -144,16 +142,6 @@ def _session_for_request(request: Request) -> tuple[dict | None, dict | None, bo
 
 
 
-def _cookie_secure() -> bool:
-    """Optional hardening: APP_COOKIE_SECURE=1 behind TLS. Defaults to off (localhost)."""
-    value = getattr(config, "APP_COOKIE_SECURE", None)
-    if value is None:
-        value = os.environ.get("APP_COOKIE_SECURE", "")
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() in ("1", "true", "yes", "on")
-
-
 
 def _set_session_cookie(response: Response, token: str, max_age: int) -> None:
     response.set_cookie(
@@ -163,13 +151,13 @@ def _set_session_cookie(response: Response, token: str, max_age: int) -> None:
         httponly=True,
         samesite="lax",
         path="/",
-        secure=_cookie_secure(),
+        secure=config.cookie_secure(),
     )
 
 
 
 def _clear_session_cookie(response: Response) -> None:
     response.delete_cookie(
-        COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=_cookie_secure()
+        COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=config.cookie_secure()
     )
 

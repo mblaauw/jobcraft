@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
 from bs4 import BeautifulSoup
 
+from . import tasks, tenancy
 from .adapters.common import page_text
 from .job_import import ImportBlocked, _get
 from .source_http import USER_AGENT
@@ -22,6 +25,10 @@ from .source_http import USER_AGENT
 log = logging.getLogger("jobcraft")
 
 MAX_PAGES = 3
+RESEARCH_SECONDS = 7.5
+# A slow resolver can outlive a network timeout. Bound the total number of reads
+# across accounts, including stragglers from a previous search.
+_READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="employer")
 PAGE_CHARS = 5000
 _ABOUT = re.compile(r"\bover[- ]?(ons|de[- ](gemeente|organisatie|provincie))\b|\babout\b|organisatie|wie[- ]zijn|missie|strategie|ambitie|visie", re.I)
 _LEGAL = re.compile(r"\b(b\.?v\.?|n\.?v\.?|holding|group|groep|nederland|the netherlands|stichting|vof)\b", re.I)
@@ -51,6 +58,8 @@ def _fetch(client: httpx.Client, url: str, robots: dict) -> str:
     try:
         if host not in robots:
             answer = _get(client, f"{host}/robots.txt")
+            if answer.status_code in (401, 403, 429) or answer.status_code >= 500:
+                return ""
             policy = RobotFileParser()
             policy.parse(answer.text.splitlines() if answer.status_code < 400 else [])
             robots[host] = policy
@@ -109,37 +118,73 @@ def _wikipedia(client: httpx.Client, company: str) -> dict | None:
     return {"url": address, "title": "Wikipedia", "text": extract[:PAGE_CHARS]}
 
 
-def gather(job: dict) -> list[dict]:
-    """Up to a few pages about the employer: [{url, title, text}]. Never raises."""
-    company = str(job.get("company") or "").strip()
-    if len(company) < 3:
-        return []
-    pages: list[dict] = []
-    robots: dict[str, RobotFileParser] = {}
+def _read(deadline, function, *args):
+    """Own and close the connection here even if the caller has stopped waiting."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or tasks.stopping():
+        return None
     try:
         with httpx.Client(
-            timeout=10, follow_redirects=False, headers={"User-Agent": USER_AGENT},
+            timeout=min(remaining, 2.5), follow_redirects=False, headers={"User-Agent": USER_AGENT},
             trust_env=False,  # as in job_import: a proxy would resolve the name itself
         ) as client:
-            for address in _site_of(job, company):
-                html = _fetch(client, address, robots)
-                text = page_text(html) if html else ""
-                # A short name in full ("Albert Heijn": "Heijn" alone also fits a namesake); of a
-                # long one the last word, since sites write "UMC Utrecht" and "Philips".
-                words = _name_words(company)
-                if len(text) < 200 or not _mentions(text, " ".join(words if len(words) <= 2 else words[-1:])):
-                    continue  # A parked domain or someone else with a similar name.
-                pages.append({"url": address, "title": "Website", "text": text[:PAGE_CHARS]})
-                for link in _about_links(html, address)[:4]:
-                    if len(pages) >= MAX_PAGES:
-                        break
-                    more = page_text(_fetch(client, link, robots) or "")
-                    if len(more) >= 200:
-                        pages.append({"url": link, "title": "Website", "text": more[:PAGE_CHARS]})
-                break
-            encyclopedia = _wikipedia(client, company)
-            if encyclopedia and len(pages) <= MAX_PAGES:
-                pages.append(encyclopedia)
-    except Exception as exc:  # Research is a bonus: a letter must never fail because of it.
+            return function(client, *args)
+    except Exception as exc:
         log.warning("employer research failed: %s", type(exc).__name__)
+        return None
+
+
+def _website(client, address, company, deadline):
+    robots = {}
+    html = _fetch(client, address, robots)
+    text = page_text(html) if html else ""
+    words = _name_words(company)
+    if len(text) < 200 or not _mentions(text, " ".join(words if len(words) <= 2 else words[-1:])):
+        return []  # A parked domain or someone else with a similar name.
+    pages = [{"url": address, "title": "Website", "text": text[:PAGE_CHARS]}]
+    for link in _about_links(html, address)[:4]:
+        if len(pages) >= MAX_PAGES or time.monotonic() >= deadline or tasks.stopping():
+            break
+        more = page_text(_fetch(client, link, robots) or "")
+        if len(more) >= 200:
+            pages.append({"url": link, "title": "Website", "text": more[:PAGE_CHARS]})
     return pages
+
+
+def gather(job: dict) -> list[dict]:
+    """Prefer the first verified domain, with one wall-clock budget for all sources."""
+    company = str(job.get("company") or "").strip()
+    if len(company) < 3 or tasks.stopping():
+        return []
+    deadline = time.monotonic() + RESEARCH_SECONDS
+    pending = {}
+    websites = {}
+    encyclopedia = None
+    try:
+        for index, address in enumerate(_site_of(job, company)):
+            future = _READERS.submit(tenancy.capture(_read), deadline, _website, address, company, deadline)
+            pending[future] = index
+        wiki = _READERS.submit(tenancy.capture(_read), deadline, _wikipedia, company)
+        pending[wiki] = None
+        while pending and not tasks.stopping():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            done, _ = wait(pending, timeout=min(remaining, 0.25), return_when=FIRST_COMPLETED)
+            for future in done:
+                priority = pending.pop(future)
+                if future is wiki:
+                    encyclopedia = future.result()
+                elif pages := future.result():
+                    websites[priority] = pages
+            if websites and wiki not in pending and all(index > min(websites) for index in pending.values()):
+                break
+    except Exception as exc:  # Research is optional even if a link is malformed.
+        log.warning("employer research failed: %s", type(exc).__name__)
+    finally:
+        for future in pending:
+            future.cancel()
+    result = websites[min(websites)] if websites else []
+    if encyclopedia:
+        result.append(encyclopedia)
+    return result

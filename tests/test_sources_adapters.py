@@ -3,7 +3,6 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 import pytest
-from test_jobs_page import client  # noqa: F401
 
 from app import sources
 
@@ -109,7 +108,7 @@ def test_parse_hn_cards_extracts_title_employer_and_labels():
     assert card["labels"]["Aantal uren"] == "32 - 36 uur"
 
 
-def test_getro_board_reads_new_jobs_and_keeps_live_ones_from_expiring(client, monkeypatch):  # noqa: F811
+def test_getro_board_reads_new_jobs_and_keeps_live_ones_from_expiring(client, monkeypatch):
     import json as _json
 
     import httpx

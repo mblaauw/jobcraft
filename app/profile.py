@@ -40,7 +40,6 @@ INTERVIEW_PLAN_FILE = config.PROFILE_DIR / "interview-plan.md"
 HISTORY_DIR = config.PROFILE_DIR / "history"
 DRAFTS_DIR = config.PROFILE_DIR / "drafts"
 
-PRIVATE_HEADING = "Privé"
 ANSWERS_HEADING = "Uit het gesprek"
 HIDDEN_HEADINGS = ("Open vragen", "Privé")
 CONSOLIDATION_COST_NOTE = "~$0.005–0.018 · 20–90 s"
@@ -81,6 +80,10 @@ def seeker(user: dict) -> bool:
             return profile_exists()
     except Exception:
         return False
+
+
+def needs_start() -> bool:
+    return tenancy.user_id() != tenancy.LEGACY_ID and not profile_exists()
 
 
 def profile_exists() -> bool:

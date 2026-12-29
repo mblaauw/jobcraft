@@ -15,17 +15,15 @@
   <div class="profile-read">
     {% for section in sections %}
       {% set private = section.heading | hidden_heading %}
-      {% set open_q = False %}
       <details class="profile-card{% if private %} private{% endif %}">
         <summary>
           <span class="profile-card-head">
-            <span class="profile-card-title">{% if private %}{{ ui.icon('lock') }}{{ section.heading }}{% elif open_q %}{{ ui.icon('message-circle') }}Nog open{% else %}{{ section.heading or 'Inleiding' }}{% endif %}</span>
+            <span class="profile-card-title">{% if private %}{{ ui.icon('lock') }}{{ section.heading }}{% else %}{{ section.heading or 'Inleiding' }}{% endif %}</span>
             <span class="profile-card-teaser">{{ section.text | teaser }}</span>
           </span>
           {{ ui.icon('chevron-down', 'chev') }}
         </summary>
         {% if private %}<p class="small subtle">Alleen voor jou. Dit wordt nooit gebruikt voor matching, cv’s of brieven.</p>{% endif %}
-        {% if open_q %}<p class="small subtle">Hier gaat een volgend gesprek op in.</p>{% endif %}
         <div class="profile-text">{{ section.text | prose }}</div>
         {% if section.heading %}
         <details class="profile-edit">
@@ -36,7 +34,7 @@
             <label class="visually-hidden" for="section-{{ loop.index }}">{{ section.heading }}</label>
             <textarea id="section-{{ loop.index }}" class="prose-edit" name="text" data-autogrow spellcheck="true">{{ section.text }}</textarea>
             <p class="small subtle">Een regel met <code>- </code> wordt een opsomming, <code>**zo**</code> wordt vet. De vorige versie blijft bewaard.</p>
-            <div class="btn-row"><button class="button primary small" type="submit">Opslaan</button></div>
+            <div class="btn-row"><button class="button small" type="submit">Opslaan</button></div>
           </form>
         </details>
         {% endif %}

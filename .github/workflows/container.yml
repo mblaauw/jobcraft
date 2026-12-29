@@ -1,8 +1,14 @@
 name: Container
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
+      - app/**
+      - prompts/**
+      - seeds/**
+      - .opencode/skills/**
       - Dockerfile
       - .dockerignore
       - compose.yaml

@@ -35,6 +35,9 @@ def _profile_meta() -> dict:
 
 
 def _profile_context(**extra) -> dict:
+    from .workflows import proposal_failure
+
+    status = store.meta_get("bootstrap_status", "idle")
     draft_pair = profile.pending_draft()
     draft = draft_pair[1] if draft_pair else None
     current = profile.read_profile()
@@ -58,7 +61,9 @@ def _profile_context(**extra) -> dict:
         "editor_lines": (current.count("\n") + 1) if current else 0,
         "versions": store.list_profile_versions(20),
         "seed": profile.seed_status(),
-        "bootstrap_status": store.meta_get("bootstrap_status", "idle"),
+        "bootstrap_status": status,
+        "proposal_failure": proposal_failure(status),
+        "proposal_full": store.meta_get("consolidation_full") == "1",
         "bootstrapped_at": store.meta_get("profile_bootstrapped_at"),
         "usage": store.usage_total(),
         "draft": draft,

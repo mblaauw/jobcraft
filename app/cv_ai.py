@@ -271,7 +271,9 @@ def _scoped(task, work) -> dict | tasks.Failed:
             return outcome
     except Exception:
         log.exception("cv %s failed", task["kind"])
-        _set_status("error", task["kind"].removeprefix("cv_"), error="Dit lukte niet. Probeer het opnieuw.")
+        kind = task["kind"].removeprefix("cv_")
+        action = "Je cv inlezen" if kind == "import" else "Je cv laten nakijken"
+        _set_status("error", kind, error=f"{action} is mislukt. Probeer het opnieuw.")
         return tasks.Failed("De cv-taak is mislukt.")
     return {}
 

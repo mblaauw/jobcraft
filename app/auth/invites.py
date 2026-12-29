@@ -8,7 +8,6 @@ import re
 import secrets
 import sqlite3
 import uuid
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Form, Request
@@ -25,8 +24,8 @@ from .constants import (
     ROLE_USER,
     SESSION_TTL_SECONDS,
     log,
-    router,
 )
+from .http import router
 from .security import current_user, require_admin
 from .sessions import _create_session, _revoke_session, _session_row, _set_session_cookie
 from .users import _get_user_by_username, _insert_user, _mark_login
@@ -51,7 +50,7 @@ def create_invite() -> str:
     """Only a hash is stored, so a copy of the database holds no usable link."""
     token = secrets.token_urlsafe(32)
     expires = datetime.now(UTC) + timedelta(days=INVITE_DAYS)
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         for row in con.execute("SELECT key, value FROM meta WHERE key LIKE 'invite:%'").fetchall():
             if not _open(row["value"]):
                 con.execute("DELETE FROM meta WHERE key=?", (row["key"],))
@@ -63,14 +62,14 @@ def create_invite() -> str:
 
 
 def invite_open(token: str) -> bool:
-    with closing(store.connect()) as con:
+    with store.connect() as con:
         row = con.execute("SELECT value FROM meta WHERE key=?", (_key(token),)).fetchone()
     return _open(row["value"] if row else None)
 
 
 def consume_invite(token: str) -> str | None:
     """Atomic, so two simultaneous submits cannot both create an account."""
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         row = con.execute(
             "DELETE FROM meta WHERE key=? RETURNING value", (_key(token),)
         ).fetchone()
@@ -79,7 +78,7 @@ def consume_invite(token: str) -> str | None:
 
 
 def _restore_invite(token: str, value: str) -> None:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         con.execute("INSERT INTO meta(key,value) VALUES (?,?)", (_key(token), value))
 
 

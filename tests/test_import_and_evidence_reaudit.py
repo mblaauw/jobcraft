@@ -2,7 +2,6 @@
 
 import pytest
 from bs4 import BeautifulSoup
-from test_jobs_page import client  # noqa: F401
 
 from app import (
     account_data,
@@ -19,7 +18,7 @@ from app import (
 from tests.factories import add_job
 
 
-def test_reimport_keeps_the_application_and_original_fragment_link(client):  # noqa: F811
+def test_reimport_keeps_the_application_and_original_fragment_link(client):
     fields = {"title": "Planner", "company": "Atlas", "description": "Plannen maken"}
     url = "https://example.test/portal/#/jobs/1"
     first = job_import.add(fields, url)
@@ -37,7 +36,7 @@ def test_reimport_keeps_the_application_and_original_fragment_link(client):  # n
     assert page.select_one("#detail-original")["href"] == "https://example.test/other"
 
 
-def test_readings_belong_to_input_employer_and_private_owner(client, monkeypatch):  # noqa: F811
+def test_readings_belong_to_input_employer_and_private_owner(client, monkeypatch):
     member = auth._get_user_by_username("test-user")["id"]
     fields = {"title": "Planner", "description": "Dezelfde vacaturetekst.", "company": "Atlas"}
     reading = {"summary": "Atlas", "sections": [{"kind": "role"}]}

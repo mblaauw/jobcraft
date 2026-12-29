@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from datetime import date
 
-from test_jobs_page import client  # noqa: F401
-
 from app import today
 
 TODAY = date(2026, 11, 3)
@@ -71,7 +69,7 @@ def test_the_summary_says_what_today_is_about():
     assert today.summary([{}, {}], 4) == "Vandaag: 2 dingen om te doen en 4 nieuwe vacatures die passen."
 
 
-def test_the_overview_triages_in_place(client, monkeypatch):  # noqa: F811
+def test_the_overview_triages_in_place(client, monkeypatch):
     from app import profile, store
     from tests.test_jobs_page import add_job
 
@@ -88,7 +86,7 @@ def test_the_overview_triages_in_place(client, monkeypatch):  # noqa: F811
     assert store.meta_get(today.VISIT_KEY)
 
 
-def test_new_matches_skip_far_jobs_and_count_only_what_arrived_since_the_visit(client):  # noqa: F811
+def test_new_matches_skip_far_jobs_and_count_only_what_arrived_since_the_visit(client):
     import json
 
     from app import store

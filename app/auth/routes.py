@@ -23,9 +23,9 @@ from .constants import (
     ROLES,
     SESSION_TTL_SECONDS,
     log,
-    router,
 )
 from .credentials import _verify_dummy_password, verify_password
+from .http import router
 from .rate_limit import _clear_failures, _failure_key, _rate_limit_wait, _record_failure
 from .security import current_user, require_admin, require_user, safe_next
 from .sessions import (

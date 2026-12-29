@@ -9,42 +9,10 @@ from contextlib import closing
 
 import pytest
 from docx import Document
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader
 
-from app import account_data, auth, config, store, tenancy
+from app import account_data, store, tenancy
 from deploy import backup
-
-
-@pytest.fixture()
-def two_accounts():
-    auth.init_auth()
-    auth._insert_user("member", "member", "Lid", "user", "member-password-1")
-    job_id, _ = store.upsert_job({
-        "source_id": "test", "url": "https://example.test/1", "title": "Adviseur",
-        "description": "Maak een advies.", "content_hash": "job",
-    })
-    for owner in ("legacy", "member"):
-        with tenancy.scope({"id": owner}):
-            folder = config.jobs_dir() / "application"
-            folder.mkdir(parents=True)
-            docx = folder / "resume-v1.docx"
-            pdf = folder / "resume-v1.pdf"
-            doc = Document()
-            doc.add_paragraph(owner)
-            doc.save(docx)
-            with PdfWriter() as writer:
-                writer.add_blank_page(width=200, height=300)
-                writer.add_metadata({"/Title": owner})
-                writer.write(pdf)
-            store.add_document(
-                job_id, "resume", 1, str(docx.relative_to(config.DATA_DIR)),
-                str(pdf.relative_to(config.DATA_DIR)), "{}",
-            )
-            root = config.workspace_dir()
-            (root / "templates" / ".cv-previews").mkdir(parents=True)
-            (root / "templates" / ".cv-previews" / "pending.json").write_text("pending")
-            (root / "templates" / "identity.json").write_text(owner)
-    return config.DATA_DIR
 
 
 def test_restore_opens_every_file_from_the_restored_database(two_accounts, tmp_path):

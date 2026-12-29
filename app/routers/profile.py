@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (
     HTMLResponse,
     RedirectResponse,
@@ -37,13 +37,14 @@ from ..web import templates
 from ..web_helpers import _jobs_return_target, _profile_context
 from ..workspace_edits import editing
 from ..workspace_paths import profile_file
+from . import preference_forms
 
 log = logging.getLogger("jobcraft")
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
 
-TABS = ("cv", "zoek", "positie", "notities")
+TABS = ("cv", "zoek", "positie", "notities", "versies")
 OLD_TABS = {"meer": "notities"}  # links from before the advanced tab was folded away
 # Parts of the profile text that say what someone looks for, edited on Wat ik zoek.
 WISH_HEADINGS = ("Zoekprofiel", "Werkvoorkeuren", "Energie en ritme", "Afknappers")
@@ -61,19 +62,22 @@ def profile_page(request: Request):
     return _render_profile(request)
 
 
-def _render_profile(request: Request, **edits):
+def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **edits):
     query = request.query_params
     saved, error = query.get("saved", ""), query.get("error", "")
     tab = query.get("tab") or ("notities" if saved or error else "cv")
     tab = "notities" if edits else OLD_TABS.get(tab, tab)
+    if rejected_wishes:
+        saved, error, tab = "", rejected_wishes["error"], "zoek"
     tab = tab if tab in TABS else "cv"
     data = cv_model.load()
     current = profile.read_profile()
     wishes = {}
+    if tab == "versies":
+        wishes["history"] = profile_versions.history()
     if tab == "notities":
         wishes = {
             "notes": private_notes.load(),
-            "history": profile_versions.history(),
             "kept_sections": [
                 item
                 for item in profile.split_sections(current)
@@ -81,10 +85,17 @@ def _render_profile(request: Request, **edits):
             ],
         }
     if tab == "zoek":
+        original = profile.read_preferences()
+        shown = rejected_wishes["preferences"] if rejected_wishes else original
+        submitted = rejected_wishes["form"] if rejected_wishes else {}
+        sections = [item for item in profile.split_sections(current) if item["heading"] in WISH_HEADINGS]
         wishes = {
-            "choices": onboarding.choices_context(profile.read_preferences()),
-            "home_revision": _home_revision,
-            "wish_sections": [item for item in profile.split_sections(current) if item["heading"] in WISH_HEADINGS],
+            "preferences": shown,
+            "choices": onboarding.choices_context(shown),
+            "home_revision": preference_forms.revision(original["home"]),
+            "words_revision": preference_forms.revision(sections),
+            "wish_sections": sections,
+            "submitted": submitted,
         }
     return templates.TemplateResponse(
         request,
@@ -184,70 +195,37 @@ def profile_save_draft(
     return RedirectResponse(url="/profile?saved=draft", status_code=303)
 
 
-def _home_revision(home: dict) -> str:
-    return hashlib.sha256(json.dumps(home, sort_keys=True).encode()).hexdigest()
-
-
 @router.post("/profile/home")
-@editing()
-def profile_home(
-    place: str = Form(""),
-    bike_minutes: int = Form(30),
-    bike_kind: str = Form("ebike"),
-    transit_minutes: int = Form(35),
-    car_minutes: int = Form(0),
-    lat: str = Form(""),
-    lon: str = Form(""),
-    original_home: str = Form(""),
-):
-    preferences = profile.read_preferences()
-    previous = preferences["home"]
-    if original_home and original_home != _home_revision(previous):
-        return RedirectResponse(url="/profile?tab=zoek&error=home_changed#reisbereik", status_code=303)
-    label = " ".join(place.split()) or "Nog niet ingesteld"
-    known = label.lower() in geo.PLACES
-    if known:
-        label = geo.PLACE_LABELS[label.lower()]
-    coords = geo.PLACES.get(label.lower())
-    if coords is None:
-        try:
-            coords = (float(lat), float(lon)) if lat.strip() and lon.strip() else None
-        except ValueError:
-            coords = None
-    if (lat.strip() or lon.strip()) and (coords is None or not geo.valid_coordinates(*coords)):
-        raise HTTPException(status_code=400, detail="Vul geldige breedte- en lengtecoördinaten in.")
-    if coords is not None and not geo.valid_coordinates(*coords):
-        raise HTTPException(status_code=400, detail="Vul geldige breedte- en lengtecoördinaten in.")
-    # The collapsed form includes the old coordinates even after a place edit.
-    if not known and (not place.strip() or (
-        label.casefold() != previous["label"].casefold() and coords == (previous["lat"], previous["lon"])
-    )):
-        coords = None
-    preferences["home"] = {
-        "label": label,
-        "lat": coords[0] if coords else 0.0,
-        "lon": coords[1] if coords else 0.0,
-        "bike_minutes": geo.budget(bike_minutes, 180),
-        "bike_kind": "fiets" if bike_kind == "fiets" else "ebike",
-        "transit_minutes": geo.budget(transit_minutes, 240),
-        "car_minutes": geo.budget(car_minutes, 180),
-    }
-    profile.write_preferences(preferences)
+async def profile_home(request: Request):
+    """Still accept travel-only submissions from older tabs."""
+    return await run_in_threadpool(_save_profile_home, await request.form())
+
+
+def _save_profile_home(form):
+    with editing():
+        preferences = profile.read_preferences()
+        home, error = preference_forms.profile_home(form, preferences["home"])
+        if error:
+            return RedirectResponse(url=f"/profile?tab=zoek&error={error}#reisbereik", status_code=303)
+        preferences["home"] = home
+        profile.write_preferences(preferences)
     _assess_soon("rerank")
-    if coords is None and label != "Nog niet ingesteld":
-        # Saved, but travel times stay unknown until coordinates are given.
-        return RedirectResponse(url="/profile?tab=zoek&error=place#reisbereik", status_code=303)
     return RedirectResponse(url="/profile?tab=zoek&saved=home#reisbereik", status_code=303)
 
 
 @router.post("/jobs/reisbereik")
 async def jobs_reach_save(request: Request):
     """Keep the reach tried on the vacancy list as your own, then show the list with it."""
-    form = await request.form()
+    return await run_in_threadpool(_save_reach, await request.form())
+
+
+def _save_reach(form):
     raw = str(form.get("reis") or "")
-    minutes = int(raw) if raw.isdigit() else reach.longest(geo.home()) or 30
+    minutes = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 3 else reach.longest(geo.home()) or 30
     picked = {part for value in form.getlist("met") for part in str(value).split(",")}
     modes = [value for value, _, _ in reach.MODES if value in picked]
+    if not modes or not minutes:
+        raise HTTPException(status_code=400, detail="Kies een vervoermiddel en een reistijd boven nul.")
     with editing():
         preferences = profile.read_preferences()
         preferences["home"] |= reach.budgets(geo.budget(minutes, 180), modes)
@@ -261,13 +239,40 @@ async def jobs_reach_save(request: Request):
 @router.post("/profile/zoek")
 async def profile_wishes(request: Request):
     """Wat ik zoek: the choices that steer matching, saved together and ranked again soon."""
-    form = await request.form()
+    return await run_in_threadpool(_save_profile_wishes, request, await request.form())
+
+
+def _save_profile_wishes(request: Request, form):
     with editing():
         preferences = profile.read_preferences()
-        roles, tracks_changed = onboarding.apply_choices(preferences, form)
+        roles, tracks_changed = preference_forms.apply_choices(preferences, form)
+        sections = profile.split_sections(profile.read_profile())
+        editable = [part for part in sections if part["heading"] in WISH_HEADINGS]
+        if "original_words" in form and form["original_words"] != preference_forms.revision(editable):
+            raise HTTPException(status_code=409, detail="Je eigen woorden zijn intussen gewijzigd. Controleer ze opnieuw.")
+        if "place" in form:
+            home, error = preference_forms.profile_home(form, preferences["home"])
+            if error:
+                return _render_profile(request, rejected_wishes={
+                    "preferences": preferences, "form": form if error == "place" else {
+                        key: value for key, value in form.items() if key.startswith("words_")
+                    }, "error": error,
+                })
+            preferences["home"] = home
+        changed = False
+        if "original_words" in form:
+            for index, part in enumerate(editable):
+                key = f"words_{index}"
+                if key in form:
+                    text = str(form[key]).replace("\r\n", "\n").strip()
+                    if text != part["text"]:
+                        part["text"] = text
+                        changed = True
         profile.write_preferences(preferences)
+        if changed:
+            profile.write_profile(profile.join_sections(sections), note="wat ik zoek")
         onboarding.save_roles(roles, tracks_changed, "wat ik zoek")
-    _assess_soon("match" if tracks_changed else "rerank")
+    _assess_soon("match" if tracks_changed or changed else "rerank")
     return RedirectResponse(url="/profile?tab=zoek&saved=zoek", status_code=303)
 
 
@@ -353,7 +358,6 @@ def profile_restore(version_id: int):
     path = profile_file(row["path"], "history")
     if path is None:
         raise HTTPException(status_code=400, detail="invalid archive path")
-    profile.write_profile(path.read_text(), note=f"restored {path.name}")
+    profile.write_profile(path.read_text(), note=f"restored {row['created_at']}")
     _assess_soon()
-    return RedirectResponse(url="/profile?saved=restore", status_code=303)
-
+    return RedirectResponse(url="/profile?tab=versies&saved=restore", status_code=303)

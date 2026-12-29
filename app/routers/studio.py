@@ -17,6 +17,7 @@ from starlette.datastructures import FormData
 
 from .. import (
     application_plan,
+    applications,
     background_work,
     document_contact,
     document_design,
@@ -29,7 +30,7 @@ from .. import (
 )
 from ..ai_budget import budget_reached
 from ..auth import require_user
-from ..document_content import SAVE_PROBLEM, CvContent, LetterContent, edited_cv
+from ..document_content import SAVE_PROBLEM, edited_content
 from ..web import ai_available, templates
 from ..workflows import AI_LIMIT, _doc_status, _document_lock, enqueue_document
 from ..workspace_paths import document_file
@@ -98,6 +99,8 @@ def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
     # as checked; a first CV then does not come out without a name. Before the refusals
     # below, so what was typed is not lost at the daily limit.
     carried = {key: str(form.get(key) or "") for key in document_contact.FIELDS} if form else {}
+    if errors := document_contact.validation_errors(carried):
+        return next(iter(errors.values()))
     if carried.get("name") and document_contact.missing(document_contact.for_document()) and not document_contact.missing(carried):
         document_contact.save(carried)
     if not ai_available():
@@ -126,12 +129,16 @@ def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
 
 @router.get("/jobs/{job_id}/sollicitatie", response_class=HTMLResponse)
 def studio(request: Request, job_id: int):
+    return _studio_page(request, job_id)
+
+
+def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None = None):
     job = _job(job_id)
     plan, plan_key = application_plan.snapshot(job_id)
     background_work.mark_seen(job_id)
     versions = {kind: _versions(job_id, kind) for kind in KINDS.values()}
     has_documents = any(versions.values())
-    tab = request.query_params.get("tab", "")
+    tab = str((invalid_contact or request.query_params).get("tab", ""))
     if tab not in ("plan", "cv", "brief"):
         tab = "cv" if has_documents else "plan"
     current = None
@@ -140,6 +147,18 @@ def studio(request: Request, job_id: int):
         wanted = request.query_params.get("versie", "")
         current = next((item for item in rows if str(item["row"]["id"]) == wanted), rows[0] if rows else None)
     contact = document_contact.load()
+    if invalid_contact:
+        contact = {key: str(invalid_contact.get(key) or "") for key in document_contact.FIELDS}
+        if plan and plan_key == invalid_contact.get("plan_key"):
+            plan = {
+                **plan,
+                "note": invalid_contact.get("toelichting", plan.get("note", "")),
+                "angle": invalid_contact.get("invalshoek", plan.get("angle", "")),
+                "answers": {
+                    **(plan.get("answers") or {}),
+                    **{k.removeprefix("antwoord_"): v for k, v in invalid_contact.items() if k.startswith("antwoord_")},
+                },
+            }
     status = _doc_status(job_id)
     return templates.TemplateResponse(
         request,
@@ -155,9 +174,11 @@ def studio(request: Request, job_id: int):
             "status": status,
             "retry_key": _retry_key(status),
             "running": status.get("state") == "running",
-            "problem": request.query_params.get("probleem", ""),
+            "problem": "Controleer je contactgegevens." if invalid_contact else request.query_params.get("probleem", ""),
             "saved": request.query_params.get("opgeslagen", ""),
             "contact": contact,
+            "sent": job["status"] in applications.SENT,
+            "contact_errors": document_contact.validation_errors(contact) if invalid_contact else {},
             "contact_missing": document_contact.missing(document_contact.for_document()),
             "contact_from_cv": document_contact.from_cv_unconfirmed(contact),
             "contact_stale": bool(current) and current["meta"].get("contact_key") != document_contact.key(document_contact.for_document()),
@@ -172,6 +193,7 @@ def studio(request: Request, job_id: int):
             "old_story": current and not document_pipeline.can_rewrite(current["meta"]),
             "can_preview": bool(shutil.which("pdftoppm")),
         },
+        status_code=422 if invalid_contact else 200,
     )
 
 
@@ -192,6 +214,8 @@ async def write(request: Request, job_id: int):
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
+    if document_contact.validation_errors({key: str(form.get(key) or "") for key in document_contact.FIELDS}):
+        return await run_in_threadpool(_studio_page, request, job_id, form)
     problem = await run_in_threadpool(_enqueue, job_id, kind, form)
     # The wait shows on every tab; once done, the person lands on what was written.
     tab = "plan" if problem else ("brief" if kind == "motivatie" else "cv")
@@ -216,10 +240,13 @@ def _renew(job: dict) -> int:
 async def save_contact(request: Request, job_id: int):
     job = _job(job_id)
     form = await request.form()
+    values = {key: str(form.get(key) or "") for key in document_contact.FIELDS}
+    if document_contact.validation_errors(values):
+        return await run_in_threadpool(_studio_page, request, job_id, form)
     if problem := application_plan.keep_draft(job_id, form):
         return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
     before = document_contact.for_document()
-    document_contact.save({key: str(form.get(key) or "") for key in document_contact.FIELDS})
+    document_contact.save(values)
     renewed = await run_in_threadpool(_renew, job) if document_contact.for_document() != before else 0
     target = str(form.get("tab") or "")
     return RedirectResponse(
@@ -289,19 +316,7 @@ async def save_text(request: Request, job_id: int, document_id: int):
     row, meta = _document(job_id, document_id)
     form = await request.form()
     try:
-        if row["kind"] == "resume":
-            content = CvContent.model_validate(edited_cv(form)).model_dump()
-        else:
-            content = LetterContent.model_validate(
-                {
-                    "salutation": str(form.get("aanhef") or "").strip(),
-                    "paragraphs": [
-                        part.strip()
-                        for part in str(form.get("tekst") or "").replace("\r\n", "\n").split("\n\n")
-                        if part.strip()
-                    ],
-                }
-            ).model_dump()
+        content = edited_content(row["kind"], meta["content"], form)
     except (ValidationError, ValueError):
         return _after(job_id, row["kind"], probleem=SAVE_PROBLEM[row["kind"]])
     await run_in_threadpool(

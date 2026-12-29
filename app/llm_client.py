@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import math
 import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
 from . import ai_budget
+from .config import env
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -21,6 +24,22 @@ log = logging.getLogger("jobcraft.llm")
 # short JSON verdict is most of the wait: measured on the matcher, 80% of its output tokens.
 REASONING_EFFORTS = ("low", "medium", "high")
 REASONING_OFF = "off"
+RETRY_CAP_SECONDS = 30
+
+
+def _retry_delay(header: str, attempt: int) -> float:
+    """Retry-After can be a duration or an HTTP date. Bound the total, including jitter."""
+    fallback = 2 ** min(attempt, 5)
+    try:
+        seconds = float(header)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            seconds = fallback
+    if not math.isfinite(seconds):
+        seconds = fallback
+    return min(RETRY_CAP_SECONDS, max(0, seconds) + random.uniform(0, 0.25))
 
 
 def reasoning_body(reasoning: str | None) -> dict[str, Any]:
@@ -88,7 +107,7 @@ class OpenAICompatClient:
             timeout=httpx.Timeout(timeout, connect=10.0),
             headers={
                 "authorization": f"Bearer {api_key}",
-                "user-agent": f"jobcraft/{os.environ.get('JOBCRAFT_VERSION', '0.1.0')}",
+                "user-agent": f"jobcraft/{env('JOBCRAFT_VERSION')}",
             },
         )
 
@@ -205,12 +224,7 @@ class OpenAICompatClient:
                 if response.status_code == 429:
                     last_error = LLMRateLimited("LLM-provider rate limit")
                     if attempt < self.max_retries:
-                        # The header may be a date or an hour; neither may stall or crash a worker.
-                        try:
-                            delay = float(response.headers.get("retry-after", ""))
-                        except ValueError:
-                            delay = 2**attempt
-                        time.sleep((min(max(delay, 0), 30) if delay == delay else 30) + random.uniform(0, 0.25))
+                        time.sleep(_retry_delay(response.headers.get("retry-after", ""), attempt))
                         continue
                     raise last_error
                 if response.status_code >= 500:
@@ -227,25 +241,28 @@ class OpenAICompatClient:
                 else:
                     try:
                         payload = response.json()
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         payload = None
                     if not isinstance(payload, dict):  # a proxy's error page with status 200
                         raise LLMError("LLM response is not JSON")
                     usage = reservation.settle(payload.get("usage"))
                     choices = payload.get("choices") or []
-                    if not choices:
+                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                         raise LLMError("LLM response has no choices")
                     if choices[0].get("finish_reason") == "length":
                         # Half an answer: asking again would buy the same half twice more.
                         raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
-                    text = (choices[0].get("message") or {}).get("content") or ""
+                    message = choices[0].get("message")
+                    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+                        raise LLMError("LLM response has no text message")
+                    text = message["content"]
                     return Completion(
                         text=text,
                         usage=usage,
                         model=body["model"],
                     )
             if attempt < self.max_retries:
-                time.sleep((2**attempt) + random.uniform(0, 0.25))
+                time.sleep(_retry_delay("", attempt))
         raise LLMError(str(last_error or "LLM request failed"))
 
 

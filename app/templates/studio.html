@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% block title %}Sollicitatie {{ job['title'] }} · Jobcraft{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/studio.css">{% endblock %}
+{% block scripts %}<script defer src="/static/studio.js?v={{ asset_version | default('') }}"></script>{% endblock %}
+{% block title %}{{ {'cv': 'CV', 'brief': 'Motivatiebrief', 'plan': 'Plan'}.get(tab, 'Sollicitatie') }} · {{ job['title'] }} · Jobcraft{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/studio.css?v={{ asset_version | default('') }}">{% endblock %}
 {# Until there is a plan this page asks one thing; after that it is a workbench and needs the width. #}
 {% block main_class %}{% if running or not has_profile or not plan %} is-focused{% endif %}{% endblock %}
 {% block content %}
@@ -24,7 +25,7 @@
   {% set again = 'plan' if failed[0] == 'plan' else ('schrijven' if failed[0] in ('both', 'resume', 'motivatie') else ('documenten/' ~ failed[2] ~ '/toon' if failed[0] == 'tone' else '')) %}
   {# Without a plan the page's own button below already does this. #}
   {% if again and has_profile and plan and can_write %}
-  <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/{{ again }}" data-pending-form data-carry="plan-form" class="banner-action">
+  <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/{{ again }}" data-pending-form data-carry="plan-form" data-protect-draft="studio-edits" class="banner-action">
     {% include '_csrf.html' %}
     <input type="hidden" name="retry_key" value="{{ retry_key }}">
     {% if failed[0] == 'tone' %}<input type="hidden" name="tone" value="{{ failed[1] }}">{% elif failed[0] != 'plan' %}<input type="hidden" name="wat" value="{{ status.retry or failed[0] }}">{% endif %}
@@ -67,11 +68,14 @@
   {% if not can_write and not problem %}
     <p class="banner" role="status">{{ ui.icon('info') }}<span>{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is niet ingesteld. Automatisch schrijven is uitgeschakeld.{% endif %} Je kunt je plan bekijken en bestaande documenten zelf aanpassen.</span></p>
   {% endif %}
+  {% set studio_url = '/jobs/' ~ job['id'] ~ '/sollicitatie' if contact_errors else '' %}
   <nav class="studio-tabs" aria-label="Onderdelen van je sollicitatie">
-    <a href="?tab=plan"{% if tab == 'plan' %} aria-current="page"{% endif %}>Plan</a>
-    <a href="?tab=cv"{% if tab == 'cv' %} aria-current="page"{% endif %}>CV</a>
-    <a href="?tab=brief"{% if tab == 'brief' %} aria-current="page"{% endif %}>Motivatiebrief</a>
+    <a href="{{ studio_url }}?tab=plan"{% if tab == 'plan' %} aria-current="page"{% endif %}>Plan</a>
+    <a href="{{ studio_url }}?tab=cv"{% if tab == 'cv' %} aria-current="page"{% endif %}>CV</a>
+    <a href="{{ studio_url }}?tab=brief"{% if tab == 'brief' %} aria-current="page"{% endif %}>Motivatiebrief</a>
   </nav>
+  <p class="banner warn" role="alert" id="studio-tab-error" hidden></p>
+  <div data-studio-panel="{{ tab }}">
   {% if tab == 'plan' %}
     {% include "_studio_plan.html" %}
   {% elif current %}
@@ -80,8 +84,9 @@
     <section class="studio-start">
       <h2>{{ 'Je cv' if tab == 'cv' else 'Je motivatiebrief' }} is er nog niet</h2>
       <p>{% if can_write %}Je laat hem schrijven vanuit het plan, met de invalshoek die je daar kiest.{% else %}Gebruik het plan om zelf je tekst te schrijven.{% endif %}</p>
-      <a class="button primary" href="?tab=plan">Naar het plan</a>
+      <a class="button primary" href="{{ studio_url }}?tab=plan">Naar het plan</a>
     </section>
   {% endif %}
+  </div>
 {% endif %}
 {% endblock %}

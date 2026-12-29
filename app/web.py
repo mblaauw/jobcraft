@@ -1,5 +1,6 @@
 """One shared renderer; lazy CSRF binding avoids authentication import cycles."""
 
+import hashlib
 from datetime import UTC, datetime
 
 from fastapi.templating import Jinja2Templates
@@ -9,6 +10,18 @@ from . import config, profile, profile_view, tenancy
 from .util import LOCAL_TZ
 
 templates = Jinja2Templates(directory=str(config.TEMPLATES_DIR))
+
+
+def _asset_version() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(config.STATIC_DIR.glob("*")):
+        if path.suffix in {".js", ".css", ".svg"}:
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+templates.env.globals["asset_version"] = _asset_version()
 
 
 def _amsterdam(value):

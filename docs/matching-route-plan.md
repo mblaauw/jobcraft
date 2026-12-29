@@ -1,8 +1,6 @@
 # One route per vacancy: making System 3 explicit
 
-Status: step 1 built on 2026-11-04 (branch `route-gate`, PR 82); step 2 built
-the same day on `route-open`, stacked on step 1, and waits for the live
-measurement before it ships. Spike run on 2026-11-04 against the local data.
+**Archived.** Historical design from 4 November 2026. The routing work has shipped. The current thresholds and decisions live in `app/scoring/route.py`.
 
 ## Why
 

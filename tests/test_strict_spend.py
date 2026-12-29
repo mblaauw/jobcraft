@@ -9,13 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
-from test_auth import csrf_of
 from test_auth_events import _bootstrap_password, _full_app_client
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 from test_llm_client import _client
 
 from app import ai_budget, config, llm, matching, store, systemone, tenancy
 from app.ai_budget import BudgetExceeded
+from tests.auth_helpers import csrf_of
 
 MESSAGES = [{"role": "user", "content": "test"}]
 USAGE = {"cost_usd": "0.01", "prompt_tokens": 70, "completion_tokens": 10}
@@ -189,12 +189,9 @@ def test_cancelled_stream_and_empty_stream_fallback_count(monkeypatch):
     assert next(generator)["text"] == "hi"
     generator.close()
     assert ai_budget.budget_reached()
-    with tenancy.scope({"id": "interview", "username": "demo"}):
-        manager = llm.ServerManager()
-        manager.client = _client(lambda request: calls.append(request) or httpx.Response(200, content=b""))
-        with pytest.raises(BudgetExceeded):
-            list(manager.run_turn_stream("test", "hi"))
-        assert len(calls) == 2
+    with pytest.raises(BudgetExceeded):
+        _client(stream).complete(MESSAGES)
+    assert len(calls) == 1
 
 
 def test_jev_attempt_count_and_dollars_are_shared_without_double_booking(monkeypatch):
@@ -214,7 +211,7 @@ def test_jev_attempt_count_and_dollars_are_shared_without_double_booking(monkeyp
     assert len(calls) == 2
 
 
-def test_admin_probe_has_its_own_budget_and_shows_holds(client, monkeypatch):  # noqa: F811
+def test_admin_probe_has_its_own_budget_and_shows_holds(client, monkeypatch):
     manager = llm.ServerManager()
     manager.client = _client(lambda _: ok({}))
     monkeypatch.setattr("app.routers.admin_ai.runtime.get_manager", lambda: manager)
@@ -241,7 +238,7 @@ def test_stream_needs_final_marker_before_returning_headroom(done):
     assert store.daily_usage_cost() == (0.01 if done else 0.06)
 
 
-def test_missing_ceiling_or_runtime_disables_probe(client, monkeypatch):  # noqa: F811
+def test_missing_ceiling_or_runtime_disables_probe(client, monkeypatch):
     monkeypatch.setattr("app.runtime.manager", None)
     admin = _full_app_client("admin", _bootstrap_password("admin"))
     page = admin.get("/admin/ai").text

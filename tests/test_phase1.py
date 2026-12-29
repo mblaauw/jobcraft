@@ -6,9 +6,8 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
-from app import docs, llm, matching, profile, ranking, sources, store, systemone, tenancy
+from app import docs, matching, profile, ranking, sources, store, systemone, tenancy
 
 
 def add_job(
@@ -112,13 +111,12 @@ def test_document_generation_locks_are_per_owner(monkeypatch):
             second_done.set()
         return {}
 
-    monkeypatch.setattr(docs, "_generate_job_document", fake_generate)
     owner_a = {"id": "lock-a", "username": "a", "display_name": "A", "role": "user"}
     owner_b = {"id": "lock-b", "username": "b", "display_name": "B", "role": "user"}
 
     def run(owner, job_id):
-        with tenancy.scope(owner):
-            docs.generate_for_job(None, store.get_job(job_id), "resume")
+        with tenancy.scope(owner), docs._generation_lock(tenancy.user_id(), job_id, "resume"):
+            fake_generate(None, store.get_job(job_id), "resume")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(run, owner_a, job_a)
@@ -128,53 +126,6 @@ def test_document_generation_locks_are_per_owner(monkeypatch):
         release.set()
         first.result(timeout=5)
         second.result(timeout=5)
-
-
-def test_interview_context_lists_open_topics(monkeypatch):
-    store.create_session("topics-session", "Topics", "interviewer", "fixture")
-    prompts = []
-    manager = llm.ServerManager()
-    manager.client = SimpleNamespace(
-        session_info=lambda _: {},
-        prompt=lambda _, text: prompts.append(text),
-        wait=lambda _: None,
-        messages=lambda _: [
-            {
-                "type": "assistant",
-                "id": "assistant-topics",
-                "content": [{"type": "text", "text": "Volgende vraag?"}],
-            }
-        ],
-    )
-    monkeypatch.setattr(llm.interview_state, "open_topics", lambda: ["Fysieke belasting"])
-    manager.run_turn("topics-session", "Antwoord")
-    assert "Nog open onderwerpen: Fysieke belasting" in prompts[0]
-
-
-def test_interview_context_is_sent_once_until_the_profile_changes():
-    store.create_session("context-session", "Context", "interviewer", "fixture")
-    prompts = []
-    manager = llm.ServerManager()
-    manager.client = SimpleNamespace(
-        session_info=lambda _: {},
-        prompt=lambda _, text: prompts.append(text),
-        wait=lambda _: None,
-        messages=lambda _: [
-            {
-                "type": "assistant",
-                "id": "assistant-1",
-                "content": [{"type": "text", "text": "Volgende vraag?"}],
-            }
-        ],
-    )
-    profile.write_profile("## Werk\nPubliek profiel", "fixture")
-    manager.run_turn("context-session", "Eerste antwoord")
-    manager.run_turn("context-session", "Tweede antwoord")
-    assert prompts[0].startswith("[ACCOUNT_CONTEXT]")
-    assert prompts[1] == "Tweede antwoord"
-    profile.write_profile("## Werk\nGewijzigd profiel", "fixture")
-    manager.run_turn("context-session", "Derde antwoord")
-    assert prompts[2].startswith("[ACCOUNT_CONTEXT]")
 
 
 def _add_source(status: str, scanned_at: str) -> None:
@@ -294,16 +245,3 @@ def test_account_source_preferences_filter_jobs_and_matching():
     assert store.list_jobs_for_matching(50) == []
     store.set_user_source("fixture", True)
     assert any(row["id"] == job_id for row in store.list_jobs(50))
-
-
-def test_interview_turn_includes_user_message_and_streams_tokens():
-    store.create_session("stream-session", "Stream", "interviewer", "fixture")
-    manager = llm.ServerManager()
-    manager.client = llm.FakeLLMClient(["Hallo daar", "Nog hallo"])
-    result = manager.run_turn("stream-session", "Mijn antwoord")
-    assert [message["role"] for message in result["messages"]] == ["user", "assistant"]
-    events = list(manager.run_turn_stream("stream-session", "Nog een antwoord"))
-    assert "".join(event["text"] for event in events if event["type"] == "token") == "Nog hallo"
-    done = next(event for event in events if event["type"] == "done")
-    assert done["user"]["text"] == "Nog een antwoord"
-    assert done["assistant"]["text"] == "Nog hallo"

@@ -48,16 +48,6 @@ class FakeLLM:
             raise RuntimeError("FakeLLM has no queued reply")
         return self.replies.popleft()
 
-    def run_turn(self, session_id: str, text: str) -> dict:
-        self.prompts.append(text)
-        message = {
-            "id": "assistant-fixture",
-            "role": "assistant",
-            "text": "Fixture reply",
-        }
-        return {"messages": [message], "usage": {}, "session": {}}
-
-
 def fake_decide(answers: dict | None = None):
     calls: list[dict] = []
     payload = answers or {"fit": {"type": "score", "score": 3, "confidence": 0.9}}

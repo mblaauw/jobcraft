@@ -18,12 +18,20 @@
       <a hidden data-swap-link href="/jobs/{{ job['id'] }}/oordeel"></a>
       <div class="wait" role="status">
         <span class="work-dot" aria-hidden="true"></span>
-        <span class="wait-text"><strong>We beoordelen deze vacature voor je</strong><span data-swap-wait>Dat duurt meestal tien tot dertig seconden. <span class="wait-elapsed" aria-hidden="true" data-elapsed="{{ verdict.since }}"></span></span><span data-swap-wait>De uitleg verschijnt hier vanzelf.</span><span data-swap-slow hidden>Dit duurt langer dan normaal. Open de vacature straks opnieuw, dan staat de uitleg er waarschijnlijk.</span></span>
+        <span class="wait-text"><strong>We beoordelen deze vacature voor je</strong><span data-swap-wait>Dat duurt meestal tien tot dertig seconden. <span class="wait-elapsed" aria-hidden="true" data-elapsed="{{ verdict.since }}"></span></span><span data-swap-wait>De uitleg verschijnt hier vanzelf.</span><span data-swap-slow hidden>Dit duurt langer dan normaal. Open de vacature straks opnieuw om de voortgang te bekijken.</span></span>
       </div>
     {% elif not ai_available() and not signals %}
       <p class="muted">AI is niet ingesteld. De rangschikking gebruikt je voorkeuren en stemmen. <a id="assessment-jump" href="#detail-text-title">Vergelijk zelf de vacature met je wensen.</a></p>
-    {% elif verdict.failed %}
-      <p class="muted">Het beoordelen lukte deze keer niet. Open de vacature morgen opnieuw, dan proberen we het nog een keer.</p>
+    {% elif verdict.failed and route and route.outcome in ('wait', 'escalate') %}
+      <p class="banner warn" role="alert">Het beoordelen lukte deze keer niet.{% if verdict_limited %} Je daglimiet voor AI is bereikt.{% elif not ai_available() %} De AI-dienst is niet beschikbaar.{% endif %}</p>
+      {% if can_retry %}
+      <form method="post" action="/jobs/{{ job['id'] }}/oordeel/dieper" data-pending-form>
+        {% include '_csrf.html' %}
+        <input type="hidden" name="retry" value="{{ verdict.retry }}">
+        <button id="detail-retry" class="button small" type="submit">Beoordeling opnieuw proberen</button>
+        <span class="small muted">Dit telt mee voor je AI-limiet.</span>
+      </form>
+      {% endif %}
     {% elif route and route.outcome == 'excluded' %}
       {# Nothing will be asked for these, so do not promise that a later visit helps. #}
       {% if route.code == 'too_far' %}

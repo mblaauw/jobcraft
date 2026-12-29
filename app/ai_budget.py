@@ -7,13 +7,13 @@ stream or crash never frees money whose disposition is unknown.
 
 from __future__ import annotations
 
-import os
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
 from . import store, tenancy
+from .config import env
 
 DENOMINATOR = 1_000_000_000
 STOP = "De daglimiet voor AI biedt geen ruimte voor deze aanvraag."
@@ -55,14 +55,14 @@ class Limits:
 
 
 def limits() -> Limits:
-    return Limits(_money(os.getenv("MATCH_DAILY_BUDGET_USD", "0.50"), setting=True),
-                  _count(os.getenv("AI_DAILY_TOKEN_LIMIT", "500000")),
-                  _count(os.getenv("SYSTEMONE_DAILY_LIMIT", "80")))
+    return Limits(_money(env("MATCH_DAILY_BUDGET_USD"), setting=True),
+                  _count(env("AI_DAILY_TOKEN_LIMIT")),
+                  _count(env("SYSTEMONE_DAILY_LIMIT")))
 
 
 def _maximum(jev: bool) -> Limits:
-    money = _money(os.getenv("SYSTEMONE_MAX_CALL_USD" if jev else "LLM_MAX_CALL_USD"), setting=True)
-    tokens = 0 if jev else _count(os.getenv("LLM_MAX_CALL_TOKENS"))
+    money = _money(env("SYSTEMONE_MAX_CALL_USD" if jev else "LLM_MAX_CALL_USD"), setting=True)
+    tokens = 0 if jev else _count(env("LLM_MAX_CALL_TOKENS"))
     if not jev and tokens == 0:
         raise BudgetExceeded(INVALID)
     return Limits(money, tokens, int(jev))
@@ -124,10 +124,10 @@ def budget_reached(*, jev: bool = False) -> bool:
                 return True
             used = _today(con, owner, day)
         if jev:
-            if os.getenv("SYSTEMONE_MAX_CALL_USD") is None:
+            if env("SYSTEMONE_MAX_CALL_USD") is None:
                 return used.money >= cap.money
             return used.money + _maximum(True).money > cap.money
-        if os.getenv("LLM_MAX_CALL_USD") is not None or os.getenv("LLM_MAX_CALL_TOKENS") is not None:
+        if env("LLM_MAX_CALL_USD") is not None or env("LLM_MAX_CALL_TOKENS") is not None:
             required = _maximum(False)
             return (used.money + required.money > cap.money or
                     bool(cap.tokens and used.tokens + required.tokens > cap.tokens))
@@ -217,7 +217,7 @@ def reserve(agent: str, *, jev: bool = False) -> Reservation:
     cap, maximum = limits(), _maximum(jev)
     kind = "systemone" if jev else {
         "matcher": "matching", "onboarding": "onboarding", "writer": "consolidation",
-        "interviewer": "interview", "job_gap": "insight", "job_prep": "insight",
+        "job_gap": "insight", "job_prep": "insight",
         "career_coach": "insight", "admin-test": "admin-test",
     }.get(agent, "documents")
     receipt = "reserved:" + uuid.uuid4().hex

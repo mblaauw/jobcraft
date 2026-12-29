@@ -6,10 +6,10 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from app import applications, notifications, store, tasks, today, workflows
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 
 
-def test_an_application_stays_on_the_board_when_its_source_is_switched_off(client):  # noqa: F811
+def test_an_application_stays_on_the_board_when_its_source_is_switched_off(client):
     store.sync_sources([{"id": "test", "kind": "rss"}])
     talking, fresh = add_job("Gesprek"), add_job("Nieuw")
     store.update_job_status(talking, "interview")
@@ -20,7 +20,7 @@ def test_an_application_stays_on_the_board_when_its_source_is_switched_off(clien
     assert fresh not in cards
 
 
-def test_a_list_row_cannot_take_an_interview_off_the_board(client):  # noqa: F811
+def test_a_list_row_cannot_take_an_interview_off_the_board(client):
     job_id = add_job("Gesprek")
     store.update_job_status(job_id, "interview")
     for status in ("ignored", "saved", "new"):
@@ -45,7 +45,7 @@ def test_new_stays_new_for_the_whole_sitting():
     assert today.last_visit() > long_ago  # a later sitting counts from the previous one
 
 
-def test_the_new_matches_page_survives_a_reload(client):  # noqa: F811
+def test_the_new_matches_page_survives_a_reload(client):
     store.meta_set("matches_seen_at", "2020-01-01T00:00:00+00:00")
     add_job("Sterk", rank=90)
     notifications.refresh()
@@ -54,7 +54,7 @@ def test_the_new_matches_page_survives_a_reload(client):  # noqa: F811
     assert not soup(client.get("/jobs")).select(".nav-badge")  # seen is seen: the badge is gone
 
 
-def test_a_fresh_strong_match_is_found_behind_many_older_ones(client):  # noqa: F811
+def test_a_fresh_strong_match_is_found_behind_many_older_ones(client):
     for index in range(105):
         add_job(f"Oud {index}", rank=90)
     store.meta_set("matches_seen_at", datetime.now(UTC).isoformat())
@@ -62,7 +62,7 @@ def test_a_fresh_strong_match_is_found_behind_many_older_ones(client):  # noqa: 
     assert [job["id"] for job in notifications._strong_new_jobs()] == [fresh]
 
 
-def test_only_the_mailed_matches_count_as_alerted(client, monkeypatch):  # noqa: F811
+def test_only_the_mailed_matches_count_as_alerted(client, monkeypatch):
     from app import digest
 
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
@@ -75,7 +75,7 @@ def test_only_the_mailed_matches_count_as_alerted(client, monkeypatch):  # noqa:
     assert json.loads(store.meta_get("match_alerted")) == [1, 2, 3]
 
 
-def test_hours_and_salary_filters_read_whole_words(client):  # noqa: F811
+def test_hours_and_salary_filters_read_whole_words(client):
     def job(title, text, hours=""):
         job_id, _ = store.upsert_job({"source_id": "test", "url": f"https://example.test/{title}", "title": title,
                                       "company": "Testbedrijf", "description": text, "hours": hours, "content_hash": title})
@@ -93,7 +93,7 @@ def test_hours_and_salary_filters_read_whole_words(client):  # noqa: F811
     assert found(salaris="salaris") == {paid}
 
 
-def test_an_expired_session_answers_a_script_plainly_and_a_form_with_a_real_page(client):  # noqa: F811
+def test_an_expired_session_answers_a_script_plainly_and_a_form_with_a_real_page(client):
     job_id = add_job()
     client.cookies.clear()
     asked = client.post(f"/jobs/{job_id}/vote", data={"vote": "up"}, headers={"accept": "application/json"}, follow_redirects=False)
@@ -104,7 +104,7 @@ def test_an_expired_session_answers_a_script_plainly_and_a_form_with_a_real_page
     assert elsewhere.headers["location"] == "/login"
 
 
-def test_document_work_that_waits_is_not_called_lost_and_lost_work_is(client):  # noqa: F811
+def test_document_work_that_waits_is_not_called_lost_and_lost_work_is(client):
     from app import tenancy
 
     owner = tenancy.user_id() or (store.connect and None)

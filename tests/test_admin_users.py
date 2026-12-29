@@ -5,20 +5,19 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from test_auth import _db, csrf_of, env, login, make_env, one_time_password, user_id  # noqa: F401
 from test_auth_events import UA, _bootstrap_password, _full_app_client, events
-from test_jobs_page import client  # noqa: F401
 
 from app import config, model_routes
+from tests.auth_helpers import _db, csrf_of, login, one_time_password, user_id
 
 
-def _admin_on(env):  # noqa: F811
+def _admin_on(env):
     admin = env.other_client()
     login(admin, "admin", env.password("admin"))
     return admin
 
 
-def test_a_password_reset_asks_first_by_name_and_changes_nothing_until_confirmed(env):  # noqa: F811
+def test_a_password_reset_asks_first_by_name_and_changes_nothing_until_confirmed(env):
     admin = _admin_on(env)
     target = user_id(env, "test-user")
     with _db(env) as con:
@@ -38,7 +37,7 @@ def test_a_password_reset_asks_first_by_name_and_changes_nothing_until_confirmed
     assert [row["kind"] for row in events(env, user_id=target)] == ["password_reset"]
 
 
-def test_deactivating_asks_first_and_the_confirm_button_is_the_dangerous_one(env):  # noqa: F811
+def test_deactivating_asks_first_and_the_confirm_button_is_the_dangerous_one(env):
     admin = _admin_on(env)
     target = user_id(env, "test-user")
     asked = admin.post(f"/users/{target}/deactivate", data={"_csrf": csrf_of(admin.get("/users").text)}, follow_redirects=False)
@@ -48,7 +47,7 @@ def test_deactivating_asks_first_and_the_confirm_button_is_the_dangerous_one(env
         assert con.execute("SELECT active FROM users WHERE id=?", (target,)).fetchone()[0] == 1
 
 
-def test_an_administrator_can_sign_one_account_out_everywhere_and_the_log_names_them(env):  # noqa: F811
+def test_an_administrator_can_sign_one_account_out_everywhere_and_the_log_names_them(env):
     member = env.other_client()
     member.headers["user-agent"] = UA
     assert login(member, "test-user", env.password("test-user")).status_code == 303
@@ -77,7 +76,7 @@ def test_an_administrator_can_sign_one_account_out_everywhere_and_the_log_names_
     assert own.status_code == 200 and admin.get("/users", follow_redirects=False).status_code == 200
 
 
-def test_each_account_has_a_menu_that_names_the_person_and_the_pages_share_the_tabs(env):  # noqa: F811
+def test_each_account_has_a_menu_that_names_the_person_and_the_pages_share_the_tabs(env):
     admin = _admin_on(env)
     page = admin.get("/users").text
     assert 'aria-label="Acties voor Testgebruiker"' in page and 'class="table cards"' in page
@@ -96,7 +95,7 @@ def test_every_model_task_sits_in_exactly_one_stage():
     assert len(placed) == len(set(placed))
 
 
-def test_the_ai_page_groups_tasks_by_stage_and_another_accounts_call_shows_no_server_path(client):  # noqa: F811
+def test_the_ai_page_groups_tasks_by_stage_and_another_accounts_call_shows_no_server_path(client):
     admin = _full_app_client("admin", _bootstrap_password("admin"))
     page = admin.get("/admin/ai").text
     first = page.index("Vacatures lezen en beoordelen")

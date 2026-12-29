@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app import insights, profile, runtime, store
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 from tests.test_phases_3_5 import GAP, FakeManager, _run_insights
 
 
@@ -16,7 +16,7 @@ from tests.test_phases_3_5 import GAP, FakeManager, _run_insights
         ("prep", json.dumps({"questions": [{"question": "Wat plan je?"}]}), "Wat plan je?"),
     ],
 )
-def test_public_profile_edit_expires_paid_results_without_new_spend(client, monkeypatch, kind, reply, shown):  # noqa: F811
+def test_public_profile_edit_expires_paid_results_without_new_spend(client, monkeypatch, kind, reply, shown):
     manager = FakeManager(reply)
     monkeypatch.setattr(runtime, "manager", manager)
     profile.merge_sections({"Over mij": "Planner", "Privé": "Geheim", "Open vragen": "Navragen"})
@@ -52,7 +52,7 @@ def test_public_profile_edit_expires_paid_results_without_new_spend(client, monk
     assert shown in soup(client.get(detail)).select_one("#inzicht").get_text()
 
 
-def test_input_fingerprint_uses_the_profile_sent_even_if_changed_while_waiting(client, monkeypatch):  # noqa: F811
+def test_input_fingerprint_uses_the_profile_sent_even_if_changed_while_waiting(client, monkeypatch):
     class EditingManager(FakeManager):
         def generate(self, prompt, *, agent):
             profile.merge_sections({"Over mij": "Adviseur"})
@@ -70,7 +70,7 @@ def test_input_fingerprint_uses_the_profile_sent_even_if_changed_while_waiting(c
     assert insights.load("gap", job) is None
 
 
-def test_assessment_and_fragment_identify_the_same_job(client):  # noqa: F811
+def test_assessment_and_fragment_identify_the_same_job(client):
     job_id = add_job()
     for path in (f"/jobs/{job_id}", f"/jobs/{job_id}/oordeel"):
         assert soup(client.get(path)).select_one("#detail-assessment")["data-assessment-job"] == str(job_id)

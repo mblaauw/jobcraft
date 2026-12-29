@@ -8,11 +8,11 @@ import pytest
 from test_shared_facts import FakeJev, owner_id
 
 from app import matching, profile, ranking, store, systemone, tenancy
-from tests.test_jobs_page import add_job, client  # noqa: F401
+from tests.test_jobs_page import add_job
 
 
 @pytest.fixture()
-def jev(client, monkeypatch):  # noqa: F811
+def jev(client, monkeypatch):
     fake = FakeJev()
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     monkeypatch.setattr(systemone, "decide", fake)
@@ -85,7 +85,7 @@ def test_a_covered_top_runs_one_round_only(jev):
     assert len(jev.calls) == before
 
 
-def test_the_overview_names_an_account_whose_top_waits_for_jev(client):  # noqa: F811
+def test_the_overview_names_an_account_whose_top_waits_for_jev(client):
     from test_auth_events import _bootstrap_password, _full_app_client
 
     owner = owner_id()

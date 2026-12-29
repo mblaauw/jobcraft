@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>Account</h1>
-    <p class="lede">{% if seeker and account.id != 'legacy' %}Je inloggegevens en het basis-CV waarop Jobcraft je sollicitaties bouwt.{% elif seeker %}Je inloggegevens, je dagelijkse mail en wat Jobcraft over je bewaart.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
+    <p class="lede">{% if seeker and account.id != 'legacy' %}Je inloggegevens en het basis-cv waarop Jobcraft je sollicitaties bouwt.{% elif seeker %}Je inloggegevens, je dagelijkse mail en wat Jobcraft over je bewaart.{% else %}Je inloggegevens en de apparaten waarop je bent ingelogd.{% endif %}</p>
   </div>
 </div>
 
@@ -16,6 +16,23 @@
 
 
 <div class="settings">
+  <section class="setting" aria-labelledby="theme-title">
+    <div class="setting-about">
+      <h2 id="theme-title">Weergave</h2>
+      <p>Je keuze wordt bewaard in deze browser.</p>
+    </div>
+    <div class="setting-body">
+      <div class="field form-stack">
+        <label for="theme-select">Thema</label>
+        <select id="theme-select">
+          <option value="system" {% if not _theme %}selected{% endif %}>Systeeminstelling</option>
+          <option value="light" {% if _theme == 'light' %}selected{% endif %}>Licht</option>
+          <option value="dark" {% if _theme == 'dark' %}selected{% endif %}>Donker</option>
+        </select>
+      </div>
+      <noscript><p class="small muted">Thema wisselen werkt alleen met JavaScript.</p></noscript>
+    </div>
+  </section>
   <section class="setting" aria-labelledby="details-title">
     <div class="setting-about">
       <h2 id="details-title">Gegevens</h2>
@@ -95,7 +112,7 @@
 
   <section class="setting" aria-labelledby="sources-title">
     <div class="setting-about">
-      <h2 id="sources-title">Vacaturesites</h2>
+      <h2 id="sources-title">Bronnen</h2>
       <p>Van welke sites je vacatures ziet.</p>
     </div>
     <div class="setting-body">
@@ -107,7 +124,8 @@
     <div class="setting-about">
       <h2 id="data-title">Jouw gegevens</h2>
       <p>Het AI-logboek bewaart gebruiksgegevens {{ ai_days }} {{ 'dag' if ai_days == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Ook je invoer en de antwoorden van de AI worden op de server bewaard. Die kunnen persoonlijke gegevens bevatten.{% else %}Bij nieuwe aanroepen slaan we je invoer en de antwoorden van de AI niet op in dit logboek.{% endif %}</p>
-      <p>Van elke keer dat je inlogt bewaren we {{ login_days }} {{ 'dag' if login_days == 1 else 'dagen' }} het moment, je adres en je browser om misbruik te herkennen. We houden {{ activity_days }} {{ 'dag' if activity_days == 1 else 'dagen' }} bij welke onderdelen je gebruikt en wanneer. Daarbij registreren we alleen het soort handeling. Deze gegevens zitten in je export.</p>
+      <p>Om misbruik te herkennen bewaren we {{ login_days }} {{ 'dag' if login_days == 1 else 'dagen' }} het moment, je adres en je browser bij het inloggen.</p>
+      <p>We houden {{ activity_days }} {{ 'dag' if activity_days == 1 else 'dagen' }} bij wanneer je welke onderdelen gebruikt. Je export bevat deze gegevens.</p>
     </div>
     <div class="setting-body">
       <form method="post" action="/account/export">
@@ -130,22 +148,6 @@
   </section>
   {% endif %}
 
-  <section class="setting" aria-labelledby="theme-title">
-    <div class="setting-about">
-      <h2 id="theme-title">Weergave</h2>
-      <p>Je keuze wordt bewaard in deze browser.</p>
-    </div>
-    <div class="setting-body">
-      <div class="field form-stack">
-        <label for="theme-select">Thema</label>
-        <select id="theme-select">
-          <option value="system" {% if not _theme %}selected{% endif %}>Systeeminstelling</option>
-          <option value="light" {% if _theme == 'light' %}selected{% endif %}>Licht</option>
-          <option value="dark" {% if _theme == 'dark' %}selected{% endif %}>Donker</option>
-        </select>
-      </div>
-      <noscript><p class="small muted">Thema wisselen werkt alleen met JavaScript.</p></noscript>
-    </div>
-  </section>
+
 </div>
 {% endblock %}

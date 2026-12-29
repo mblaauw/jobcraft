@@ -168,7 +168,7 @@ def too_far(travel: dict) -> bool:
 
 def _ways(settings: dict) -> list[tuple[str, int]]:
     """(stored minutes key, budget) for each way this person travels."""
-    kind = settings.get("bike_kind") or "ebike"
+    kind = "fiets" if settings.get("bike_kind") == "fiets" else "ebike"
     ways = (
         (f"{kind}_min", settings.get("bike_minutes", 0)),
         ("transit_min", settings.get("transit_minutes", 0)),
@@ -177,14 +177,17 @@ def _ways(settings: dict) -> list[tuple[str, int]]:
     return [(key, int(minutes)) for key, minutes in ways if minutes and minutes > 0]
 
 
-def too_far_sql(settings: dict, column: str = "travel_json") -> tuple[str, list]:
-    """The SQL twin of too_far over stored times, for the budgets in settings."""
+def too_far_sql(settings: dict, column: str = "travel_json", *, projected: bool = False) -> tuple[str, list]:
+    """The SQL twin of too_far. A reused shortlist has already unpacked the travel estimates."""
+    def value(key):
+        return f"trip_{key}" if projected else f"json_extract({column},'$.{key}')"
+
     ways = _ways(settings)
-    reachable = " OR ".join(f"json_extract({column},'$.{key}') <= ?" for key, _ in ways) or "0"
+    reachable = " OR ".join(f"{value(key)} <= ?" for key, _ in ways) or "0"
     sql = (
-        f"(json_extract({column},'$.transit_min') IS NOT NULL"
-        f" AND COALESCE(json_extract({column},'$.remote'),0)=0"
-        f" AND COALESCE(json_extract({column},'$.auto'),0)=0"
+        f"({value('transit_min')} IS NOT NULL"
+        f" AND COALESCE({value('remote')},0)=0"
+        f" AND COALESCE({value('auto')},0)=0"
         f" AND NOT ({reachable}))"
     )
     return sql, [minutes for _, minutes in ways]

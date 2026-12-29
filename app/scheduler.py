@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import os
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import activity, ai_log, config, digest, store, tasks, tenancy
+from .config import env
 
 log = logging.getLogger("jobcraft.scheduler")
 
@@ -52,13 +52,13 @@ def due_slot(now: datetime, raw: str, last: str | None) -> str | None:
 
 
 def schedule_times() -> str:
-    return store.meta_get("scan_schedule_times", os.environ.get("SCAN_TIMES", "07:30,17:30")) or ""
+    return store.meta_get("scan_schedule_times", env("SCAN_TIMES")) or ""
 
 
 def schedule_enabled() -> bool:
     value = store.meta_get("scan_schedule_enabled")
     if value is None:
-        return bool(os.environ.get("SCAN_TIMES", "07:30,17:30").strip())
+        return bool(env("SCAN_TIMES").strip())
     return value == "1"
 
 
@@ -77,22 +77,32 @@ def run_due(now: datetime | None = None) -> str | None:
 
 
 def run_digest_due(now: datetime | None = None) -> bool:
-    """Once a day after DIGEST_TIME; each task decides by itself whether its owner opted in."""
+    """Queue only outstanding digests. A delivery failure leaves the owner eligible."""
     if not digest.smtp_configured():
         return False
     local = (now or datetime.now(UTC)).astimezone(ZoneInfo("Europe/Amsterdam"))
-    moments = slots(os.environ.get("DIGEST_TIME", "08:30"))
+    moments = slots(env("DIGEST_TIME"))
     today = local.date().isoformat()
     if not moments or (local.hour, local.minute) < moments[0]:
         return False
-    if store.meta_get("digest_last_tick") == today:
-        return False
-    for owner in store.active_owners_with_profile():
+    with store.connect() as con:
+        owners = con.execute(
+            """SELECT u.id FROM users u JOIN profiles p ON p.owner=u.id
+               JOIN user_meta enabled ON enabled.owner=u.id AND enabled.key='digest_enabled'
+               JOIN user_meta address ON address.owner=u.id AND address.key='digest_email'
+               WHERE u.active=1 AND enabled.value='1' AND address.value<>''
+                 AND NOT EXISTS (SELECT 1 FROM user_meta d WHERE d.owner=u.id
+                                 AND d.key='digest_last_date' AND d.value=?)
+                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.dedupe_key='digest:' || u.id
+                                 AND t.status IN ('queued','running'))""",
+            (today,),
+        ).fetchall()
+    # A worker may finish after selection. The unique queue key and owner-scoped
+    # daily marker in send_if_due protect against another send.
+    for row in owners:
+        owner = row["id"]
         tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}", active_only=True)
-    # Marked only once everyone is queued: an error halfway is retried at the next tick, and a
-    # digest task never sends twice on one day.
-    store.meta_set("digest_last_tick", today)
-    return True
+    return bool(owners)
 
 
 _last_prune_day: str | None = None

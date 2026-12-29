@@ -30,7 +30,7 @@ from app import (
 from app.adapters import ats
 from app.routers import workspace
 from app.scoring import reasons, rules
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 
 
 def owner_id() -> str:
@@ -77,7 +77,7 @@ EMPLOYERS = [
 ]
 
 
-def test_registry_keeps_only_dutch_jobs_with_full_text(client, monkeypatch):  # noqa: F811
+def test_registry_keeps_only_dutch_jobs_with_full_text(client, monkeypatch):
     monkeypatch.setattr(ats, "load_employers", lambda: EMPLOYERS)
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     answers = {
@@ -117,7 +117,7 @@ def test_registry_keeps_only_dutch_jobs_with_full_text(client, monkeypatch):  # 
     assert "Ervaring" in rows["https://j.test/3"]["description"]
 
 
-def test_unreachable_board_keeps_vacancies_from_expiring(client, monkeypatch):  # noqa: F811
+def test_unreachable_board_keeps_vacancies_from_expiring(client, monkeypatch):
     monkeypatch.setattr(ats, "load_employers", lambda: EMPLOYERS)
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     entry = {"status": "ok", "new": 0, "updated": 0, "items": 0}
@@ -126,7 +126,7 @@ def test_unreachable_board_keeps_vacancies_from_expiring(client, monkeypatch):  
         ats._scan_ats(fake, {"id": "x"}, entry, {"new": 0, "updated": 0})
 
 
-def test_removed_board_is_not_a_failure(client, monkeypatch):  # noqa: F811
+def test_removed_board_is_not_a_failure(client, monkeypatch):
     monkeypatch.setattr(ats, "load_employers", lambda: EMPLOYERS)
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     store.sync_sources([{"id": "x", "kind": "ats-registry"}])
@@ -159,14 +159,14 @@ def test_shipped_registry_is_well_formed():
     assert len({(item["system"], item["slug"]) for item in employers}) == len(employers)
 
 
-def test_new_seed_source_reaches_existing_installations(client):  # noqa: F811
+def test_new_seed_source_reaches_existing_installations(client):
     store.save_source_config({"id": "greenjobs", "kind": "exenzo-json"}, enabled=False)
     loaded = {item["id"]: item for item in sources.load_sources()}
     assert loaded["ats-bedrijven"]["kind"] == "ats-registry"
     assert loaded["greenjobs"]["enabled"] is False
 
 
-def test_source_health_counts_failures_in_a_row(client):  # noqa: F811
+def test_source_health_counts_failures_in_a_row(client):
     bad = {"started_at": "", "finished_at": "2026-11-02", "sources": {"a": {"status": "error", "reason": "x"}}}
     sources._record_health(bad)
     sources._record_health(bad)
@@ -188,7 +188,7 @@ def test_source_health_counts_failures_in_a_row(client):  # noqa: F811
 # ---------------------------------------------------------------- duplicates
 
 
-def test_same_vacancy_on_two_sites_counts_once(client):  # noqa: F811
+def test_same_vacancy_on_two_sites_counts_once(client):
     first = add_shared("Planner", "Acme", "https://a.test/1", location="Utrecht")
     second = add_shared("planner ", "ACME", "https://b.test/1", location="Utrecht")
     add_shared("Planner", "Acme", "https://c.test/1", location="Zwolle")
@@ -235,7 +235,7 @@ def test_facts_come_from_the_text():
 # ---------------------------------------------------------------- swipe mode
 
 
-def test_one_by_one_shows_the_best_and_voting_moves_on(client):  # noqa: F811
+def test_one_by_one_shows_the_best_and_voting_moves_on(client):
     best = add_job("Beste", rank=90)
     add_job("Tweede", rank=50)
     html = soup(client.get("/jobs/doorlopen"))
@@ -248,7 +248,7 @@ def test_one_by_one_shows_the_best_and_voting_moves_on(client):  # noqa: F811
 # ------------------------------------------------------------------- import
 
 
-def test_pasted_vacancy_is_private_to_its_account(client):  # noqa: F811
+def test_pasted_vacancy_is_private_to_its_account(client):
     response = client.post(
         "/jobs/toevoegen",
         data={"title": "Geheim", "company": "Acme", "description": "Een lange vacaturetekst"},
@@ -303,7 +303,7 @@ def test_import_rechecks_every_redirect_hop(monkeypatch):
     assert visited == ["https://public.test/job"]
 
 
-def test_closed_site_asks_for_pasted_text(client, monkeypatch):  # noqa: F811
+def test_closed_site_asks_for_pasted_text(client, monkeypatch):
     def blocked(url):
         raise job_import.ImportBlocked(job_import.CLOSED)
 
@@ -316,7 +316,7 @@ def test_closed_site_asks_for_pasted_text(client, monkeypatch):  # noqa: F811
 # ------------------------------------------------------------------- digest
 
 
-def test_digest_stays_silent_without_smtp_or_opt_in(client, monkeypatch):  # noqa: F811
+def test_digest_stays_silent_without_smtp_or_opt_in(client, monkeypatch):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert digest.send_if_due() == "off"
     assert scheduler.run_digest_due() is False
@@ -325,7 +325,7 @@ def test_digest_stays_silent_without_smtp_or_opt_in(client, monkeypatch):  # noq
     assert digest.send_if_due() == "off"
 
 
-def test_digest_sends_once_a_day_and_never_empty(client, monkeypatch):  # noqa: F811
+def test_digest_sends_once_a_day_and_never_empty(client, monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     monkeypatch.setenv("SMTP_FROM", "jobs@test")
     sent = []
@@ -362,7 +362,7 @@ def test_digest_sends_once_a_day_and_never_empty(client, monkeypatch):  # noqa: 
 # -------------------------------------------------------------------- board
 
 
-def test_board_tracks_status_deadline_and_notes(client):  # noqa: F811
+def test_board_tracks_status_deadline_and_notes(client):
     job_id = add_job()
     response = client.post(
         f"/sollicitaties/{job_id}",
@@ -377,7 +377,7 @@ def test_board_tracks_status_deadline_and_notes(client):  # noqa: F811
     assert client.post(f"/sollicitaties/{job_id}", data={"status": "bogus"}).status_code == 400
 
 
-def test_reminders_cover_open_applications_only(client):  # noqa: F811
+def test_reminders_cover_open_applications_only(client):
     from datetime import date
 
     soon, late, closed = add_job("Snel"), add_job("Laat"), add_job("Dicht")
@@ -396,7 +396,7 @@ def test_invalid_deadline_is_dropped():
     assert applications.date.fromisoformat("2026-11-05")
 
 
-def test_applications_are_never_expired_or_reassessed(client):  # noqa: F811
+def test_applications_are_never_expired_or_reassessed(client):
     from app.scoring.signals import excluded_from_matching
 
     job_id = add_job()
@@ -433,7 +433,7 @@ def _run_insights():
         tasks.finish(task["id"])
 
 
-def test_insight_runs_on_request_and_is_kept_until_the_vacancy_changes(client, monkeypatch):  # noqa: F811
+def test_insight_runs_on_request_and_is_kept_until_the_vacancy_changes(client, monkeypatch):
     job_id = add_job()
     manager = FakeManager(GAP)
     monkeypatch.setattr(runtime, "manager", manager)
@@ -456,7 +456,7 @@ def test_insight_runs_on_request_and_is_kept_until_the_vacancy_changes(client, m
     assert insights.load("gap", store.get_job(job_id)) is None
 
 
-def test_insight_prompt_has_no_private_profile_text(client, monkeypatch):  # noqa: F811
+def test_insight_prompt_has_no_private_profile_text(client, monkeypatch):
     from app import profile
 
     job_id = add_job()
@@ -468,13 +468,16 @@ def test_insight_prompt_has_no_private_profile_text(client, monkeypatch):  # noq
     assert "Open." in manager.calls[0][0] and "GEHEIM" not in manager.calls[0][0]
 
 
-def test_insight_failure_or_spent_budget_costs_nothing_and_says_so(client, monkeypatch):  # noqa: F811
+def test_insight_failure_or_spent_budget_costs_nothing_and_says_so(client, monkeypatch):
     job_id = add_job()
     manager = FakeManager("not json")
     monkeypatch.setattr(runtime, "manager", manager)
     client.post(f"/jobs/{job_id}/inzicht/prep")
     _run_insights()
-    assert "Dit lukte niet" in client.get(f"/jobs/{job_id}").text
+    page = soup(client.get(f"/jobs/{job_id}"))
+    assert "voorbereiding van je gesprek" in page.select_one('#inzicht [role="alert"]').text
+    assert "opnieuw proberen" in page.select_one("#detail-insight-prep").text
+    assert "opnieuw proberen" not in page.select_one("#detail-insight-gap").text
     monkeypatch.setattr(insights, "_budget_reached", lambda: True)
     manager.calls.clear()
     response = client.post(f"/jobs/{job_id}/inzicht/gap", follow_redirects=False)
@@ -484,7 +487,7 @@ def test_insight_failure_or_spent_budget_costs_nothing_and_says_so(client, monke
     assert "daglimiet" in client.get(response.headers["location"]).text
 
 
-def test_insight_return_target_cannot_leave_the_job(client, monkeypatch):  # noqa: F811
+def test_insight_return_target_cannot_leave_the_job(client, monkeypatch):
     job_id = add_job()
     monkeypatch.setattr(runtime, "manager", FakeManager(GAP))
     response = client.post(
@@ -504,7 +507,7 @@ def _letter(job_id):
     )
 
 
-def test_editing_makes_a_new_version_and_keeps_the_old(client, monkeypatch):  # noqa: F811
+def test_editing_makes_a_new_version_and_keeps_the_old(client, monkeypatch):
     from app import docs
 
     monkeypatch.setattr(docs, "convert_pdf", lambda path: (_ for _ in ()).throw(OSError()))
@@ -527,7 +530,7 @@ def test_editing_makes_a_new_version_and_keeps_the_old(client, monkeypatch):  # 
     assert "Nieuwe tekst." in text
 
 
-def test_edit_problems_are_plain_dutch(client, monkeypatch):  # noqa: F811
+def test_edit_problems_are_plain_dutch(client, monkeypatch):
     from app import docs
 
     monkeypatch.setattr(docs, "convert_pdf", lambda path: (_ for _ in ()).throw(OSError()))
@@ -541,7 +544,7 @@ def test_edit_problems_are_plain_dutch(client, monkeypatch):  # noqa: F811
     assert "Schrijf minstens één alinea" in response.text
 
 
-def test_old_documents_without_saved_text_explain_why(client):  # noqa: F811
+def test_old_documents_without_saved_text_explain_why(client):
     job_id = add_job()
     store.add_document(job_id, "motivatie", 1, "x.docx", None, "{}")
     document = store.list_documents(job_id)[0]
@@ -556,12 +559,12 @@ def test_old_documents_without_saved_text_explain_why(client):  # noqa: F811
 
 
 @pytest.fixture()
-def member(client, monkeypatch):  # noqa: F811
+def member(client, monkeypatch):
     auth._insert_user("member-id", "member", "Lid", "user", "member-password-1")
     return "member-id"
 
 
-def test_export_contains_own_data_only_and_no_credentials(client, member):  # noqa: F811
+def test_export_contains_own_data_only_and_no_credentials(client, member):
     job_id = add_job()
     with tenancy.scope({"id": member}):
         store.set_job_vote(job_id, 1)
@@ -578,7 +581,7 @@ def test_export_contains_own_data_only_and_no_credentials(client, member):  # no
     assert not any("users" in name or "auth_sessions" in name for name in names)
 
 
-def test_delete_removes_everything_of_that_account_only(client, member):  # noqa: F811
+def test_delete_removes_everything_of_that_account_only(client, member):
     job_id = add_job()
     with tenancy.scope({"id": member}):
         store.set_job_vote(job_id, 1)
@@ -599,7 +602,7 @@ def test_delete_removes_everything_of_that_account_only(client, member):  # noqa
         assert con.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone()
 
 
-def test_delete_requires_password_and_typed_confirmation(client, monkeypatch):  # noqa: F811
+def test_delete_requires_password_and_typed_confirmation(client, monkeypatch):
     monkeypatch.setattr(workspace.tenancy, "LEGACY_ID", "not-this-account")
     wrong = client.post("/account/verwijderen", data={"password": "nope", "confirm": "VERWIJDER"})
     assert wrong.status_code == 400
@@ -609,7 +612,7 @@ def test_delete_requires_password_and_typed_confirmation(client, monkeypatch):  
         assert con.execute("SELECT 1 FROM users WHERE username='test'").fetchone()
 
 
-def test_legacy_account_cannot_be_deleted_here(client):  # noqa: F811
+def test_legacy_account_cannot_be_deleted_here(client):
     response = client.post(
         "/account/verwijderen", data={"password": "test-password", "confirm": "VERWIJDER"}
     )
@@ -619,7 +622,7 @@ def test_legacy_account_cannot_be_deleted_here(client):  # noqa: F811
 # ----------------------------------------------------------------- security
 
 
-def test_security_headers_are_set(client):  # noqa: F811
+def test_security_headers_are_set(client):
     response = client.get("/jobs")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "SAMEORIGIN"
@@ -655,7 +658,7 @@ def test_session_header_only_goes_to_the_gateway_that_uses_it():
     assert plain._session_headers("abc") == {"x-opencode-session": "abc"}
 
 
-def test_ranking_module_still_reruns_with_new_statuses(client):  # noqa: F811
+def test_ranking_module_still_reruns_with_new_statuses(client):
     job_id = add_job()
     store.update_job_status(job_id, "offer")
     assert ranking.travel_of(store.get_job(job_id))
@@ -692,7 +695,7 @@ def test_unusable_links_are_refused_in_plain_dutch(url):
         job_import.fetch_page(url)
 
 
-def test_a_pasted_vacancy_never_stores_a_script_link(client):  # noqa: F811
+def test_a_pasted_vacancy_never_stores_a_script_link(client):
     job_id = job_import.add({"title": "Planner", "description": "Tekst"}, "javascript:alert(1)")
     assert store.get_job(job_id)["url"].startswith("https://import.jobcraft.invalid/")
     assert "detail-original" not in client.get(f"/jobs/{job_id}").text
@@ -733,7 +736,7 @@ def test_mail_without_a_public_address_has_no_dead_links(monkeypatch):
     assert "https://jobs.test/jobs/1" in digest.compose([job], "c@d.test").get_body(("plain",)).get_content()
 
 
-def test_pasted_text_names_its_employer_and_place(client):  # noqa: F811
+def test_pasted_text_names_its_employer_and_place(client):
     text = "Projectcoördinator Kunst in de Wijk\nStichting Kunstwerk Oost, Amsterdam-Oost\n\n" + "Wij zoeken een coördinator. " * 12
     response = client.post("/jobs/toevoegen", data={"description": text}, follow_redirects=False)
     job = store.get_job(int(response.headers["location"].rsplit("/", 1)[1]))
@@ -770,7 +773,7 @@ class FakeSite:
         return httpx.Response(200, content=body if isinstance(body, bytes) else body.encode(), request=request)
 
 
-def test_lever_boards_keep_dutch_postings_with_their_full_text(client, monkeypatch):  # noqa: F811
+def test_lever_boards_keep_dutch_postings_with_their_full_text(client, monkeypatch):
     monkeypatch.setattr(ats, "load_employers", lambda: [{"name": "Voorbeeld", "system": "lever", "slug": "voorbeeld"}])
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     postings = [
@@ -793,7 +796,7 @@ def test_lever_boards_keep_dutch_postings_with_their_full_text(client, monkeypat
     assert job["posted_at"].startswith("2026-")
 
 
-def test_personio_boards_read_the_feed_and_fill_in_text_from_job_pages(client, monkeypatch):  # noqa: F811
+def test_personio_boards_read_the_feed_and_fill_in_text_from_job_pages(client, monkeypatch):
     monkeypatch.setattr(ats, "load_employers", lambda: [{"name": "Voorbeeld", "system": "personio", "slug": "voorbeeld", "detail_cap": 1}])
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     page = "<html><body><main><h1>Adviseur</h1><p>" + "Je adviseert klanten over hun gebouwen. " * 20 + "</p></main></body></html>"
@@ -815,7 +818,7 @@ def test_personio_boards_read_the_feed_and_fill_in_text_from_job_pages(client, m
     assert f"{PERSONIO}/job/11" not in fake.asked and f"{PERSONIO}/job/12" in fake.asked
 
 
-def test_a_moved_personio_board_is_skipped_and_a_strange_feed_is_reported(client, monkeypatch):  # noqa: F811
+def test_a_moved_personio_board_is_skipped_and_a_strange_feed_is_reported(client, monkeypatch):
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     store.sync_sources([{"id": "x", "kind": "ats-registry"}])
     monkeypatch.setattr(ats, "load_employers", lambda: [{"name": "Weg", "system": "personio", "slug": "weg"}])
@@ -833,7 +836,7 @@ def _job_page(title, place):
     return f'<html><head><script type="application/ld+json">{json.dumps(posting)}</script></head><body><h1>{title}</h1></body></html>'
 
 
-def test_sitemap_boards_read_job_pages_and_keep_only_dutch_ones(client, monkeypatch):  # noqa: F811
+def test_sitemap_boards_read_job_pages_and_keep_only_dutch_ones(client, monkeypatch):
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     host = "https://jobs.voorbeeld.test"
     sitemap = f"""<?xml version="1.0"?><urlset>
@@ -867,7 +870,7 @@ def test_sitemap_boards_read_job_pages_and_keep_only_dutch_ones(client, monkeypa
     assert f"{host}/jobs/101-planner" not in fake.asked  # known and recent: only touched
 
 
-def test_greenjobs_turns_national_on_existing_installations(client):  # noqa: F811
+def test_greenjobs_turns_national_on_existing_installations(client):
     old = {"id": "greenjobs", "kind": "exenzo-json", "scope": "regional", "regions": ["Amsterdam"], "search": "Amsterdam"}
     store.save_source_config(old, enabled=True)
     greenjobs = {item["id"]: item for item in sources.load_sources()}["greenjobs"]
@@ -875,7 +878,7 @@ def test_greenjobs_turns_national_on_existing_installations(client):  # noqa: F8
     assert greenjobs["enabled"] is True and greenjobs["max_pages"] * greenjobs["per_page"] >= 300
 
 
-def test_exenzo_fills_in_cut_off_texts_from_the_public_page(client, monkeypatch):  # noqa: F811
+def test_exenzo_fills_in_cut_off_texts_from_the_public_page(client, monkeypatch):
     from app.adapters import exenzo
 
     monkeypatch.setattr(exenzo.time, "sleep", lambda _: None)

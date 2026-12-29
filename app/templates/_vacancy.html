@@ -6,7 +6,7 @@
 {%- endmacro %}
 
 {% macro bullets(kind, items) -%}
-<ul class="{{ 'v-checks' if kind == 'ask' else 'v-list' }}">{% for item in items %}<li{% if kind == 'ask' and item.in_cv %} class="is-in"{% endif %}>{{ pieces(item.pieces) }}</li>{% endfor %}</ul>
+<ul class="{{ 'v-checks' if kind == 'ask' else 'v-list' }}">{% for item in items %}<li{% if kind == 'ask' and item.in_cv %} class="is-in"{% endif %}>{% if kind == 'ask' %}<span class="visually-hidden">{{ 'In je cv' if item.in_cv else 'Niet herkend in je cv' }}. </span>{% endif %}{{ pieces(item.pieces) }}</li>{% endfor %}</ul>
 {%- endmacro %}
 
 {% macro body(job, vacancy) %}
@@ -30,7 +30,7 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if vacancy.has_terms %}<p class="small muted v-legend"><mark class="v-you">Onderstreept</mark> staat ook in je cv. <strong class="v-key">Vet</strong> zijn feiten en harde eisen.</p>{% endif %}
+  <p class="small muted v-legend">● Herkend in je cv. ○ Niet herkend in je cv. {% if vacancy.has_terms %}<mark class="v-you">Onderstreept</mark> staat ook in je cv. <strong class="v-key">Vet</strong> zijn feiten en harde eisen.{% endif %}</p>
   {% for section in vacancy.sections %}
   {% if section.kind == 'other' and vacancy.sections | length > 1 %}
   <details class="v-other"><summary class="small">{{ section.title }}</summary>

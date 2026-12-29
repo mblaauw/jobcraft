@@ -12,11 +12,12 @@ import numpy as np
 import pytest
 
 from app import config, job_index, store, taste
-from tests.test_job_index import add, fake_embed, world  # noqa: F401
+from tests.embedding_helpers import fake_embed
+from tests.test_job_index import add
 
 
 @pytest.mark.parametrize("damage", ["retired", "truncated", "nan", "wrong-shape", "wrong-width", "duplicates", "untrusted"])
-def test_corrupt_index_is_inert_and_worker_rebuilds(world, damage):  # noqa: F811
+def test_corrupt_index_is_inert_and_worker_rebuilds(world, damage):
     ids = [add("Planner", "weg", i) for i in range(2)]
     assert job_index.refresh() == 2
     path = job_index._index_file()
@@ -45,7 +46,7 @@ def test_corrupt_index_is_inert_and_worker_rebuilds(world, damage):  # noqa: F81
     assert job_index.load().ids.tolist() == ids
 
 
-def test_replacing_weights_or_tokenizer_invalidates_both_caches(world, tmp_path, monkeypatch):  # noqa: F811
+def test_replacing_weights_or_tokenizer_invalidates_both_caches(world, tmp_path, monkeypatch):
     root = tmp_path / "model"
     root.mkdir()
     monkeypatch.setenv("EMBED_MODEL", str(root))
@@ -68,7 +69,7 @@ def test_replacing_weights_or_tokenizer_invalidates_both_caches(world, tmp_path,
     assert job_index.load() is None and job_index.refresh() == 2
 
 
-def test_incremental_rebuild_matches_fresh_when_other_jobs_change_word_frequency(world):  # noqa: F811
+def test_incremental_rebuild_matches_fresh_when_other_jobs_change_word_frequency(world):
     add("Planner", "specialisatie", 1)
     for i in range(2, 11):
         add("Adviseur", "algemeen", i)
@@ -81,7 +82,7 @@ def test_incremental_rebuild_matches_fresh_when_other_jobs_change_word_frequency
     np.testing.assert_array_equal(updated, job_index.load().vectors)
 
 
-def test_failed_refresh_leaves_previous_file_but_ignores_changed_or_private_rows(world, monkeypatch):  # noqa: F811
+def test_failed_refresh_leaves_previous_file_but_ignores_changed_or_private_rows(world, monkeypatch):
     first = add("Planner", "project", 1)
     second = add("Adviseur", "project", 2)
     job_index.refresh()
@@ -102,7 +103,7 @@ def test_failed_refresh_leaves_previous_file_but_ignores_changed_or_private_rows
     assert path.read_bytes() == original and list(path.parent.iterdir()) == [path]
 
 
-def test_index_ignores_linked_directories(world, tmp_path):  # noqa: F811
+def test_index_ignores_linked_directories(world, tmp_path):
     add("Planner", "project", 1)
     job_index.refresh()
     path = job_index._index_file()
@@ -116,7 +117,7 @@ def test_index_ignores_linked_directories(world, tmp_path):  # noqa: F811
 
 
 @pytest.mark.parametrize("corrupt", [None, [], [[1]], ["bad"], [float("nan")]])
-def test_invalid_saved_wish_is_not_a_score(world, monkeypatch, corrupt):  # noqa: F811
+def test_invalid_saved_wish_is_not_a_score(world, monkeypatch, corrupt):
     prefs = {"tracks": [{"name": "Planner"}]}
     taste.wish_vector(prefs)
     current = json.loads(store.meta_get(taste.WISH_KEY))
@@ -256,7 +257,7 @@ def test_weighted_model_uses_standard_loader_and_vocab_mismatch_fails(tmp_path):
         embed_child.load_model(tmp_path / "missing")
 
 
-def test_index_stays_half_precision_without_changing_wish_or_neighbour_scores(world, monkeypatch):  # noqa: F811
+def test_index_stays_half_precision_without_changing_wish_or_neighbour_scores(world, monkeypatch):
     ids = [add(f"Planner {i}", "project", i) for i in range(16)]
     for i, job_id in enumerate(ids[:9]):
         store.set_job_vote(job_id, 1 if i % 2 else -1)
@@ -271,7 +272,7 @@ def test_index_stays_half_precision_without_changing_wish_or_neighbour_scores(wo
     assert current == taste.scores(jobs, prefs, lambda _: False)
 
 
-def test_compact_keys_reuse_existing_unicode_snapshots(world):  # noqa: F811
+def test_compact_keys_reuse_existing_unicode_snapshots(world):
     add("Planner", "Test", 1)
     assert job_index.refresh() == 1
     path = job_index._index_file()

@@ -12,7 +12,6 @@ from app.adapters import ats, common, eures
 from app.scoring import signals
 from tests.factories import add_job
 from tests.test_eures import FakeEures, _detail
-from tests.test_jobs_page import client  # noqa: F401
 
 FULL = "Je coördineert het gebouwbeheer en de ontvangst. " * 30
 
@@ -105,7 +104,7 @@ def test_a_site_that_keeps_answering_429_ends_the_source_early():
         common.safe_detail_get(Limited(), "https://example.test/a", entry)
 
 
-def test_one_odd_board_among_many_does_not_fail_the_round(client, monkeypatch):  # noqa: F811
+def test_one_odd_board_among_many_does_not_fail_the_round(client, monkeypatch):
     monkeypatch.setattr(ats.time, "sleep", lambda _: None)
     store.sync_sources([{"id": "x", "kind": "ats-registry"}])
     employers = [{"name": f"Werkgever {i}", "system": "lever", "slug": f"w{i}"} for i in range(6)]
@@ -124,7 +123,7 @@ def test_one_odd_board_among_many_does_not_fail_the_round(client, monkeypatch): 
         assert con.execute("SELECT last_status FROM sources WHERE id='x'").fetchone()[0] == "ok"
 
 
-def test_eures_reads_what_it_found_when_a_late_search_page_fails(client):  # noqa: F811
+def test_eures_reads_what_it_found_when_a_late_search_page_fails(client):
     store.sync_sources([{"id": "eures", "kind": "eures-json"}])
 
     class Flaky(FakeEures):
@@ -141,7 +140,7 @@ def test_eures_reads_what_it_found_when_a_late_search_page_fails(client):  # noq
     assert entry["new"] == 1 and "pagina 2" in entry["reason"]
 
 
-def test_travel_is_refreshed_in_pieces_and_then_left_alone(client, monkeypatch):  # noqa: F811
+def test_travel_is_refreshed_in_pieces_and_then_left_alone(client, monkeypatch):
     profile.write_preferences({"home": {"label": "Amsterdam", "lat": 52.3676, "lon": 4.9041}})
     for index in range(5):
         add_job(index, location="Utrecht")

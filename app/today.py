@@ -21,6 +21,7 @@ from . import (
     tenancy,
 )
 from .scoring import reasons
+from .store import catalogue
 from .util import now_local
 
 MAX_TASKS = 5
@@ -158,10 +159,9 @@ def new_matches(limit: int, since: str | None) -> tuple[list[dict], int]:
     so the page never walks every vacancy.
     """
     digest, signal_digest = matching.current_digest(), systemone.signals_digest()
-    picks = [
-        ranking.for_display(job, digest, signal_digest)
-        for job in store.list_jobs_page(limit, 0, "new", sort="rank", within_travel=True, only_unvoted=True)
-    ]
+    with catalogue.selection() as selected:
+        rows, fresh = selected.new_matches(limit, since)
+    picks = [ranking.for_display(job, digest, signal_digest) for job in rows]
     preferences = profile.read_preferences()
     for item in picks:
         item["reason_line"] = reasons.reason_line(item, preferences)
@@ -169,11 +169,7 @@ def new_matches(limit: int, since: str | None) -> tuple[list[dict], int]:
         item["travel"] = ranking.travel_of(item)
         item["is_new"] = bool(since and (item["first_seen"] or "") > since)
         item["signals"] = ranking.signals_of(item)
-    if not since:
-        return picks, 0
-    counts = store.job_status_counts(list_filters={"seen_after": since}, only_unvoted=True)
-    total, far = counts.get("new", (0, 0))
-    return picks, total - far
+    return picks, fresh
 
 
 def tip() -> str:

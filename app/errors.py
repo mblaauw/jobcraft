@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from starlette.exceptions import HTTPException
 
-from .auth.sessions import _cookie_secure
+from . import config, runtime
 from .web import templates
 
 log = logging.getLogger("jobcraft")
@@ -66,7 +66,7 @@ SECURITY_HEADERS = {
 
 
 async def security_headers(request: Request, call_next):
-    secure = _cookie_secure()
+    secure = config.cookie_secure()
     if secure and request.headers.get("x-forwarded-proto") == "http":
         # A login over plain http would expose the password and could never keep its cookie.
         prefix = request.headers.get("x-forwarded-prefix", "").rstrip("/")
@@ -82,8 +82,9 @@ async def security_headers(request: Request, call_next):
     if request.url.path.startswith("/static/fonts/"):
         response.headers.setdefault("Cache-Control", "public, max-age=604800")
     elif request.url.path.startswith("/static/"):
-        # Always revalidated by ETag: a deploy must never pair new pages with old styling.
-        response.headers.setdefault("Cache-Control", "no-cache")
+        version = request.query_params.get("v")
+        cache = "public, max-age=604800, immutable" if version and version == templates.env.globals["asset_version"] else "no-cache"
+        response.headers.setdefault("Cache-Control", cache)
     return response
 
 
@@ -93,6 +94,10 @@ def install(app: FastAPI) -> None:
         if exc.status_code < 400 or not _wants_page(request):
             return await http_exception_handler(request, exc)
         return _page(request, exc.status_code, str(exc.detail), exc.headers)
+
+    @app.exception_handler(runtime.AIUnavailable)
+    async def unavailable(request: Request, exc: runtime.AIUnavailable):
+        return await friendly_http_error(request, HTTPException(status_code=503, detail=str(exc)))
 
     @app.exception_handler(RequestValidationError)
     async def friendly_bad_request(request: Request, exc: RequestValidationError):

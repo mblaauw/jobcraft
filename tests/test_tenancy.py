@@ -2,8 +2,8 @@
 
 import io
 import json
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 
 import pytest
 from bs4 import BeautifulSoup
@@ -11,13 +11,12 @@ from docx import Document
 from fastapi.testclient import TestClient
 
 from app import (
+    account_data,
     auth,
     config,
     docs,
     feedback,
     geo,
-    interview_state,
-    llm,
     main,
     matching,
     profile,
@@ -56,7 +55,6 @@ def isolated(tmp_path, monkeypatch):
             ],
             "profile",
         ),
-        (interview_state, ["STATE_FILE", "PLAN_FILE", "ANSWER_LOG_FILE"], "profile"),
         (feedback, ["FEEDBACK_FILE"], "profile"),
         (docs, ["CV_TEMPLATE", "IDENTITY_FILE"], "templates"),
     ]:
@@ -120,20 +118,33 @@ def test_signal_cache_tracks_own_preferences_but_not_votes(isolated):
 
 def test_sessions_messages_usage_versions_and_meta_private(isolated):
     with tenancy.scope(A):
-        store.create_session("session-a", "A private title", "interviewer", "fixture")
-        store.add_message("session-a", "msg-a", "user", "A_SECRET")
+        # Legacy chat is retired. Real exports must still preserve and isolate its history.
+        with store.connect() as con:
+            con.execute(
+                "INSERT INTO sessions(id,title,created_at,updated_at,owner) VALUES ('session-a','A private title','1','1',?)",
+                (A["id"],),
+            )
+            con.execute(
+                "INSERT INTO messages(session_id,role,text,created_at,owner) VALUES ('session-a','user','A_SECRET','1',?)",
+                (A["id"],),
+            )
+        store.set_interview_state({"topic": "one"})
         store.record_usage("session-a", "interview", 10, 5, 1)
         store.add_profile_version("a-history.md", "private")
         store.meta_set("consolidation_draft", "a-draft.json")
     with tenancy.scope(B):
-        assert store.get_session("session-a") is None
-        assert store.list_sessions() == [] and store.list_messages("session-a") == []
+        with zipfile.ZipFile(io.BytesIO(account_data.export_zip())) as archive:
+            for table in ("sessions", "messages", "interview_state"):
+                assert not json.loads(archive.read(f"gegevens/{table}.json"))
         assert store.usage_total()["calls"] == 0
         assert store.list_profile_versions() == []
         assert store.meta_get("consolidation_draft") is None
-        store.update_session("session-a", title="SHOULD_NOT_CHANGE")
+    store.init_db()
     with tenancy.scope(A):
-        assert store.get_session("session-a")["title"] == "A private title"
+        assert store.get_interview_state() == {"topic": "one"}
+        with zipfile.ZipFile(io.BytesIO(account_data.export_zip())) as archive:
+            assert json.loads(archive.read("gegevens/sessions.json"))[0]["title"] == "A private title"
+            assert json.loads(archive.read("gegevens/messages.json"))[0]["text"] == "A_SECRET"
 
 
 def test_private_files_and_geo_cache_never_reuse_another_owner(isolated):
@@ -141,7 +152,6 @@ def test_private_files_and_geo_cache_never_reuse_another_owner(isolated):
         profile.write_profile("## Werk\nA_ONLY_PROFILE", "fixture")
         profile.write_preferences({"home": {"label": "A home", "lat": 1, "lon": 2}})
         profile.append_answer("Question", "A_ONLY_ANSWER")
-        interview_state.ensure_state()
         assert geo.home()["label"] == "A home"
     with tenancy.scope(B):
         assert profile.read_profile() == ""
@@ -245,23 +255,22 @@ def test_failed_document_still_records_usage_and_never_overwrites_orphan(isolate
         orphan = directory / "resume-v1.docx"
         orphan.write_bytes(b"ORIGINAL_UNREGISTERED_DOCUMENT")
         monkeypatch.setattr(docs, "ensure_templates", lambda: None)
-        monkeypatch.setattr(docs, "cv_prompt", lambda *args: "prompt")
+        from app import document_edits, runtime
+
         monkeypatch.setattr(docs, "parse_cv_tailoring", lambda *args: {})
-        monkeypatch.setattr(
-            docs, "render_cv", lambda job, data, path, **kwargs: path.write_bytes(b"NEW")
-        )
+        monkeypatch.setattr(docs, "render_cv", lambda job, data, path, **kwargs: path.write_bytes(b"NEW"))
         monkeypatch.setattr(docs, "convert_pdf", lambda path: None)
-        result = docs.generate_for_job(FakeGenerator('{"ok": true}'), store.get_job(jid), "resume")
-        assert result["version"] == 2
+        monkeypatch.setattr(document_edits, "_budget_reached", lambda: False)
+        manager = FakeGenerator('{"ok": true}')
+        manager.client = object()
+        monkeypatch.setattr(runtime, "manager", manager)
+        content = {"strong_points": ["a"] * 5}
+        assert document_edits.rewrite(store.get_job(jid), "resume", content, "korter") == 2
         assert orphan.read_bytes() == b"ORIGINAL_UNREGISTERED_DOCUMENT"
         assert store.usage_total()["cost"] == 0.01
-
-        def fail_parse(*args):
-            raise ValueError("malformed provider answer")
-
-        monkeypatch.setattr(docs, "parse_cv_tailoring", fail_parse)
+        manager.text = "bad"
         with pytest.raises(ValueError):
-            docs.generate_for_job(FakeGenerator("bad"), store.get_job(jid), "resume")
+            document_edits.rewrite(store.get_job(jid), "resume", content, "korter")
         assert store.usage_total()["cost"] == 0.02
         assert store.usage_total()["calls"] == 2
 
@@ -276,7 +285,7 @@ def test_quality_helper_reads_owner_scoped_scores(isolated):
         assert store.list_scored_jobs() == []
 
 
-def test_interview_prompt_only_contains_owners_public_profile(isolated):
+def test_coach_only_reads_owners_public_profile(isolated):
     with tenancy.scope(A):
         profile.write_profile("## Werk\nOTHER_OWNER_SECRET", "fixture")
     with tenancy.scope(B):
@@ -285,21 +294,9 @@ def test_interview_prompt_only_contains_owners_public_profile(isolated):
             "fixture",
         )
         profile.append_answer("Private", "ANSWER_LOG_SENTINEL")
-        sent = []
-        manager = llm.ServerManager()
-        manager.client = SimpleNamespace(
-            session_info=lambda _: {},
-            prompt=lambda _, text: sent.append(text),
-            wait=lambda _: None,
-            messages=lambda _: [
-                {
-                    "type": "assistant",
-                    "id": "msg",
-                    "content": [{"type": "text", "text": "Wat zoek je?"}],
-                }
-            ],
-        )
-        manager.run_turn("fixture-session", "Hallo")
+        from app import cv_ai
+
+        sent = [cv_ai._other_sources()]
         assert "PUBLIC_B" in sent[0]
         assert all(
             secret not in sent[0]
@@ -396,8 +393,6 @@ def test_account_offers_one_readable_cv_upload(isolated):
 def test_routes_deny_cross_account_ids_and_admin_privileges(isolated):
     with tenancy.scope({"id": "legacy"}):
         jid = job()
-        store.create_session("private-owner-session", "PRIVATE_TITLE", "interviewer", "fixture")
-        store.add_message("private-owner-session", "message", "user", "PRIVATE_MESSAGE")
         doc_id = store.add_document(jid, "resume", 1, "jobs/private.docx", "jobs/private.pdf", "{}")
         profile.write_profile("## Werk\nLEGACY_PRIVATE_PROFILE", "fixture")
     credentials = json.loads((config.RUNTIME_DIR / "bootstrap-accounts.json").read_text())[
@@ -432,7 +427,7 @@ def test_admin_shows_tokens_and_the_daily_limit_when_no_prices_are_known(isolate
     credentials = json.loads((config.RUNTIME_DIR / "bootstrap-accounts.json").read_text())["accounts"]
     admin = TestClient(main.app)
     login(admin, "admin", credentials["admin"]["password"])
-    page = admin.get("/admin/ai").text
+    page = admin.get("/admin/ai?tab=gebruik").text
     assert "1.108.960" in page and "2.000.000 tokens" in page
     assert "<th>Kosten</th>" not in page and "meldt geen prijzen" in page
     home = admin.get("/admin").text

@@ -28,6 +28,8 @@
 {% endif %}
 
 {# What is closest to a job comes first; the strip above keeps the natural order. #}
+{% set action = namespace(available=true) %}
+{% set has_links = open_cards | selectattr('next.href', 'defined') | first is defined %}
 {% for status in ('offer', 'interview', 'saved', 'applied', 'rejected') %}
 {% set column = columns | selectattr('status', 'equalto', status) | first %}
 {% if column.cards %}
@@ -38,6 +40,7 @@
   <li class="app-row{% if card.next.urgent %} is-urgent{% endif %}" id="sollicitatie-{{ job['id'] }}">
     {{ ui.stamp(job) }}
     <div class="app-what">
+      {% if request.query_params.get('opgeslagen') == job['id'] | string %}<p class="small ok-text" role="status" tabindex="-1" autofocus>Wijzigingen opgeslagen.</p>{% endif %}
       <h3><a href="/jobs/{{ job['id'] }}">{{ job['title'] or 'Zonder titel' }}</a></h3>
       <p class="small muted">{{ job['company'] or 'Onbekende organisatie' }}{% if card.days_here is not none and card.days_here > 0 %}, {{ card.days_here }} {{ 'dag' if card.days_here == 1 else 'dagen' }} in deze fase{% endif %}</p>
       <ul class="app-marks">
@@ -49,7 +52,7 @@
     </div>
     <div class="app-next">
       <p>{{ card.next.text }}</p>
-      {% if card.next.href %}<a class="button{{ ' primary' if card.next.urgent else '' }} small" href="{{ card.next.href }}">{{ card.next.label }}</a>{% endif %}
+      {% if card.next.href %}<a class="button{{ ' primary' if action.available else '' }} small" href="{{ card.next.href }}">{{ card.next.label }}</a>{% set action.available = false %}{% endif %}
       {% if card.next.follow_up %}
       <details class="app-follow"><summary class="small">Voorbeeldbericht</summary>
         <p class="small">Goedemorgen, op {{ card.since.applied if card.since and card.since.applied else 'de genoemde datum' }} heb ik gereageerd op de functie {{ job['title'] }}. Ik ben nog steeds erg geïnteresseerd en vroeg me af hoe de procedure loopt. Is er iets dat ik kan aanvullen?</p>
@@ -57,7 +60,7 @@
       {% endif %}
     </div>
     <details class="app-edit">
-      <summary aria-label="Bijwerken van {{ job['title'] or 'deze vacature' }}{% if card.note %}, er is een notitie{% endif %}">{{ ui.icon('pencil') }}<span>Bijwerken</span></summary>
+      <summary{% if action.available and not has_links %} class="button small primary"{% set action.available = false %}{% endif %} aria-label="Bijwerken van {{ job['title'] or 'deze vacature' }}{% if card.note %}, er is een notitie{% endif %}">{{ ui.icon('pencil') }}<span>Bijwerken</span></summary>
       <form method="post" action="/sollicitaties/{{ job['id'] }}" class="board-form" data-pending-form>
         {% include '_csrf.html' %}
         {% set current = 'planned' if card.status == 'saved' and card.planned else card.status %}
@@ -80,8 +83,8 @@
           {% endif %}
         </div>
         <div class="field"><label for="dl-{{ job['id'] }}">Deadline</label><input id="dl-{{ job['id'] }}" type="date" name="deadline" value="{{ card.deadline or '' }}"></div>
-        <div class="field board-note"><label for="nt-{{ job['id'] }}">Notitie</label><textarea id="nt-{{ job['id'] }}" name="note" rows="3">{{ card.note or '' }}</textarea></div>
-        <button class="button small primary" type="submit">Opslaan</button>
+        <div class="field board-note"><label for="nt-{{ job['id'] }}">Notitie (maximaal 2000 tekens)</label><textarea id="nt-{{ job['id'] }}" name="note" rows="3" maxlength="2000">{{ card.note or '' }}</textarea></div>
+        <button class="button small" type="submit">Opslaan</button>
       </form>
     </details>
     {% if card.note %}<p class="app-note small">{{ card.note }}</p>{% endif %}

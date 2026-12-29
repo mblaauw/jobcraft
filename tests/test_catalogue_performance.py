@@ -9,7 +9,7 @@ import pytest
 from app import geo, onboarding, profile, store, tenancy
 from app.scoring import eligibility, signals
 from app.store import catalogue
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 
 
 def _posting(url, source="other", body="Werk op de servicebalie.", hours="28 uur"):
@@ -24,11 +24,16 @@ def _ids(rows):
     return {row["id"] for row in rows}
 
 
-def test_list_counts_slider_and_page_evaluate_hash_and_eligibility_once(client, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("historical", [True, False])
+def test_list_counts_slider_and_page_evaluate_hash_and_eligibility_at_most_once(client, monkeypatch, historical):
     profile.write_preferences({"hard_filters": {"hours_min": 24, "hours_max": 32}})
     for index in range(13):
         add_job(f"Planner{index}", rank=index)
     add_job("Ver", location="far", rank=100)
+    if historical:
+        # Before the first worker pass the SQL must fall back to the same parsers.
+        with store.connect() as con:
+            con.execute("DELETE FROM meta WHERE key GLOB 'list:v*:*'")
     calls = Counter()
     statements = []
     connect = catalogue.connect
@@ -56,7 +61,7 @@ def test_list_counts_slider_and_page_evaluate_hash_and_eligibility_once(client, 
     assert len(html.select(".vacancy-row")) == 3
     stops = json.loads(html.select_one("[data-reach-counts]")["data-reach-counts"])
     assert stops["30"] == 13 and stops["120"] == 14
-    assert calls == {"eligible": 14, "hash": 14}
+    assert calls == ({"eligible": 14, "hash": 14} if historical else {})
     assert sum("ROW_NUMBER()" in q for q in statements) == 1
     with store.connect() as con:
         assert not con.execute("SELECT name FROM sqlite_master WHERE name='shortlist'").fetchone()
@@ -143,7 +148,7 @@ def test_stale_estimates_are_unknown_in_sql_and_cached_recommendations(change):
     assert store.get_job(job)["travel_key"] == key  # read-only
 
 
-def test_only_visible_web_alternatives_and_honest_extraction_evidence(client):  # noqa: F811
+def test_only_visible_web_alternatives_and_honest_extraction_evidence(client):
     first = _posting("https://original.test/job", source="first")
     store.set_rank_scores({first: 89})
     _posting("https://other.test/job")
@@ -170,14 +175,14 @@ def test_only_visible_web_alternatives_and_honest_extraction_evidence(client):  
     assert not narrowed.select(".vacancy-origin details a, details.vacancy-origin a")
 
 
-def test_no_web_destination_or_body_is_never_claimed_to_be_complete(client):  # noqa: F811
+def test_no_web_destination_or_body_is_never_claimed_to_be_complete(client):
     job = _posting("https://import.jobcraft.invalid/paste", source=store.import_source(), body="")
     detail = soup(client.get(f"/jobs/{job}"))
     assert "Geen vacaturetekst" in detail.select_one("[data-extraction-evidence]").get_text()
     assert not detail.select("#detail-original, .job-head details a")
 
 
-def test_missing_weekly_hours_are_distinct_from_known_pay(client):  # noqa: F811
+def test_missing_weekly_hours_are_distinct_from_known_pay(client):
     job = _posting("https://example.test/no-hours", body="Salaris € 4.500. Reactie binnen 24 uur.", hours=None)
     evidence = soup(client.get(f"/jobs/{job}")).select_one("[data-extraction-evidence]").get_text()
     assert "Niet herkend: uren per week." in evidence

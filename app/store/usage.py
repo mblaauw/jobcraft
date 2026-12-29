@@ -88,7 +88,9 @@ def usage_today_per_owner() -> list[dict]:
         rows = con.execute(
             "SELECT owner, "
             "COALESCE(SUM(CASE WHEN kind <> 'systemone' THEN input_tokens+output_tokens END),0) AS tokens, "
-            "SUM(kind = 'systemone') AS jev FROM usage_log WHERE created_at >= ? GROUP BY owner",
+            # A single day is a small fraction of history. Otherwise SQLite
+            # prefers a full scan in owner order to avoid a tiny GROUP BY sort.
+            "SUM(kind = 'systemone') AS jev FROM usage_log WHERE likelihood(created_at >= ?,0.02) GROUP BY owner",
             (start,),
         ).fetchall()
     return [{"owner": row["owner"], "tokens": int(row["tokens"]), "jev": int(row["jev"] or 0)} for row in rows]

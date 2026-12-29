@@ -3,7 +3,7 @@
 import pytest
 
 from app import auth, matching, profile, ranking, store, systemone, tenancy
-from tests.test_jobs_page import add_job, client  # noqa: F401
+from tests.test_jobs_page import add_job
 
 
 class FakeJev:
@@ -29,7 +29,7 @@ def owner_id():
 
 
 @pytest.fixture()
-def jev(client, monkeypatch):  # noqa: F811
+def jev(client, monkeypatch):
     fake = FakeJev()
     monkeypatch.setattr(systemone, "enabled", lambda: True)
     monkeypatch.setattr(systemone, "decide", fake)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from test_auth_events import _bootstrap_password, _full_app_client
-from test_jobs_page import client  # noqa: F401
 
 from app import store, tasks
 
@@ -14,7 +13,7 @@ def _admin():
     return _full_app_client("admin", _bootstrap_password("admin"))
 
 
-def test_the_overview_shows_the_three_cards_and_a_quiet_attention_list(client):  # noqa: F811
+def test_the_overview_shows_the_three_cards_and_a_quiet_attention_list(client):
     html = _admin().get("/admin").text
     for title in ("Draait", "Mensen", "AI vandaag", "Aandacht nodig"):
         assert title in html
@@ -24,7 +23,7 @@ def test_the_overview_shows_the_three_cards_and_a_quiet_attention_list(client): 
     assert "Bestanden en ruwe voorkeuren" not in html and "Bronoverzicht" not in html
 
 
-def test_attention_lists_failing_sources_failed_work_and_guessers(client):  # noqa: F811
+def test_attention_lists_failing_sources_failed_work_and_guessers(client):
     with store.connect() as con:
         con.execute(
             "INSERT OR REPLACE INTO sources(id,name,url,kind,enabled,last_scan_at,last_status) "
@@ -37,18 +36,20 @@ def test_attention_lists_failing_sources_failed_work_and_guessers(client):  # no
     for _ in range(5):
         store.record_auth_event("login_failed", username="gast", ip="203.0.113.9")
     html = _admin().get("/admin").text
-    assert "Fixture: 3 rondes achter elkaar mislukt, HTTPStatusError" in html
-    assert "Vacaturetekst opmaken mislukte 1 keer: TimeoutError" in html
+    assert "Fixture: 3 rondes achter elkaar mislukt. Controleer de bron" in html
+    assert "Vacaturetekst opmaken mislukte 1 keer. Controleer de instellingen" in html
+    assert "<summary>Details</summary><code>HTTPStatusError</code>" in html
+    assert "<summary>Details</summary><code>TimeoutError</code>" in html
     assert "read timed out" not in html  # the message may quote a person; the name may not
     assert "5 mislukte inlogpogingen op 1 namen vanaf 203.0.113.9" in html
     assert "<dd>Nee</dd>" not in html
 
 
-def test_settings_show_the_schedule_and_save_it_back_here(client):  # noqa: F811
+def test_settings_show_the_schedule_and_save_it_back_here(client):
     admin = _admin()
     html = admin.get("/admin/instellingen").text
     assert "Automatisch ophalen" in html and "AUTH_LOG_DAYS" in html and "Bestanden" in html
-    from test_auth import csrf_of
+    from tests.auth_helpers import csrf_of
 
     answer = admin.post(
         "/sources/schedule",
@@ -72,13 +73,13 @@ def test_settings_show_the_schedule_and_save_it_back_here(client):  # noqa: F811
     assert not scheduler.schedule_enabled() and scheduler.schedule_times() == "06:00,18:00"
 
 
-def test_the_ai_page_carries_the_usage_tables(client):  # noqa: F811
+def test_the_ai_page_carries_the_usage_tables(client):
     store.record_usage(None, "matching", 1000, 100, 0.0, agent="matcher")
-    html = _admin().get("/admin/ai").text
+    html = _admin().get("/admin/ai?tab=gebruik").text
     assert "Gebruik per soort" in html and "Per dag" in html and "1.100" in html
 
 
-def test_a_schedule_saved_per_account_before_is_carried_over_once(client):  # noqa: F811
+def test_a_schedule_saved_per_account_before_is_carried_over_once(client):
     with store.connect() as con:
         con.execute("DELETE FROM meta WHERE key IN ('scan_schedule_enabled','scan_schedule_times')")
         con.execute("INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES ('someone','scan_schedule_times','06:15,19:45')")
@@ -88,7 +89,7 @@ def test_a_schedule_saved_per_account_before_is_carried_over_once(client):  # no
         assert con.execute("SELECT COUNT(*) AS n FROM user_meta WHERE key='scan_schedule_times'").fetchone()["n"] == 0
 
 
-def test_ai_card_measures_each_limit_per_account_and_counts_jev_for_everyone(client, monkeypatch):  # noqa: F811
+def test_ai_card_measures_each_limit_per_account_and_counts_jev_for_everyone(client, monkeypatch):
     from app import tenancy
 
     monkeypatch.setenv("AI_DAILY_TOKEN_LIMIT", "1000")
@@ -116,7 +117,7 @@ def test_ai_card_measures_each_limit_per_account_and_counts_jev_for_everyone(cli
     assert "<dt>Jev-beoordelingen</dt><dd>3</dd>" in again and "plafond bereikt bij 1 account" in again
 
 
-def test_attention_drops_work_that_succeeded_since_and_names_restarts(client):  # noqa: F811
+def test_attention_drops_work_that_succeeded_since_and_names_restarts(client):
     old = tasks.enqueue("scan", owner=None, dedupe_key="scan")
     tasks.claim_next()
     tasks.fail(old, "TimeoutError: read timed out")
@@ -135,5 +136,6 @@ def test_attention_drops_work_that_succeeded_since_and_names_restarts(client):  
     assert "Opnieuw rangschikken 1 keer onderbroken door een herstart" in html
     assert "rerank" not in html
     # A message that merely contains the word is a real failure; the name of the latest one shows.
-    assert "Documenten maken mislukte 2 keer: ValueError, 1 keer onderbroken door een herstart" in html
+    assert "Documenten maken mislukte 2 keer, 1 keer onderbroken door een herstart" in html
+    assert "<summary>Details</summary><code>ValueError</code>" in html
     assert "verlof" not in html

@@ -6,13 +6,14 @@ import json
 
 import httpx
 import pytest
-from test_auth import csrf_of
 from test_auth_events import _bootstrap_password, _full_app_client
-from test_jobs_page import client  # noqa: F401
-from test_llm_client import _client, known_provider_caps  # noqa: F401
+from test_llm_client import _client
 
-from app import llm, model_routes, store, tenancy
+from app import llm, model_routes, tenancy
 from app.llm_client import FakeLLMClient, LLMError, reasoning_body
+from tests.auth_helpers import csrf_of
+
+pytestmark = pytest.mark.usefixtures("known_provider_caps")
 
 OK = {"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
 
@@ -69,27 +70,12 @@ def test_a_refusal_for_another_reason_still_fails_and_blames_nothing():
     assert len(bodies) == 2 and not llm_client._refused  # the setting was not the cause
 
 
-def test_the_interview_stream_takes_the_setting_and_falls_back_when_refused(client, monkeypatch):  # noqa: F811
-    model_routes.save_reasoning({"interviewer": "off"})
-    bodies = []
-
-    def handler(request: httpx.Request):
-        body = json.loads(request.read())
-        bodies.append(body)
-        if "thinking" in body:
-            return httpx.Response(400, json={"error": {"message": "thinking: cannot be represented"}})
-        return httpx.Response(200, json={**OK, "choices": [{"message": {"content": "Vertel eens."}}]})
-
-    manager = llm.ServerManager()
-    manager.client = _client(handler)
-    store.create_session("gesprek-1", "Gesprek", "interviewer", "fixture-model")
-    events = list(manager.run_turn_stream("gesprek-1", "Hallo"))
-    assert bodies[0]["stream"] and bodies[0]["thinking"] == {"type": "disabled"}
-    assert events[-1]["type"] == "done" and events[-1]["assistant"]["text"] == "Vertel eens."
-    assert all("thinking" not in body for body in bodies[2:])
+def test_retired_chat_is_not_a_model_choice():
+    assert "interviewer" not in {role[0] for role in model_routes.ROLES}
+    assert not any("interviewer" in ids for _, ids in model_routes.STAGES)
 
 
-def test_the_environment_setting_reaches_the_request_when_the_admin_chose_nothing(client, monkeypatch):  # noqa: F811
+def test_the_environment_setting_reaches_the_request_when_the_admin_chose_nothing(client, monkeypatch):
     monkeypatch.setenv("LLM_REASONING_MATCHER", "low")
     manager = llm.ServerManager()
     manager.client = FakeLLMClient(['{"score": 70}'])
@@ -99,7 +85,7 @@ def test_the_environment_setting_reaches_the_request_when_the_admin_chose_nothin
     assert "Standaard (kort)" in admin.get("/admin/ai").text
 
 
-def test_the_admin_choice_wins_then_the_environment_then_nothing(client, monkeypatch):  # noqa: F811
+def test_the_admin_choice_wins_then_the_environment_then_nothing(client, monkeypatch):
     assert model_routes.reasoning_for("matcher") == ""
     monkeypatch.setenv("LLM_REASONING_MATCHER", "Low")
     assert model_routes.reasoning_for("matcher") == "low"
@@ -114,7 +100,7 @@ def test_the_admin_choice_wins_then_the_environment_then_nothing(client, monkeyp
         assert model_routes.reasoning_for("matcher") == "off"  # one choice for the whole installation
 
 
-def test_every_call_for_a_task_takes_its_setting(client):  # noqa: F811
+def test_every_call_for_a_task_takes_its_setting(client):
     model_routes.save_reasoning({"matcher": "low"})
     manager = llm.ServerManager()
     manager.client = FakeLLMClient(['{"score": 70}', '{"ok": true}'])
@@ -123,7 +109,7 @@ def test_every_call_for_a_task_takes_its_setting(client):  # noqa: F811
     assert [call["reasoning"] for call in manager.client.calls] == ["low", None]
 
 
-def test_the_ai_page_saves_the_setting_next_to_the_model(client):  # noqa: F811
+def test_the_ai_page_saves_the_setting_next_to_the_model(client):
     admin = _full_app_client("admin", _bootstrap_password("admin"))
     page = admin.get("/admin/ai").text
     assert page.count('name="reasoning_') == len(model_routes.ROLES)
@@ -141,7 +127,7 @@ def test_the_ai_page_saves_the_setting_next_to_the_model(client):  # noqa: F811
     assert model_routes.model_for("matcher") == "gpt-6-luna"  # nothing half-saved
 
 
-def test_the_ai_page_test_button_sends_a_session_so_the_gateway_answers(client, monkeypatch):  # noqa: F811
+def test_the_ai_page_test_button_sends_a_session_so_the_gateway_answers(client, monkeypatch):
     manager = llm.ServerManager()
     manager.client = FakeLLMClient(["OK"])
     monkeypatch.setattr("app.routers.admin_ai.runtime.get_manager", lambda: manager)

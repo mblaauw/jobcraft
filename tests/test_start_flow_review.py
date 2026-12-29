@@ -6,7 +6,7 @@ import pytest
 from docx import Document
 
 from app import config, cv_text, cv_uploads, docs, store, tenancy
-from tests.test_jobs_page import client, soup  # noqa: F401
+from tests.test_jobs_page import soup
 
 
 @pytest.mark.parametrize(
@@ -96,7 +96,7 @@ def test_a_table_stays_under_its_own_heading():
     assert "Hardlopen" not in found["sections"]["experience"]
 
 
-def test_a_large_cv_gets_past_the_security_check(client):  # noqa: F811
+def test_a_large_cv_gets_past_the_security_check(client):
     token = soup(client.get("/start/cv")).select_one('input[name="_csrf"]')["value"]
     for size, message in ((442_190, "niet lezen"), (6_000_000, "maximaal 5 MB")):
         client.headers.pop("x-csrf-token", None)
@@ -110,7 +110,7 @@ def test_a_large_cv_gets_past_the_security_check(client):  # noqa: F811
         assert message in response.text
 
 
-def test_an_expired_form_explains_itself_to_a_person(client):  # noqa: F811
+def test_an_expired_form_explains_itself_to_a_person(client):
     response = client.post(
         "/jobs/1/vote",
         data={"_csrf": "fout", "vote": "up"},

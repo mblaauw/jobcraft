@@ -27,8 +27,6 @@ def test_connection_context_closes_commits_and_rolls_back():
 
 
 def test_dynamic_columns_reject_unknown_names():
-    with pytest.raises(ValueError, match="column"):
-        store.update_session("no-session", **{"title=?,owner": "attack"})
     with store.connect() as con, pytest.raises(ValueError, match="column"):
         store._set_job_state(con, 1, **{"status) VALUES (1); --": "attack"})
 

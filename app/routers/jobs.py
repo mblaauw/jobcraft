@@ -196,6 +196,8 @@ def jobs_page(
             "within": "1" if within_active else "0",
             "stale": "1" if stale_active else "0",
             "stale_active": stale_active,
+            "wider_url": "/jobs?" + urlencode({**params, "ruimer": "1"}),
+            "outside_url": "/jobs?" + urlencode({**params, "within": "0"}),
             "stale_url": "/jobs?" + urlencode({**params, "stale": "1"}),
             "status_links": status_links,
             "filter_chips": filter_chips,
@@ -230,7 +232,7 @@ def jobs_page(
 
 @router.post("/jobs/match")
 def jobs_match_route(url: str = Form("/jobs", alias="next")):
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         return RedirectResponse(url="/start", status_code=303)
     get_manager()
     owner = tenancy.user_id()
@@ -305,7 +307,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
 
 @router.post("/jobs/{job_id}/documents")
 def job_document(job_id: int, kind: str = Form(...), url: str = Form("", alias="next")):
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         raise HTTPException(status_code=409, detail="Vul eerst je profiel aan.")
     job = store.get_job(job_id)
     if not job:
@@ -373,6 +375,10 @@ def job_status(job_id: int, status: str = Form(...), url: str = Form("/jobs", al
     if job is None:
         raise HTTPException(status_code=404, detail="unknown job")
     target = _with_done(_jobs_return_target(url), job_id, status)
+    if status == "applied" and url == f"/sollicitaties#sollicitatie-{job_id}":
+        if job["status"] in applications.SENT:
+            return RedirectResponse(url=url, status_code=303)
+        target = url
     if job["status"] in applications.SENT and status in ("new", "saved", "ignored"):
         # A sent application moves on Sollicitaties only: a stray key or click on a list row
         # must not take an interview off the board and reset its dates.

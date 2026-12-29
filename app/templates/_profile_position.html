@@ -49,7 +49,7 @@
   <div class="position-invite">
     <h3>Wat ziet een recruiter als die jouw cv opent?</h3>
     <p>Een eerlijke analyse van je sterktes en je zwakke plekken, naast de vacatures die bij je passen, met wat je deze week kunt doen.</p>
-    {% if position_status == 'error' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Dat lukte net niet. Probeer het opnieuw.</span></p>{% endif %}
+    {% if position_status == 'error' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>De profielanalyse is mislukt. Start de analyse opnieuw.</span></p>{% endif %}
     <form method="post" action="/profile/positie" data-pending-form>{% include '_csrf.html' %}<button class="button primary" id="profile-position" type="submit">{{ ui.icon('sparkles') }}Laat me zien hoe ik overkom</button></form>
     <p class="small muted">Duurt ongeveer een minuut en loopt door als je verder klikt.</p>
   </div>
@@ -60,7 +60,7 @@
     <h3>Je cv, nagemeten</h3>
     <ul>
       {% for check in cv_checks %}
-      <li class="{{ 'is-ok' if check.ok else 'is-todo' }}">{{ ui.icon('circle-check' if check.ok else 'circle') }}<div><strong>{{ check.label }}</strong><p class="small muted">{{ check.detail }}</p></div></li>
+      <li class="{{ 'is-ok' if check.ok else 'is-todo' }}">{{ ui.icon('circle-check' if check.ok else 'circle') }}<div><span class="visually-hidden">{{ 'In orde' if check.ok else 'Te doen' }}. </span><strong>{{ check.label }}</strong><p class="small muted">{{ check.detail }}</p></div></li>
       {% endfor %}
     </ul>
   </div>

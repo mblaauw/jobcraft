@@ -1,6 +1,28 @@
 # Jobcraft implementation plan
 
-## Active delivery checkpoint · full rerank and follow-up audit
+## December 5 issue backlog
+
+Baseline `d2db719`. The current delivery covers #139–143, #145–161 and #163–164.
+The existing import fix closed #144. The owner deferred #162. The later
+[December 28 tracker](https://github.com/mblaauw/jobcraft/issues/167) is separate.
+
+1. Protect edits and data. Bound provider retries, preserve draft text, validate
+   form input, keep delivery retryable and report actual worker outcomes.
+2. Bound catalogue work. Reuse one duplicate selection, cache public facts,
+   scope database connections per request and limit concurrent decisions.
+   The owner approved creating the two missing SQLite indexes at startup.
+3. Finish the application flow. Keep edits in the studio, show progress and
+   failures in context, support keyboard and phone use and split admin controls.
+4. Remove obsolete chat paths, consolidate settings and fixtures, refresh the
+   local demo and run the container check on runtime changes.
+
+Acceptance uses `scripts/check.sh`, the browser regression script, a clean
+container smoke run, and the offline catalogue and vote benchmarks. Use
+synthetic accounts and stub responses. No live cleanup or paid checks.
+
+Earlier phase statuses below describe their original review dates.
+
+## Previous delivery · full rerank and follow-up audit (PR #166)
 
 ### Priority and acceptance
 

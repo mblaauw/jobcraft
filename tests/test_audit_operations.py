@@ -22,7 +22,7 @@ from app import (
     tenancy,
     workflows,
 )
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 from tests.test_studio import PROFILE, _plan
 
 
@@ -46,7 +46,7 @@ def test_ai_log_defaults_to_metadata_even_on_provider_error(monkeypatch, setting
     assert ai_log.recent()[0]["error"]
 
 
-def test_disclosures_follow_configuration_and_the_actual_record(client, monkeypatch):  # noqa: F811
+def test_disclosures_follow_configuration_and_the_actual_record(client, monkeypatch):
     from test_auth_events import _bootstrap_password, _full_app_client
 
     monkeypatch.delenv("AI_LOG_CONTENT", raising=False)
@@ -59,10 +59,10 @@ def test_disclosures_follow_configuration_and_the_actual_record(client, monkeypa
     account = client.get("/account").text
     assert "gebruiksgegevens 7 dagen" in account and "niet op in dit logboek" in account
     assert "11 dagen bij" in account and "13 dagen het moment" in account
-    assert "alleen gebruiksgegevens" in admin.get("/admin/ai").text
+    assert "alleen gebruiksgegevens" in admin.get("/admin/ai?tab=logboek").text
     monkeypatch.setenv("AI_LOG_CONTENT", "1")
     assert "Diagnose staat aan" in client.get("/account").text
-    assert "Diagnose staat aan" in admin.get("/admin/ai").text
+    assert "Diagnose staat aan" in admin.get("/admin/ai?tab=logboek").text
     page = admin.get(f"/admin/ai/log/{row['owner']}/{row['day']}/{row['offset']}").text
     assert "alleen gebruiksgegevens bewaard" in page and "private" not in page
 
@@ -113,7 +113,7 @@ def _run_failure(client_, kind, payload=None):
 
 
 @pytest.mark.parametrize("kind", ["consolidate", "plan", "both", "tone:warmer:1"])
-def test_worker_rechecks_budget_after_enqueue(client, monkeypatch, kind):  # noqa: F811
+def test_worker_rechecks_budget_after_enqueue(client, monkeypatch, kind):
     monkeypatch.setenv("AI_DAILY_TOKEN_LIMIT", "10")
     monkeypatch.setattr(workflows, "get_manager", lambda: pytest.fail("AI access after the limit"))
     job_id = add_job()
@@ -140,7 +140,7 @@ def test_worker_rechecks_budget_after_enqueue(client, monkeypatch, kind):  # noq
 
 
 @pytest.mark.parametrize("outcome", ["failed", "saved", "applied"])
-def test_only_successful_plans_bookmark_a_still_new_job(client, monkeypatch, outcome):  # noqa: F811
+def test_only_successful_plans_bookmark_a_still_new_job(client, monkeypatch, outcome):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     profile.write_profile(PROFILE, "test")
     job_id = add_job()
@@ -164,7 +164,7 @@ def test_only_successful_plans_bookmark_a_still_new_job(client, monkeypatch, out
 
 
 @pytest.mark.parametrize("limited", [False, True])
-def test_unavailable_writing_preserves_plan_stories_and_status(client, monkeypatch, limited):  # noqa: F811
+def test_unavailable_writing_preserves_plan_stories_and_status(client, monkeypatch, limited):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object() if limited else None))
     if limited:
         monkeypatch.setenv("AI_DAILY_TOKEN_LIMIT", "10")
@@ -198,7 +198,7 @@ def test_unavailable_writing_preserves_plan_stories_and_status(client, monkeypat
         assert tasks.latest("document", owner=tenancy.LEGACY_ID) is None
 
 
-def test_invalid_or_repeated_submission_cannot_replace_the_accepted_answers(client, monkeypatch):  # noqa: F811
+def test_invalid_or_repeated_submission_cannot_replace_the_accepted_answers(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     profile.write_profile(PROFILE, "test")
     job_id = add_job()
@@ -213,7 +213,7 @@ def test_invalid_or_repeated_submission_cannot_replace_the_accepted_answers(clie
     assert [s["answer"] for s in application_plan.stories()] == ["Mijn voorbeeld"]
 
 
-def test_existing_letter_remains_accessible_without_ai(client, monkeypatch):  # noqa: F811
+def test_existing_letter_remains_accessible_without_ai(client, monkeypatch):
     from tests.test_studio import LETTER, _no_pdf
 
     _no_pdf(monkeypatch)
@@ -229,7 +229,7 @@ def test_existing_letter_remains_accessible_without_ai(client, monkeypatch):  # 
 
 
 @pytest.mark.parametrize(("matched", "signals"), [(0, 0), (2, 0), (0, 3)])
-def test_match_failures_reach_the_queue_and_account(client, monkeypatch, matched, signals):  # noqa: F811
+def test_match_failures_reach_the_queue_and_account(client, monkeypatch, matched, signals):
     monkeypatch.setenv("MATCH_AUTO_ROUNDS", "1")
     monkeypatch.setattr(workflows, "_budget_reached", lambda: False)
     summary = {"failed": 1, "matched": matched, "signals": signals}
@@ -247,7 +247,7 @@ def _broken(*args):
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_source_errors_reach_queue_and_page(client, monkeypatch, partial):  # noqa: F811
+def test_source_errors_reach_queue_and_page(client, monkeypatch, partial):
     sources = {"broken": {"status": "error"}}
     if partial:
         sources["working"] = {"status": "ok"}
@@ -278,7 +278,7 @@ def test_source_errors_reach_queue_and_page(client, monkeypatch, partial):  # no
         assert "Ophalen is mislukt." in page
 
 
-def test_insight_and_position_failures_are_reported_to_the_worker(client, monkeypatch):  # noqa: F811
+def test_insight_and_position_failures_are_reported_to_the_worker(client, monkeypatch):
     from app import career_position, insights
 
     job_id = add_job()
@@ -314,7 +314,7 @@ def test_budget_pause_with_progress_ends_this_matching_pass(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["match", "consolidate"])
-def test_failed_workflow_is_not_done(client, monkeypatch, kind):  # noqa: F811
+def test_failed_workflow_is_not_done(client, monkeypatch, kind):
     monkeypatch.setattr(workflows, "_budget_reached", lambda: False)
     monkeypatch.setattr(workflows.matching, "match_jobs", _broken)
     monkeypatch.setattr(workflows, "get_manager", _broken)
@@ -324,7 +324,7 @@ def test_failed_workflow_is_not_done(client, monkeypatch, kind):  # noqa: F811
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_document_error_and_retry_agree_with_queue(client, monkeypatch, partial):  # noqa: F811
+def test_document_error_and_retry_agree_with_queue(client, monkeypatch, partial):
     def create(*args):
         if partial:
             raise workflows.document_pipeline.Partly(["resume"], ["motivatie"])
@@ -381,7 +381,7 @@ def test_worker_cannot_fall_back_to_original_account_or_rebind_it(kind):
             handler({"owner": tenancy.LEGACY_ID, "kind": kind})
 
 
-def test_long_queue_keeps_real_work_visible_without_republishing_stale_status(client, monkeypatch):  # noqa: F811
+def test_long_queue_keeps_real_work_visible_without_republishing_stale_status(client, monkeypatch):
     from app import career_position, insights, job_verdict
 
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
@@ -409,7 +409,7 @@ def test_long_queue_keeps_real_work_visible_without_republishing_stale_status(cl
 
 
 @pytest.mark.parametrize("kind", ["position", "insight"])
-def test_failed_task_creation_does_not_publish_busy_flags(client, monkeypatch, kind):  # noqa: F811
+def test_failed_task_creation_does_not_publish_busy_flags(client, monkeypatch, kind):
     import sqlite3
 
     from app import career_position, insights
@@ -428,7 +428,7 @@ def test_failed_task_creation_does_not_publish_busy_flags(client, monkeypatch, k
 
 
 @pytest.mark.parametrize("cancel", [True, False])
-def test_unstarted_document_is_retryable_immediately_after_terminal_state(client, cancel):  # noqa: F811
+def test_unstarted_document_is_retryable_immediately_after_terminal_state(client, cancel):
     job_id = add_job()
     workflows.enqueue_document(job_id, "both")
     owner = tenancy.user_id()
@@ -440,7 +440,7 @@ def test_unstarted_document_is_retryable_immediately_after_terminal_state(client
     assert not client.get("/api/werk").json()["running"]
 
 
-def test_repeated_worker_budget_failures_get_distinct_retry_keys(client, monkeypatch):  # noqa: F811
+def test_repeated_worker_budget_failures_get_distinct_retry_keys(client, monkeypatch):
     from app.routers import studio
 
     monkeypatch.setattr(workflows, "_budget_reached", lambda: True)

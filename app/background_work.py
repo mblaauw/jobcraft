@@ -39,9 +39,9 @@ def _current(status: dict) -> str:
     if state == "running":
         age = _age(status.get("updated_at") or status.get("started_at"))
         return "" if age is None or age > STALE_SECONDS else "running"  # no moment: never started
-    if state == "done":
-        age = _age(status.get("finished_at"))
-        return "" if status.get("seen") or age is None or age > RECENT_SECONDS else "done"
+    if state in ("done", "error"):
+        age = _age(status.get("finished_at") or status.get("updated_at") or status.get("started_at"))
+        return "" if status.get("seen") or age is None or age > RECENT_SECONDS else state
     return ""
 
 
@@ -88,6 +88,9 @@ def overview() -> dict:
             "title": job["title"] or "Vacature",
             "href": href,
         }
+        if current == "error":
+            item["failed"] = True
+            item["verb"] = "maken is mislukt"
         (running if current == "running" else done).append(item)
     return {"running": running, "done": done}
 

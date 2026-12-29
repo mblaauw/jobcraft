@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from test_jobs_page import add_job, client, soup  # noqa: F401
+from test_jobs_page import add_job, soup
 
 from app import (
     document_pipeline,
@@ -23,7 +23,7 @@ from app import (
 
 
 @pytest.mark.parametrize("heading", ["Privé", "Open vragen"])
-def test_private_editor_keeps_pasted_headings_out_of_prompts(client, heading):  # noqa: F811
+def test_private_editor_keeps_pasted_headings_out_of_prompts(client, heading):
     profile.write_profile(f"## Kern\nVoorbeeldtekst\n## {heading}\nOud\n## Werk\nResttekst", "test")
     response = client.post(
         "/profile/sectie",
@@ -62,7 +62,7 @@ def _post(http, action, key="", **edits):
 
 
 @pytest.mark.parametrize("action", ["accept", "save-draft", "discard"])
-def test_form_cannot_mutate_an_unseen_or_revised_draft(client, action):  # noqa: F811
+def test_form_cannot_mutate_an_unseen_or_revised_draft(client, action):
     first = profile.save_draft("## Kern\nVoorstel A", {})
     old = _key(client)
     assert "saved=discarded" in _post(client, "discard", old).headers["location"]
@@ -84,7 +84,7 @@ def test_form_cannot_mutate_an_unseen_or_revised_draft(client, action):  # noqa:
 
 
 @pytest.mark.parametrize("change", ["home", "wishes", "profile", "file", "row"])
-def test_intervening_edits_block_stale_proposal(client, change):  # noqa: F811
+def test_intervening_edits_block_stale_proposal(client, change):
     profile.write_profile("## Kern\nTekst", "test")
     profile.append_answer("Vraag", "Oud")
     profile.save_draft("## Kern\nVoorstel", {})
@@ -114,7 +114,7 @@ def test_intervening_edits_block_stale_proposal(client, change):  # noqa: F811
 
 
 @pytest.mark.parametrize("mode", ["full", "incremental", "changed"])
-def test_worker_binds_snapshot_before_generation(client, monkeypatch, mode):  # noqa: F811
+def test_worker_binds_snapshot_before_generation(client, monkeypatch, mode):
     profile.write_profile("## Kern\nTekst", "test")
     if mode == "incremental":
         profile.append_answer("Vraag", "Al verwerkt")
@@ -148,7 +148,7 @@ def test_worker_binds_snapshot_before_generation(client, monkeypatch, mode):  # 
     assert "Later" in pending and "Daarna" in pending and "Eén" not in pending
 
 
-def test_pre_revision_drafts_are_readable_but_can_only_be_discarded(client):  # noqa: F811
+def test_pre_revision_drafts_are_readable_but_can_only_be_discarded(client):
     path = profile.save_draft("## Kern\nOud voorstel", {})
     old = json.loads(path.read_text())
     del old["source"]
@@ -163,7 +163,7 @@ def test_pre_revision_drafts_are_readable_but_can_only_be_discarded(client):  # 
     assert not profile.pending_draft() and not profile.read_profile()
 
 
-def test_invalid_preferences_keep_editable_text_and_reviewed_revision(client):  # noqa: F811
+def test_invalid_preferences_keep_editable_text_and_reviewed_revision(client):
     profile.save_draft("## Kern\nOrigineel", {})
     seen = _key(client)
     page = soup(_post(client, "save-draft", seen, preferences="null"))
@@ -183,10 +183,13 @@ def test_proposal_revision_and_source_belong_to_one_workspace():
     assert profile.pending_draft()[1]["draft_key"] == original["draft_key"]
 
 
-def test_invalid_whole_profile_edit_can_be_corrected(client):  # noqa: F811
+def test_invalid_whole_profile_edit_can_be_corrected(client):
     profile.write_profile("## Kern\nOorspronkelijk", "test")
     page = soup(client.post("/profile/save", data={"content": "Te kort"}))
     assert "leeg of te kort" in page.text and "Te kort" in page.select_one("#profile-editor").text
+    editor = page.select_one("#profile-editor")
+    assert editor["aria-invalid"] == "true"
+    assert "leeg of te kort" in page.find(id=editor["aria-describedby"]).text
     assert "Oorspronkelijk" in profile.read_profile()
 
 
@@ -204,7 +207,7 @@ def test_accept_preserves_nested_private_material_without_exposing_it(heading):
 
 
 @pytest.mark.parametrize("endpoint", ["/start/keuzes", "/profile/zoek"])
-def test_clearing_roles_removes_public_prompt_text(client, endpoint):  # noqa: F811
+def test_clearing_roles_removes_public_prompt_text(client, endpoint):
     profile.write_profile("## Over mij\nErvaring\n", "test")
     store.meta_set("start_finished_at", "1")
     for value in ("Droomfunctie", ""):
@@ -215,17 +218,25 @@ def test_clearing_roles_removes_public_prompt_text(client, endpoint):  # noqa: F
 
 
 @pytest.mark.parametrize("place", ["", "Zelfgekozen plaats"])
-def test_changed_place_cannot_reuse_hidden_coordinates_or_overwrite_a_new_home(client, place):  # noqa: F811
+def test_changed_place_cannot_reuse_hidden_coordinates_or_overwrite_a_new_home(client, place):
     def save(**fields):
         return client.post("/profile/home", data=fields, follow_redirects=False)
 
     assert save(place="Utrecht").status_code == 303
     page = soup(client.get("/profile?tab=zoek"))
     fields = {name: page.select_one(f"input[name={name}]")["value"] for name in ("original_home", "lat", "lon")}
+    original = profile.read_preferences()["home"]
     response = save(place=place, **fields)
     assert ("error=place" in response.headers["location"]) == bool(place)
     home = profile.read_preferences()["home"]
-    assert home["lat"] == home["lon"] == 0
+    if place:
+        assert home == original
+        assert "error=place" in save(place=place).headers["location"]
+        assert profile.read_preferences()["home"] == original
+        save(place="Utrecht", bike_minutes=85)
+        home = profile.read_preferences()["home"]
+    else:
+        assert home["lat"] == home["lon"] == 0
     assert "error=home_changed" in save(place="Amsterdam", **fields).headers["location"]
     assert profile.read_preferences()["home"] == home
     assert save(place="Mijn dorp", lat="52.21", lon="5.22").status_code == 303
@@ -233,7 +244,7 @@ def test_changed_place_cannot_reuse_hidden_coordinates_or_overwrite_a_new_home(c
 
 
 @pytest.mark.parametrize("endpoint", ["/start/keuzes", "/profile/zoek"])
-def test_role_replacement_preserves_all_nested_private_notes(client, endpoint):  # noqa: F811
+def test_role_replacement_preserves_all_nested_private_notes(client, endpoint):
     profile.write_profile("## Gewenste functies\nOud A\n### Privé\nGeheim A\n"
                           "## Werk\nActueel\n## Gewenste functies\nOud B\n### Open vragen\nGeheim B", "test")
     store.meta_set("start_finished_at", "1")
@@ -245,7 +256,7 @@ def test_role_replacement_preserves_all_nested_private_notes(client, endpoint): 
         assert ("Nieuw" in public) == bool(value)
 
 
-def test_stale_commute_budget_cannot_replace_newer_limits_in_same_city(client):  # noqa: F811
+def test_stale_commute_budget_cannot_replace_newer_limits_in_same_city(client):
     client.post("/profile/home", data={"place": "Utrecht", "bike_minutes": 10})
     original = soup(client.get("/profile?tab=zoek")).select_one("input[name=original_home]")["value"]
     data = {"place": "Utrecht", "original_home": original}

@@ -50,8 +50,10 @@ def save_details(
 ) -> None:
     try:
         clean = date.fromisoformat(deadline).isoformat() if deadline else ""
-    except ValueError:
-        clean = ""
+    except ValueError as exc:
+        raise ValueError("Vul een geldige deadline in of maak het veld leeg.") from exc
+    if len(note.strip()) > 2000:
+        raise ValueError("Kort je notitie in tot maximaal 2000 tekens.")
     current = details(job_id)
     since = current.get("since") or {}
     today = now_local().date()
@@ -60,7 +62,7 @@ def save_details(
     if status and status != current.get("status"):
         since[status] = today.isoformat()
     status = status or current.get("status", "")
-    data = {"deadline": clean, "note": note.strip()[:2000], "status": status, "since": since}
+    data = {"deadline": clean, "note": note.strip(), "status": status, "since": since}
     if status == "saved" and planned:
         data["planned"] = True
     if status in ("interview", "applied", "offer"):

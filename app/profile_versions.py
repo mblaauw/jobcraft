@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import difflib
+import re
+from contextlib import suppress
+from datetime import datetime
 
 from . import profile, store
 from .workspace_paths import profile_file
@@ -29,10 +32,17 @@ def history(limit: int = 15) -> list[dict]:
                     continue
                 lines.append(("add" if line[0] == "+" else "del", line[1:]))
             newer = before
+        note = row["note"] or ""
+        restored = None
+        if note.startswith("restored "):
+            note, stamp = "Eerdere versie teruggezet", note.removeprefix("restored ")
+            if match := re.match(r"^(\d{8}T\d{6}|\d{4}-\d{2}-\d{2}T[^/]+)", stamp):
+                with suppress(ValueError):
+                    restored = datetime.fromisoformat(match[1]).isoformat()
         found.append({
             "id": row["id"],
             "created_at": row["created_at"],
-            "note": row["note"] or "",
+            "note": note, "restored": restored,
             "added": sum(kind == "add" for kind, _ in lines),
             "removed": sum(kind == "del" for kind, _ in lines),
             "lines": lines[:MAX_LINES],

@@ -8,7 +8,7 @@ import numpy as np
 
 from app import job_index, judgements, profile, ranking, store, taste
 from app.scoring import digests
-from tests.test_jobs_page import add_job, client  # noqa: F401
+from tests.test_jobs_page import add_job
 
 PREFS = {
     "tracks": [{"id": "groen", "name": "Groen", "weight": 1.0, "keywords": ["hovenier"]}],
@@ -33,7 +33,7 @@ def test_reach_notes_and_evidence_do_not_change_the_verdict_key():
     assert digests.profile_hash(other) != before
 
 
-def test_verdicts_bought_under_the_old_key_stay_current(client):  # noqa: F811
+def test_verdicts_bought_under_the_old_key_stay_current(client):
     profile.write_preferences(PREFS)
     prefs = profile.read_preferences()
     job_id = add_job("Hovenier")
@@ -62,7 +62,7 @@ def _same_vacancy_on_two_sites() -> tuple[int, int]:
     return ids[0], ids[1]
 
 
-def test_a_rejected_vacancy_does_not_return_through_its_copy_on_another_site(client):  # noqa: F811
+def test_a_rejected_vacancy_does_not_return_through_its_copy_on_another_site(client):
     first, _second = _same_vacancy_on_two_sites()
     assert len(store.list_jobs_page(10, 0, "new", only_unvoted=True)) == 1
     store.set_job_vote(first, -1)
@@ -78,13 +78,13 @@ def test_a_rejected_vacancy_does_not_return_through_its_copy_on_another_site(cli
     assert [row["id"] for row in store.list_jobs_page(10, 0)] == [first]  # the list still shows the one you judged
 
 
-def test_todays_round_is_picked_again_when_it_was_empty(client):  # noqa: F811
+def test_todays_round_is_picked_again_when_it_was_empty(client):
     assert judgements.today_round()["job"] is None  # opened before any vacancy had arrived
     add_job("Hovenier", rank=80)
     assert judgements.today_round()["job"]["title"] == "Hovenier"
 
 
-def test_taste_in_pieces_gives_the_same_scores(client, monkeypatch):  # noqa: F811
+def test_taste_in_pieces_gives_the_same_scores(client, monkeypatch):
     rng = np.random.default_rng(3)
     vectors = rng.normal(size=(40, 16)).astype(np.float32)
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)

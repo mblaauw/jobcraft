@@ -6,7 +6,7 @@ import pytest
 from bs4 import BeautifulSoup
 from docx import Document
 from test_flexible_cv import cv_bytes
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 from test_studio import CV, LETTER, PROFILE, _manager, _plan
 
 from app import (
@@ -65,7 +65,7 @@ def test_plain_word_privacy_heading_survives_flattening(heading):
 
 @pytest.mark.parametrize("label", ["Privé", "Prive\u0301:", "Open vragen"])
 @pytest.mark.parametrize("column", [0, 1])
-def test_flattened_word_row_is_private_in_both_imports(client, label, column):  # noqa: F811
+def test_flattened_word_row_is_private_in_both_imports(client, label, column):
     doc = Document(io.BytesIO(cv_bytes()))
     doc.add_heading("Werkervaring")
     doc.add_paragraph("Openbare werkervaring als adviseur. " * 5)
@@ -128,7 +128,7 @@ def test_removal_before_publication_discards_staged_files(monkeypatch, mode):
 
 
 @pytest.mark.parametrize("action", ["schrijven", "plan", "gegevens"])
-def test_stale_tab_cannot_reintroduce_a_deleted_answer(client, monkeypatch, action):  # noqa: F811
+def test_stale_tab_cannot_reintroduce_a_deleted_answer(client, monkeypatch, action):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     profile.write_profile(PROFILE, "test")
     job = add_job()
