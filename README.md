@@ -343,15 +343,21 @@ and stays `0600`. A failed image build aborts before the container is recreated.
 
 Before the upload, `deploy/preflight.sh` from the new commit checks the new Compose
 files against the settings on the host and names AI ceilings that are missing.
-A deploy that cannot start stops there and leaves the host as it was. The upload
-removes code files that the commit no longer has, inside the code folders only.
-The host's `REVISION` file names the deployed commit. The image that was running
-stays available as `jobcraft:rollback-<stamp>`; the newest three are kept. To go
-back, tag one as `jobcraft:local` and run `up -d` with both Compose files. That
-restores the code, not the data: after a database upgrade restore a backup too.
+When they do not fit, the deploy stops there and nothing on the host has changed.
+It cannot see a missing Docker network or a failing build. The upload removes
+files that the commit no longer has from the code folders (`app`, `docker`,
+`deploy`, `prompts`, `seeds`, `.opencode/skills`) and lists them. Keep files of
+your own outside those folders. After the new version is healthy, the host's
+`REVISION` file names its commit. The image the app ran before stays available
+as `jobcraft:rollback-<stamp>`; the newest three are kept. To go back, tag one
+as `jobcraft:local` and run `up -d` with both Compose files. That restores the
+application code only: the Compose files on the host stay those of the newer
+commit, and after a database upgrade the data needs a backup restored too.
 `FULL_COPY=1` stops the app first and stores all of `data/`, including logs and
 sign-ins, as `jobcraft-full-<stamp>.tgz` beside the backups. The app stays down
-until the new version runs. The newest two are kept.
+until the new version runs. When the copy, the build or the start fails, or the
+connection is lost, the existing containers are started again. Full copies are
+never removed automatically.
 
 Use a dedicated HTTPS origin. Set a unique `APP_PASSWORD` in the remote
 `.env.local` before first startup. Set `PROXY_NETWORK` and `JOBCRAFT_PROXY_IP`

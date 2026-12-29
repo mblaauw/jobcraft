@@ -4,7 +4,7 @@
 #
 #   bash deploy/preflight.sh <folder with the new compose.yaml and deploy/> <app folder>
 #
-# It never prints a value from .env or .env.local.
+# It prints no value from .env or .env.local itself. Docker Compose can quote a malformed line.
 set -euo pipefail
 
 new="$1"
@@ -15,7 +15,7 @@ if ! cd "$app" 2>/dev/null; then
 fi
 test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
 
-setting() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -1 | tr -d "\"'"; }
+setting() { { sed -n "s/^$1=//p" .env 2>/dev/null || true; } | tail -1 | tr -d "\"'"; }
 
 # Docker hands out the proxy's address again whenever that container is recreated. With
 # JOBCRAFT_PROXY_CONTAINER in .env the address is looked up at every deploy instead.
@@ -26,18 +26,21 @@ if [ -n "$container" ]; then
   case "$address" in
     ""|*[!0-9a-fA-F.:]*) echo "error: geen adres gevonden voor proxy '$container' op netwerk '$network'" >&2; exit 1 ;;
   esac
-  if [ "$address" != "$(setting JOBCRAFT_PROXY_IP)" ]; then
-    updated="$(umask 077 && mktemp .env.XXXXXX)"
-    grep -v '^JOBCRAFT_PROXY_IP=' .env > "$updated" || true
-    printf 'JOBCRAFT_PROXY_IP=%s\n' "$address" >> "$updated"
-    mv "$updated" .env
-    echo "proxy-adres bijgewerkt in .env"
-  fi
+  export JOBCRAFT_PROXY_IP="$address"  # the check below uses it; .env follows only when that passes
 fi
 
 if ! docker compose --project-directory "$PWD" -f "$new/compose.yaml" -f "$new/deploy/compose.vps.yml" config -q </dev/null; then
-  echo 'error: de nieuwe Compose-bestanden werken niet met de instellingen op deze host; de app is niet aangeraakt' >&2
+  echo 'error: de nieuwe Compose-bestanden werken niet met de instellingen op deze host; er is niets gewijzigd' >&2
   exit 1
+fi
+
+if [ -n "$container" ] && [ "$address" != "$(setting JOBCRAFT_PROXY_IP)" ]; then
+  updated="$(umask 077 && mktemp .env.XXXXXX)"
+  grep -v '^JOBCRAFT_PROXY_IP=' .env > "$updated" || [ $? = 1 ]  # 1: no other line; anything else is a failed read
+  printf 'JOBCRAFT_PROXY_IP=%s\n' "$address" >> "$updated"
+  cp -p .env .env.previous
+  mv "$updated" .env
+  echo "proxy-adres bijgewerkt in .env (vorige versie: .env.previous)"
 fi
 
 # Not fatal: the app runs without AI, but nobody should find that out afterwards.

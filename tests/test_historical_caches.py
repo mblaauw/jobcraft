@@ -132,7 +132,7 @@ def test_deploy_checks_host_settings_before_upload_and_never_deletes_beside_data
     script = (ROOT / "scripts/deploy_vps.sh").read_text()
     assert script.index("deploy/preflight.sh") < script.index("rsync -az")
     deleting = [line for line in script.splitlines() if "--delete" in line]
-    assert deleting == ['  rsync -az --delete "$stage/source/$folder/" "$HOST:$DIR/$folder/"']
+    assert deleting == ['  rsync -az --delete --itemize-changes "$stage/source/$folder/" "$HOST:$DIR/$folder/" > "$stage/removed"']
     folders = script.split("for folder in ", 1)[1].split(";", 1)[0].split()
     assert folders == ["app", "docker", "deploy", "prompts", "seeds", ".opencode/skills"]
 
@@ -172,3 +172,56 @@ def test_host_owner_preflight_and_seed_mount_do_not_require_public_permissions(u
     assert (check.returncode == 0) == allowed
     assert script.index(guard) < script.index("rsync -az")
     assert "chown -R 1000:1000 seed" in script and "chmod 777" not in script
+
+
+def test_a_failed_or_interrupted_deploy_never_leaves_the_app_stopped(tmp_path):
+    # The part of the script that runs on the host, with an inert docker that records its calls.
+    remote = (ROOT / "scripts/deploy_vps.sh").read_text().split("<<'REMOTE'\n", 1)[1].split("\nREMOTE\n", 1)[0]
+    host, tools, backups = tmp_path / "apps/jobcraft", tmp_path / "bin", tmp_path / "apps/jobcraft-backups"
+    (host / "data").mkdir(parents=True)
+    (host / "data/app.db").write_text(SENSITIVE)
+    (host / ".env.local").write_text("X=1\n")
+    tools.mkdir()
+    (tools / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (tools / "docker").write_text("""#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *" ps -aq app") echo container ;;
+  "inspect -f"*) echo sha256:running ;;
+  "images jobcraft --no-trunc"*) cat "$TAGS" 2>/dev/null || true ;;
+  "images jobcraft --format"*) cut -d" " -f1 "$TAGS" 2>/dev/null || true ;;
+  "tag "*) echo "${3#jobcraft:} $2" >> "$TAGS" ;;
+  *" build") exit "${BUILD_EXIT:-0}" ;;
+  *" up -d") exit "${UP_EXIT:-0}" ;;
+esac
+""")
+    for tool in tools.iterdir():
+        tool.chmod(0o700)
+    calls = tmp_path / "calls"
+
+    def deploy(stdout=subprocess.PIPE, **settings):
+        calls.write_text("")
+        env = {"PATH": f"{tools}:{os.environ['PATH']}", "CALLS": str(calls), "TAGS": str(tmp_path / "tags"),
+               "REVISION": "abc123", "FULL_COPY": "1", **settings}
+        code = subprocess.run(["bash", "-se"], input=remote.encode(), cwd=host, env=env, stdout=stdout, stderr=subprocess.PIPE).returncode
+        return code, [line.split("compose.vps.yml ")[-1] for line in calls.read_text().splitlines() if line.startswith("compose ")]
+
+    code, steps = deploy(UP_EXIT="1")  # the new version does not come up
+    assert code != 0 and steps[-3:] == ["build", "up -d", "start"] and "stop" in steps
+    assert len(list(backups.glob("jobcraft-full-*.tgz"))) == 1 and not list(backups.glob("*.part"))
+    assert not (host / "REVISION").exists()
+
+    closed, writer = os.pipe()
+    os.close(closed)
+    code, steps = deploy(stdout=writer)  # the connection is gone: the first line the script prints fails
+    os.close(writer)
+    assert code != 0 and steps[-2:] == ["stop", "start"]
+
+    code, steps = deploy(BUILD_EXIT="1", FULL_COPY="0")
+    assert code != 0 and "stop" not in steps and "start" not in steps  # the old version never stopped
+
+    code, steps = deploy()
+    assert code == 0 and "start" not in steps and (host / "REVISION").read_text().startswith("abc123 ")
+    # One roll-back name for the image that was running, however many attempts it took.
+    assert len((tmp_path / "tags").read_text().splitlines()) == 1
+

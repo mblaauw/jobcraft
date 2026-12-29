@@ -32,10 +32,11 @@ archive mode 0600).
 - Cron keeps the newest 14 daily `jobcraft-daily-<stamp>.tgz` archives.
 - `scripts/deploy_vps.sh` keeps the newest 5 `jobcraft-predeploy-<stamp>.tgz`
   archives. A failed backup stops the deploy.
-- With `FULL_COPY=1` it also keeps the newest 2 `jobcraft-full-<stamp>.tgz`
-  archives: all of `data/`, taken while the app is stopped. These hold logs,
-  sign-ins and everything else the other archives leave out. Treat them as the
-  most sensitive copies. `--verify` does not apply to them.
+- With `FULL_COPY=1` it also writes a `jobcraft-full-<stamp>.tgz` archive: all
+  of `data/`, taken while the app is stopped. These hold logs, sign-ins and
+  everything else the other archives leave out. Treat them as the most
+  sensitive copies. Nothing removes them: delete old ones yourself. `--verify`
+  does not apply to them.
 
 The server and its backups share a disk. Store an additional copy in a protected
 off-host location to cover disk loss.

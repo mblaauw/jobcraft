@@ -20,7 +20,7 @@ cd "$ROOT"
 
 SYNC_DATA="${SYNC_DATA:-0}"
 FULL_COPY="${FULL_COPY:-0}"
-case "$DIR" in /*|*..*|*[!a-zA-Z0-9_./-]*) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
+case "$DIR" in ""|/*|*..*|*[!a-zA-Z0-9_./-]*|.|./*|*/.|*/./*|*/) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
 case "$SYNC_DATA" in 0|1) ;; *) echo "Invalid SYNC_DATA" >&2; exit 2 ;; esac
 case "$FULL_COPY" in 0|1) ;; *) echo "Invalid FULL_COPY" >&2; exit 2 ;; esac
 echo "== deploying $(git log -1 --format='%h %s' | cut -c1-80) =="
@@ -35,8 +35,6 @@ trap 'rm -rf "$stage"' EXIT
   mkdir "$stage/source"
   git archive HEAD -- .dockerignore Dockerfile compose.yaml pyproject.toml uv.lock \
     app docker deploy prompts seeds .opencode/skills | tar -xf - -C "$stage/source"
-  # Which commit runs on the host; the image build does not copy this file.
-  echo "$(git rev-parse HEAD) $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$stage/source/REVISION"
 )
 if [ "$SYNC_DATA" = "1" ]; then
   # First installation only. No raw database copy or unchecked checkpoint.
@@ -61,7 +59,8 @@ rsync -az --stats "$stage/source/" "$HOST:$DIR/"
 # Remove code this commit no longer has, one code folder at a time. Never at the top
 # level: data/, seed/ and the environment files live there.
 for folder in app docker deploy prompts seeds .opencode/skills; do
-  rsync -az --delete "$stage/source/$folder/" "$HOST:$DIR/$folder/"
+  rsync -az --delete --itemize-changes "$stage/source/$folder/" "$HOST:$DIR/$folder/" > "$stage/removed"
+  grep '^\*deleting' "$stage/removed" | sed "s|^\*deleting *|  removed $folder/|" || true
 done
 if [ "$SYNC_DATA" = "1" ]; then
   # mkdir provides a no-replace guard even if another deployment races us.
@@ -79,44 +78,65 @@ echo "== work in flight? =="
 ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && python3 deploy/inflight.py --data data" || true
 
 echo "== build + restart =="
-ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && FULL_COPY=$FULL_COPY bash -se" <<'REMOTE'
+ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && FULL_COPY=$FULL_COPY REVISION=$(git rev-parse HEAD) bash -se" <<'REMOTE'
 set -euo pipefail
 test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
 chmod 600 .env.local
 run_compose() {
   docker compose -f compose.yaml -f deploy/compose.vps.yml "$@" </dev/null
 }
-# Keep the running image under a second name. `docker tag jobcraft:rollback-<stamp> jobcraft:local`
-# and `up -d` bring that code back; the data stays as it is.
-if docker image inspect jobcraft:local >/dev/null 2>&1; then
-  docker tag jobcraft:local "jobcraft:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
-  docker images jobcraft --format '{{.Tag}}' | grep '^rollback-' | sort -r | tail -n +4 | sed 's/^/jobcraft:/' | xargs -r docker rmi >/dev/null || true
+BUILD_LOG=$(mktemp)
+stopped=0
+copy=""
+finish() {
+  code=$?
+  set +e
+  rm -f "$BUILD_LOG" ${copy:+"$copy.part"}
+  if [ "$stopped" = 1 ]; then
+    # Never leave the app stopped behind a failed or interrupted deploy.
+    if run_compose start >/dev/null 2>&1; then
+      echo '!! afgebroken: de bestaande containers zijn weer gestart; controleer met docker compose ps' >&2
+    else
+      echo '!! de app staat UIT. Start hem op de host met: docker compose -f compose.yaml -f deploy/compose.vps.yml up -d' >&2
+    fi
+  fi
+  exit "$code"
+}
+trap finish EXIT
+# A lost connection must not end this shell between stopping and starting the app.
+trap '' HUP PIPE
+# Keep the image the app runs now under a second name, once per image, so that failed
+# attempts cannot push the last good one out. `docker tag jobcraft:rollback-<stamp>
+# jobcraft:local` and `up -d` bring that code back; the data stays as it is.
+current=$(run_compose ps -aq app 2>/dev/null | head -1) || current=""
+image=""
+[ -z "$current" ] || image=$(docker inspect -f '{{.Image}}' "$current" 2>/dev/null) || image=""
+if [ -n "$image" ]; then
+  known=$(docker images jobcraft --no-trunc --format '{{.Tag}} {{.ID}}')
+  if ! grep -q "^rollback-.* $image\$" <<<"$known"; then
+    docker tag "$image" "jobcraft:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+    docker images jobcraft --format '{{.Tag}}' | grep '^rollback-' | sort -r | tail -n +4 | sed 's/^/jobcraft:/' | xargs -r docker rmi >/dev/null || true
+  fi
 fi
-resume() { [ "$FULL_COPY" = 0 ] || run_compose start >/dev/null 2>&1 || true; }
 if [ "$FULL_COPY" = 1 ]; then
   # Everything under data/, logs and sign-ins included, while nothing writes to it. The app
-  # stays down until the new version starts; a failure brings the old one back.
+  # stays down until the new version starts. Full copies are never removed here: a retry
+  # after a bad upgrade must not push out the copy from before it.
+  test -d data && test ! -L data || { echo 'error: data/ is geen gewone map' >&2; exit 1; }
   backups="../$(basename "$PWD")-backups"
   copy="$backups/jobcraft-full-$(date -u +%Y%m%dT%H%M%SZ).tgz"
+  stopped=1
   run_compose stop
-  if ! (umask 077 && mkdir -p "$backups" && tar -czf "$copy.part" data && mv "$copy.part" "$copy"); then
-    rm -f "$copy.part"
-    resume
-    echo 'error: de volledige kopie is mislukt; de oude versie draait weer' >&2
-    exit 1
-  fi
-  ls -t "$backups"/jobcraft-full-*.tgz | tail -n +3 | xargs -r rm -f || true
-  echo "full copy: $copy"
+  (umask 077 && mkdir -p "$backups" && tar -czf "$copy.part" data && mv "$copy.part" "$copy")
+  echo "full copy: $copy ($(ls "$backups"/jobcraft-full-*.tgz | wc -l | tr -d ' ') kept; remove old ones yourself)"
 fi
-BUILD_LOG=$(mktemp)
-trap 'rm -f "$BUILD_LOG"' EXIT
 if ! run_compose build > "$BUILD_LOG" 2>&1; then
   tail -40 "$BUILD_LOG"
-  resume
   exit 1
 fi
 tail -3 "$BUILD_LOG"
 run_compose up -d
+stopped=0
 
 # A heartbeat from the previous container can still look fresh. Wait for a new one
 # after Compose returns. The worker writes every 30 seconds into the shared DB.
@@ -140,6 +160,8 @@ for attempt in $(seq 1 60); do
   if run_compose exec -T app curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null &&
      run_compose exec -T --user app worker python -c "$worker_check" "$started" 2>/dev/null; then
     echo "health=ok worker=ok"
+    # Which commit runs here, written only once it does.
+    echo "$REVISION $(date -u +%Y-%m-%dT%H:%M:%SZ)" > REVISION
     run_compose ps
     exit 0
   fi
