@@ -3,6 +3,7 @@
 #
 #   VPS_HOST=user@host ./scripts/deploy_vps.sh
 #   SYNC_DATA=1 VPS_HOST=user@host ./scripts/deploy_vps.sh   # first deploy: data + seed
+#   FULL_COPY=1 VPS_HOST=user@host ./scripts/deploy_vps.sh   # stop first and copy all of data/
 #
 # The remote .env.local holds its own credentials and is never uploaded.
 # Set up deploy/compose.vps.yml when the host uses an external proxy network.
@@ -18,8 +19,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 SYNC_DATA="${SYNC_DATA:-0}"
+FULL_COPY="${FULL_COPY:-0}"
 case "$DIR" in /*|*..*|*[!a-zA-Z0-9_./-]*) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
 case "$SYNC_DATA" in 0|1) ;; *) echo "Invalid SYNC_DATA" >&2; exit 2 ;; esac
+case "$FULL_COPY" in 0|1) ;; *) echo "Invalid FULL_COPY" >&2; exit 2 ;; esac
+echo "== deploying $(git log -1 --format='%h %s' | cut -c1-80) =="
 
 # Never walk the working tree. In particular ignored recovery copies may sit beside data/.
 umask 077
@@ -31,6 +35,8 @@ trap 'rm -rf "$stage"' EXIT
   mkdir "$stage/source"
   git archive HEAD -- .dockerignore Dockerfile compose.yaml pyproject.toml uv.lock \
     app docker deploy prompts seeds .opencode/skills | tar -xf - -C "$stage/source"
+  # Which commit runs on the host; the image build does not copy this file.
+  echo "$(git rev-parse HEAD) $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$stage/source/REVISION"
 )
 if [ "$SYNC_DATA" = "1" ]; then
   # First installation only. No raw database copy or unchecked checkpoint.
@@ -46,8 +52,17 @@ fi
 echo "== sync committed source =="
 # The containers own private files as UID 1000. The host backup must retain access.
 ssh -o BatchMode=yes "$HOST" 'case "$(id -u)" in 0|1000) exit 0 ;; *) echo "Use a deployment account with access to UID 1000 files" >&2; exit 1 ;; esac'
+echo "== check server settings =="
+# The new Compose files against the settings on the host, before anything there changes.
+git archive -o "$stage/settings-check.tar" HEAD -- compose.yaml deploy/compose.vps.yml deploy/preflight.sh
+ssh -o BatchMode=yes "$HOST" 'new=$(mktemp -d) && tar -xf - -C "$new" && bash "$new/deploy/preflight.sh" "$new" ~/'"$DIR"'; code=$?; rm -rf "$new"; exit $code' < "$stage/settings-check.tar"
 ssh -o BatchMode=yes "$HOST" "mkdir -p ~/$DIR"
 rsync -az --stats "$stage/source/" "$HOST:$DIR/"
+# Remove code this commit no longer has, one code folder at a time. Never at the top
+# level: data/, seed/ and the environment files live there.
+for folder in app docker deploy prompts seeds .opencode/skills; do
+  rsync -az --delete "$stage/source/$folder/" "$HOST:$DIR/$folder/"
+done
 if [ "$SYNC_DATA" = "1" ]; then
   # mkdir provides a no-replace guard even if another deployment races us.
   ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && umask 077 && test ! -e seed && mkdir data && mkdir seed && tar -xzf - -C data" < "$stage/initial.tgz"
@@ -64,17 +79,40 @@ echo "== work in flight? =="
 ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && python3 deploy/inflight.py --data data" || true
 
 echo "== build + restart =="
-ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && bash -se" <<'REMOTE'
+ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && FULL_COPY=$FULL_COPY bash -se" <<'REMOTE'
 set -euo pipefail
 test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
 chmod 600 .env.local
 run_compose() {
   docker compose -f compose.yaml -f deploy/compose.vps.yml "$@" </dev/null
 }
+# Keep the running image under a second name. `docker tag jobcraft:rollback-<stamp> jobcraft:local`
+# and `up -d` bring that code back; the data stays as it is.
+if docker image inspect jobcraft:local >/dev/null 2>&1; then
+  docker tag jobcraft:local "jobcraft:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+  docker images jobcraft --format '{{.Tag}}' | grep '^rollback-' | sort -r | tail -n +4 | sed 's/^/jobcraft:/' | xargs -r docker rmi >/dev/null || true
+fi
+resume() { [ "$FULL_COPY" = 0 ] || run_compose start >/dev/null 2>&1 || true; }
+if [ "$FULL_COPY" = 1 ]; then
+  # Everything under data/, logs and sign-ins included, while nothing writes to it. The app
+  # stays down until the new version starts; a failure brings the old one back.
+  backups="../$(basename "$PWD")-backups"
+  copy="$backups/jobcraft-full-$(date -u +%Y%m%dT%H%M%SZ).tgz"
+  run_compose stop
+  if ! (umask 077 && mkdir -p "$backups" && tar -czf "$copy.part" data && mv "$copy.part" "$copy"); then
+    rm -f "$copy.part"
+    resume
+    echo 'error: de volledige kopie is mislukt; de oude versie draait weer' >&2
+    exit 1
+  fi
+  ls -t "$backups"/jobcraft-full-*.tgz | tail -n +3 | xargs -r rm -f || true
+  echo "full copy: $copy"
+fi
 BUILD_LOG=$(mktemp)
 trap 'rm -f "$BUILD_LOG"' EXIT
 if ! run_compose build > "$BUILD_LOG" 2>&1; then
   tail -40 "$BUILD_LOG"
+  resume
   exit 1
 fi
 tail -3 "$BUILD_LOG"

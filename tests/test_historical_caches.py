@@ -107,7 +107,7 @@ def test_deploy_sends_only_committed_runtime_files_and_rejects_dirty_sync(tmp_pa
         target.chmod(0o700)
     run("git", "init", "-q", check=True)
     for name in (".dockerignore", "Dockerfile", "compose.yaml", "pyproject.toml", "uv.lock", "app/data/places.csv",
-                 "docker/run", "deploy/backup.py", "prompts/p", "seeds/s", ".opencode/skills/s", "scripts/deploy_vps.sh"):
+                 "docker/run", "deploy/backup.py", "deploy/compose.vps.yml", "deploy/preflight.sh", "prompts/p", "seeds/s", ".opencode/skills/s", "scripts/deploy_vps.sh"):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text((ROOT / name).read_text() if name.endswith(".sh") else "source")
@@ -124,7 +124,43 @@ def test_deploy_sends_only_committed_runtime_files_and_rejects_dirty_sync(tmp_pa
     (tmp_path / "deploy/privacy.py").write_text("raise SystemExit(0)")
     env["SYNC_DATA"] = "1"
     assert run("bash", "scripts/deploy_vps.sh", "fixture").returncode != 0
-    assert (tmp_path / "calls").read_text().splitlines() == ["invoked", "invoked"]
+    # Owner check, settings check and folder creation; nothing reaches the host in the second run.
+    assert (tmp_path / "calls").read_text().splitlines() == ["invoked"] * 3
+
+
+def test_deploy_checks_host_settings_before_upload_and_never_deletes_beside_data(tmp_path):
+    script = (ROOT / "scripts/deploy_vps.sh").read_text()
+    assert script.index("deploy/preflight.sh") < script.index("rsync -az")
+    deleting = [line for line in script.splitlines() if "--delete" in line]
+    assert deleting == ['  rsync -az --delete "$stage/source/$folder/" "$HOST:$DIR/$folder/"']
+    folders = script.split("for folder in ", 1)[1].split(";", 1)[0].split()
+    assert folders == ["app", "docker", "deploy", "prompts", "seeds", ".opencode/skills"]
+
+    # The settings check itself, with an inert docker that knows one proxy container.
+    app, new = tmp_path / "app", tmp_path / "new"
+    app.mkdir()
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\ncase "$1 $2" in "inspect -f") [ "$4" = proxy ] && echo 10.0.0.7 ;; *) exit "${COMPOSE_EXIT:-0}" ;; esac\n')
+    docker.chmod(0o700)
+
+    def check(folder=app, **extra):
+        return subprocess.run(["bash", str(ROOT / "deploy/preflight.sh"), str(new), str(folder)], capture_output=True, text=True,
+                              env={"PATH": f"{tmp_path}:{os.environ['PATH']}", **extra})
+
+    assert check(tmp_path / "absent").returncode == 0  # no installation yet: the first deploy gets through
+    assert check().returncode == 1 and "ontbreekt" in check().stderr  # a folder without settings
+    (app / ".env.local").write_text("APP_PASSWORD=" + SENSITIVE + "\nLLM_MAX_CALL_USD=0\nLLM_MAX_CALL_TOKENS=\n")
+    (app / ".env").write_text("PROXY_NETWORK=shared\nJOBCRAFT_PROXY_IP=10.0.0.2\nJOBCRAFT_PROXY_CONTAINER=proxy\nJOBCRAFT_PORT=18080\n")
+    result = check()
+    assert result.returncode == 0 and SENSITIVE not in result.stdout + result.stderr
+    # The address Docker gives the proxy today replaces the stored one; other settings stay.
+    assert sorted((app / ".env").read_text().splitlines()) == [
+        "JOBCRAFT_PORT=18080", "JOBCRAFT_PROXY_CONTAINER=proxy", "JOBCRAFT_PROXY_IP=10.0.0.7", "PROXY_NETWORK=shared"]
+    warned = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("!!")]
+    assert warned == ["LLM_MAX_CALL_TOKENS", "SYSTEMONE_MAX_CALL_USD"]  # empty counts as missing
+    assert check(COMPOSE_EXIT="15").returncode == 1  # the new Compose files do not fit: stop before the upload
+    (app / ".env").write_text("PROXY_NETWORK=shared\nJOBCRAFT_PROXY_CONTAINER=gone\n")
+    assert check().returncode == 1 and "JOBCRAFT_PROXY_IP" not in (app / ".env").read_text()
 
 
 @pytest.mark.parametrize(("uid", "allowed"), [(0, True), (1000, True), (1001, False)])
