@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -59,6 +62,25 @@ class Completion:
     usage: dict[str, Any]
     model: str
     parsed: Any | None = None
+
+
+def _retry_delay(header: str | None, attempt: int) -> float:
+    delay = 2 ** min(attempt, 5)
+    if header:
+        try:
+            seconds = float(header)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(header)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                delay = max(0, when.timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass  # Keep exponential backoff for malformed dates.
+        else:
+            if math.isfinite(seconds) and seconds >= 0:
+                delay = seconds
+    return min(30, delay + random.uniform(0, 0.25))
 
 
 class OpenAICompatClient:
@@ -205,12 +227,7 @@ class OpenAICompatClient:
                 if response.status_code == 429:
                     last_error = LLMRateLimited("LLM-provider rate limit")
                     if attempt < self.max_retries:
-                        # The header may be a date or an hour; neither may stall or crash a worker.
-                        try:
-                            delay = float(response.headers.get("retry-after", ""))
-                        except ValueError:
-                            delay = 2**attempt
-                        time.sleep((min(max(delay, 0), 30) if delay == delay else 30) + random.uniform(0, 0.25))
+                        time.sleep(_retry_delay(response.headers.get("retry-after"), attempt))
                         continue
                     raise last_error
                 if response.status_code >= 500:
@@ -232,18 +249,18 @@ class OpenAICompatClient:
                     if not isinstance(payload, dict):  # a proxy's error page with status 200
                         raise LLMError("LLM response is not JSON")
                     usage = reservation.settle(payload.get("usage"))
-                    choices = payload.get("choices") or []
-                    if not choices:
-                        raise LLMError("LLM response has no choices")
-                    if choices[0].get("finish_reason") == "length":
+                    try:
+                        choice = payload["choices"][0]
+                        text = choice["message"].get("content")
+                    except (KeyError, IndexError, TypeError, AttributeError):
+                        raise LLMError("LLM response has no choices") from None
+                    if choice.get("finish_reason") == "length":
                         # Half an answer: asking again would buy the same half twice more.
                         raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
-                    text = (choices[0].get("message") or {}).get("content") or ""
-                    return Completion(
-                        text=text,
-                        usage=usage,
-                        model=body["model"],
-                    )
+                    if not isinstance(text, str | None):
+                        raise LLMError("LLM response has no text")
+                    # No text at all stays an empty answer, as before: the caller sets that vacancy aside.
+                    return Completion(text=text or "", usage=usage, model=body["model"])
             if attempt < self.max_retries:
                 time.sleep((2**attempt) + random.uniform(0, 0.25))
         raise LLMError(str(last_error or "LLM request failed"))
