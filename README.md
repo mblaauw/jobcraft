@@ -341,10 +341,36 @@ installation assigns the new read-only seed directory to the app UID.
 Environment files are excluded. The remote `.env.local` is required
 and stays `0600`. A failed image build aborts before the container is recreated.
 
+Before the upload, `deploy/preflight.sh` from the new commit checks the new Compose
+files against the settings on the host and names AI ceilings that are missing.
+When they do not fit, the deploy stops there and nothing on the host has changed.
+It cannot see a missing Docker network or a failing build. The upload removes
+files that the commit no longer has from the code folders (`app`, `docker`,
+`deploy`, `prompts`, `seeds`, `.opencode/skills`) and lists them. Keep files of
+your own outside those folders. Once the new version passes the health check,
+the host's `REVISION` file names its commit. A version that starts but fails
+that check stays up; `REVISION` then still names the previous one. Each deploy
+gives the image the app ran until then the name `jobcraft:rollback-<stamp>`;
+the three that ran last are kept, healthy or not. To go back, tag one as
+`jobcraft:local` and run `up -d` with both Compose files. That restores the
+application code only: the Compose files on the host stay those of the newer
+commit, and after a database upgrade the data needs a backup restored too.
+`FULL_COPY=1` stops the app first and stores all of `data/`, including logs and
+sign-ins, as `jobcraft-full-<stamp>.tgz` beside the backups. The app stays down
+until the new version runs. Full copies are never removed automatically.
+When a step fails or the connection is lost while the app is down, the script
+starts the containers that exist. Before the new version was started that is
+the previous version; afterwards it can be partly the new one, and the script
+says which. It cannot do this when its own process is killed or the host
+reboots at that moment: check the app after an interrupted deploy.
+
 Use a dedicated HTTPS origin. Set a unique `APP_PASSWORD` in the remote
 `.env.local` before first startup. Set `PROXY_NETWORK` and `JOBCRAFT_PROXY_IP`
 in the remote Compose project's `.env` file for interpolation. Use the proxy
-container's fixed IP on that network. The VPS overlay enables secure cookies
+container's fixed IP on that network. When Docker assigns that address, set
+`JOBCRAFT_PROXY_CONTAINER` to the proxy container's name as well: every deploy
+then looks the address up and stores it. After the proxy container is recreated,
+deploy again. The VPS overlay enables secure cookies
 and pins forwarded-header trust to that address. Update existing proxies manually
 to overwrite `X-Forwarded-For` with `$remote_addr` and disable access logging for
 sensitive URLs as shown in `deploy/nginx.conf.example`. A path prefix on another
