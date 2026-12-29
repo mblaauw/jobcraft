@@ -308,7 +308,7 @@ def jobs_missing_travel(home_key: str, limit: int | None = None, *, after: int |
         return con.execute(
             "SELECT j.id,j.location,j.lat,j.lon,j.description,j.title,j.content_hash FROM jobs j "
             "LEFT JOIN job_states s ON s.job_id=j.id AND s.owner=? "
-            "WHERE (j.source_id IS NULL OR j.source_id NOT LIKE 'import:%' OR j.source_id=?) "
+            f"WHERE {VISIBLE_SOURCE.replace('source_id', 'j.source_id')} "
             f"AND (s.travel_key IS NULL OR s.travel_key <> {TRAVEL_KEY_SQL})"
             + (" AND j.id > ? ORDER BY j.id" if by_id else " ORDER BY COALESCE(s.rank_score,-1) DESC, j.id DESC")
             + (" LIMIT ?" if limit else ""),
@@ -354,7 +354,7 @@ def count_jobs() -> dict:
         row = con.execute(
             "SELECT COUNT(*) AS total, SUM(status='new') AS fresh, SUM(match_score IS NOT NULL) AS matched,"
             " SUM(typed_signals IS NOT NULL) AS signaled FROM (" + _job_select() + ") "
-            "WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?",
+            f"WHERE {VISIBLE_SOURCE}",
             (tenancy.user_id(), import_source()),
         ).fetchone()
     total = row["total"]
@@ -367,7 +367,7 @@ def has_jobs() -> bool:
     """Whether there is anything at all, without counting it."""
     with connect() as con:
         return bool(con.execute(
-            "SELECT EXISTS(SELECT 1 FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' OR source_id=?)",
+            f"SELECT EXISTS(SELECT 1 FROM jobs WHERE {VISIBLE_SOURCE})",
             (import_source(),),
         ).fetchone()[0])
 
@@ -376,6 +376,6 @@ def count_jobs_by_source() -> dict[str, int]:
     with connect() as con:
         rows = con.execute(
             "SELECT COALESCE(source_id, '?') AS source_id, COUNT(*) AS n FROM jobs "
-            "WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' GROUP BY source_id"
+            f"WHERE {PUBLIC_SOURCE} GROUP BY source_id"
         ).fetchall()
     return {row["source_id"]: row["n"] for row in rows}

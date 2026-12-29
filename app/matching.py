@@ -16,7 +16,14 @@ from . import (
     systemone,
     tasks,
 )
-from .ai_budget import BudgetExceeded, budget_reached, display_limits, record_result
+from .ai_budget import (
+    DENOMINATOR,
+    BudgetExceeded,
+    budget_reached,
+    display_limits,
+    record_result,
+    round_cost,
+)
 from .config import env
 from .llm_client import LLMSchemaError
 from .scoring import digests
@@ -196,7 +203,7 @@ def signal_one(
     return signals
 
 
-def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary=None) -> float:
+def judge(mgr, job, preferences, profile_md, feedback_data, digest_base) -> float:
     """One full LLM verdict, stored on the job; returns its score."""
     job = ranking.for_display(job, digest_base, systemone.signals_digest(profile_md, preferences=preferences))
     digest = job_match_digest(digest_base, job)
@@ -204,8 +211,6 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
     text, usage = mgr.generate(verdict_prompt(job, preferences, profile_md), agent="matcher")
     # A completed paid call must be accounted for even when its answer
     # cannot be parsed. Record before validating the provider text.
-    if summary is not None:
-        summary["cost_usd"] += float(usage.get("cost_usd") or 0.0)
     record_result(usage, "matching", "matcher")
     try:
         verdict = _parse_verdict(text)
@@ -221,6 +226,14 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary
 
 
 def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
+    """Report all ledger charges, including incomplete responses and retries."""
+    with round_cost() as total:
+        summary = _match_jobs(mgr, limit)
+    summary["cost_usd"] = total.money / DENOMINATOR
+    return summary
+
+
+def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     limit = limit or int(env("MATCH_BATCH"))
     preferences = profile.read_preferences()
     profile_md = profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2)
@@ -229,7 +242,6 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     summary = {
         "matched": 0,
         "failed": 0,
-        "cost_usd": 0.0,
         "signals": 0,
         "escalated": 0,
         "sampled": 0,
@@ -284,7 +296,7 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
             break
         summary["escalated" if index < len(candidates) else "sampled"] += 1
         try:
-            judge(mgr, job, preferences, profile_md, feedback_data, digest_base, summary)
+            judge(mgr, job, preferences, profile_md, feedback_data, digest_base)
             summary["matched"] += 1
         except BudgetExceeded:
             summary["budget_reached"] = True
@@ -292,6 +304,8 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
+            if isinstance(exc, LLMSchemaError) and exc.usage:
+                record_result(exc.usage, "matching", "matcher")
             if isinstance(exc, LLMSchemaError | InvalidVerdict):
                 # An answer that cannot be read is this vacancy's problem. An expired key, a
                 # rate limit or a timeout is not: those vacancies must be tried again at once.

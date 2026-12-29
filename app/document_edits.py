@@ -9,9 +9,25 @@ import subprocess
 
 from docx import Document
 
-from . import config, docs, document_versions, llm_schemas, profile, runtime, store, tenancy
+from . import (
+    application_plan,
+    config,
+    docs,
+    document_versions,
+    llm_schemas,
+    profile,
+    runtime,
+    store,
+    tenancy,
+)
 from .docs import template_count
-from .document_content import cv_lines, is_structured_cv, is_structured_letter, letter_lines
+from .document_content import (
+    STYLE_RULE,
+    cv_lines,
+    is_structured_cv,
+    is_structured_letter,
+    letter_lines,
+)
 from .util import now_iso, parse_json_object
 from .workflows import _budget_reached
 from .workspace_paths import document_file
@@ -77,8 +93,21 @@ def save_edited_version(job, kind: str, content: dict) -> int:
     return version
 
 
+def _public_copy(kind: str, content: dict) -> dict:
+    """Only legacy document text. Check the whole document so a heading also hides later fields."""
+    field = "strong_points" if kind == "resume" else "paragraphs"
+    parts = list(content.get(field) or [])
+    if kind == "resume":
+        parts.insert(0, content.get("profile") or "")
+    text = "\n".join(parts)
+    if profile.public_excerpt(text, len(text)) != text.strip():
+        raise ValueError("Je document bevat afgeschermde gegevens.")
+    clean = [application_plan.public_facts(part) for part in parts]
+    return {"profile": clean[0], field: clean[1:]} if kind == "resume" else {field: clean}
+
+
 def rewrite(job, kind: str, content: dict, style: str) -> int | None:
-    """Paid, on request only. Sees just the document itself, so no new private facts enter.
+    """Paid, on request only. The profile, plan and contact fields are never attached.
 
     Returns None when the AI is unavailable or the budget is spent.
     """
@@ -86,10 +115,12 @@ def rewrite(job, kind: str, content: dict, style: str) -> int | None:
     if manager is None or manager.client is None or _budget_reached():
         return None
     prompt = (
-        f"Herschrijf dit document voor de vacature {job['title']}. {REWRITE_STYLES[style]} "
-        "Gebruik alleen feiten die er al in staan en verzin niets. "
-        "Antwoord met alleen JSON in precies dezelfde vorm.\n\n"
-        + json.dumps(content, ensure_ascii=False)
+        f"Herschrijf dit document voor de vacature. {REWRITE_STYLES[style]} "
+        f"Gebruik alleen feiten die er al in staan en verzin niets. {STYLE_RULE}\n\n"
+        + application_plan.source_block(
+            f"Vacature: {job['title']}\nDocument:\n{json.dumps(_public_copy(kind, content), ensure_ascii=False)}"
+        )
+        + "Antwoord met alleen JSON in precies dezelfde vorm."
     )
     if kind == "resume":
         text, usage = manager.generate(

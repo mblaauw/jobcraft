@@ -107,7 +107,7 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def friendly_crash(request: Request, exc: Exception):
-        log.exception("unhandled error on %s", request.url.path, exc_info=exc)
+        log.exception("unhandled error on %s", getattr(request.scope.get("route"), "path", ""), exc_info=exc)
         if _wants_page(request):
             return _page(request, 500, None)
         return PlainTextResponse("Interne fout.", status_code=500)

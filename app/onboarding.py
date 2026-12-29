@@ -1,4 +1,4 @@
-"""Domain logic of the 3-minute start; the router only handles forms and pages."""
+"""Domain logic of the quick start; the router only handles forms and pages."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import re
 from . import geo, profile, ranking, reach, runtime, store, systemone
 from .ai_budget import record_result
 from .preference_models import Wishes
+from .profile_sections import public_answer
 from .scoring import eligibility, rules, signals, wishes
 from .store.jobs import cached_recommendations
 from .workflows import _budget_reached
@@ -22,7 +23,7 @@ SWIPE_COUNT = 5
 ANSWERS_HEADING = profile.ANSWERS_HEADING
 ROLES_HEADING = "Gewenste functies"
 HOURS = eligibility.HOURS
-TRAVEL_CHOICES = (15, 30, 45, 60, 90)
+TRAVEL_CHOICES = (0, 15, 30, 45, 60, 90)
 SALARY_CHOICES = (2500, 3000, 3500, 4000, 5000, 6000)
 LEVEL_WORDS = {"junior": ["junior", "trainee"], "medior": ["medior"], "senior": ["senior"]}
 DEALBREAKERS = (
@@ -135,7 +136,7 @@ def hours_choice(preferences: dict) -> str:
 
 
 def minutes_from(raw: object) -> int:
-    return int(raw) if re.fullmatch(r"[0-9]{1,3}", str(raw)) else 30
+    return int(raw) if re.fullmatch(r"[0-9]{1,3}", str(raw)) else 0
 
 
 TRAVEL_MODES = tuple((value, label) for value, label, _ in reach.MODES)
@@ -152,7 +153,7 @@ def current_modes(home: dict) -> list[str]:
 
 
 def longest_budget(home: dict) -> int:
-    return reach.longest(home) or 30
+    return reach.longest(home)
 
 
 def proposed_home(place: str, minutes: int, modes: list[str]) -> dict | None:
@@ -166,16 +167,20 @@ def proposed_home(place: str, minutes: int, modes: list[str]) -> dict | None:
         "label": geo.PLACE_LABELS[key],
         "lat": lat,
         "lon": lon,
-        **reach.budgets(geo.budget(minutes, 180) or 30, modes),
+        **reach.budgets(minutes, modes),
         "car_available": "auto" in modes,
     }
 
 
-def home_from_form(form) -> dict | None:
-    return proposed_home(
-        str(form.get("place") or ""), minutes_from(form.get("minutes")),
-        [str(mode) for mode in form.getlist("vervoer")],
-    )
+def home_from_form(form, previous: dict) -> dict | None:
+    """The quick picker shows one maximum. Preserve individual limits until it changes."""
+    minutes = minutes_from(form.get("minutes"))
+    modes = modes_from(form.getlist("vervoer"))
+    proposed = proposed_home(str(form.get("place") or ""), minutes, modes)
+    if proposed and (("minutes" not in form and "vervoer" not in form)
+                     or (minutes == longest_budget(previous) and set(modes) == set(current_modes(previous)))):
+        return previous | {key: proposed[key] for key in ("label", "lat", "lon")}
+    return proposed
 
 
 def save_home(place: str, minutes: int, modes: list[str]) -> bool:
@@ -243,6 +248,10 @@ def exchanges_saved() -> list[dict]:
 
 def question_prompt(exchanges: list[dict]) -> str:
     """Only confirmed public profile text, public wishes and public vacancy titles."""
+    exchanges = [
+        {"question": public_answer(item["question"]), "answer": public_answer(item["answer"] or "")}
+        for item in exchanges
+    ]
     votes = store.list_votes()
     titles = {
         "ja": [row["title"] for row in votes["up"]][:10],
@@ -261,24 +270,19 @@ def question_prompt(exchanges: list[dict]) -> str:
     )
 
 
-def ask_next(exchanges: list[dict]) -> bool:
-    """Add the next question; False when the AI is unavailable or the budget is spent."""
+def ask_next(exchanges: list[dict]) -> str:
+    """Generate the next question, returning empty text when the AI is unavailable or the budget is spent."""
     manager = runtime.manager
     if manager is None or manager.client is None or _budget_reached():
-        return False
+        return ""
     try:
         text, usage = manager.generate(question_prompt(exchanges), agent="onboarding")
     except Exception as exc:
         log.warning("start question failed: %s", type(exc).__name__)
-        return False
+        return ""
     record_result(usage, "onboarding", "onboarding")
     question = " ".join(text.split())[:400]
-    if not question:
-        return False
-    exchanges.append({"question": question, "answer": None})
-    store.meta_set("start_questions", json.dumps(exchanges, ensure_ascii=False))
-    return True
-
+    return question
 
 
 def _words(raw: object) -> list[str]:
@@ -289,7 +293,7 @@ def save_roles(roles: list[str], changed: bool, note: str) -> None:
     """Keep the public profile in sync when the last selected role is removed."""
     text = ", ".join(roles) or "Staat nog open."
     sections = profile.split_sections(profile.read_profile())
-    found = [part for part in sections if part["heading"].casefold() == ROLES_HEADING.casefold()]
+    found = [part for part in sections if not part["private"] and part["heading"].casefold() == ROLES_HEADING.casefold()]
     if not found:
         if roles or changed or not profile.profile_exists():
             profile.merge_sections({ROLES_HEADING: text}, note=note)

@@ -9,6 +9,15 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import geo, store
+from ..scoring import wishes
+from ..store.ingestion import legacy_extraction
+
+
+def finish_scan(source: dict, entry: dict, *, capped: bool = False) -> None:
+    """A clipped listing is useful but cannot prove a previously seen job is gone."""
+    if capped:
+        entry["capped"] = True
+    store.update_source_status(source["id"], "partial" if entry.get("capped") else "ok")
 
 
 def detail_get(client, url: str, **kwargs):
@@ -83,41 +92,68 @@ def _skip_recent_detail(url: str, entry: dict, summary: dict) -> bool:
 
 
 
-def strip_html(value) -> str:
+def _plain_text(soup: BeautifulSoup, legacy: bool) -> str:
+    if legacy or not soup.find("li"):
+        return re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
+    # Flatten inline formatting while retaining item boundaries for vacancy_text.
+    for item in soup.find_all("li"):
+        item.insert(0, "\x00•")
+        item.append("\x00")
+    parts = soup.get_text(" ", strip=True).split("\x00")
+    return "\n".join(re.sub(r"\s+", " ", part).strip() for part in parts if part.strip())
+
+
+def strip_html(value, *, legacy: bool = False) -> str:
     if isinstance(value, dict):
         value = value.get("rendered", "")
     if not isinstance(value, str):
         return ""
-    text = BeautifulSoup(value, "html.parser").get_text(" ", strip=True)
-    return re.sub(r"\s+", " ", text).strip()
+    return _plain_text(BeautifulSoup(value, "html.parser"), legacy)
 
 
-def page_text(raw_html: str, limit: int = 20000) -> str:
+def page_text(raw_html: str, limit: int = 20000, *, legacy: bool = False) -> str:
     soup = BeautifulSoup(raw_html, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header", "aside", "form"]):
         tag.decompose()
-    text = soup.get_text(" ", strip=True)
-    return re.sub(r"\s+", " ", text)[:limit].strip()
+    return _plain_text(soup, legacy)[:limit].strip()
 
 
 SHORT_SUMMARY = 400
 
 
-def best_description(summary: str, raw_html: str) -> str:
+def best_description(summary: str, raw_html: str, *, legacy: bool = False) -> str:
     """Structured data is sometimes only a one-line summary; the page then has the real text."""
     if len(summary) >= SHORT_SUMMARY:
         return summary
-    full = page_text(raw_html)
+    full = page_text(raw_html, legacy=legacy)
     return full if len(full) > len(summary) else summary
 
 
-def split_company(title: str) -> tuple[str, str]:
+def split_company(title: str, *, legacy: bool = False) -> tuple[str, str]:
     """Culturele Vacatures often prefixes 'Organisatie: Functie'."""
     if ": " in title:
         prefix, rest = title.split(": ", 1)
+        if not legacy and prefix.strip().casefold() == "vacature" and rest.strip():
+            return "", rest.strip()
         if 0 < len(prefix) <= 48 and rest.strip():
             return prefix.strip(), rest.strip()
     return "", title.strip()
+
+
+def _source_hours(url: str, hours: str, description: str) -> str:
+    """Record newly recognized variants in a form the existing filters understand."""
+    text = str(hours or description or "")
+    # Explicit fields can omit the unit. When absent, keep following the source's
+    # weekly hours, including edits that switch back to a conventional notation.
+    if hours and text[-1:].isdigit():
+        text += " uur"
+    if not re.search(r"\d\s*(?:uur|uren|hours|hrs?|[uh])\b", text, re.I):
+        return hours
+    parsed = wishes.hours_range(text, extended=True)
+    if not parsed or (hours and parsed == wishes.hours_range(text)) or legacy_extraction(url):
+        return hours
+    low, high = parsed
+    return (f"{low:g}-{high:g} uur" if low != high else f"{low:g} uur").replace(".", ",")
 
 
 def make_job(
@@ -139,7 +175,7 @@ def make_job(
         "company": (company or "").strip(),
         # Many boards leave the place out of their fields but state it in the text.
         "location": (location or "").strip() or geo.place_in_text(description),
-        "hours": hours,
+        "hours": _source_hours(url, hours, description),
         "description": description or "",
         "posted_at": store.normalize_posted_at(posted_at),
         "lat": lat,

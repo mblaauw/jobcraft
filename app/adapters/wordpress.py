@@ -7,10 +7,12 @@ import time
 import httpx
 
 from .. import store
+from ..store.ingestion import legacy_extraction
 from .common import (
     _skip_recent_detail,
     _tally,
     detail_get,
+    finish_scan,
     make_job,
     page_text,
     split_company,
@@ -19,20 +21,21 @@ from .common import (
 
 
 def normalize_wp_item(source: dict, item: dict, client: httpx.Client | None = None) -> dict | None:
-    title = strip_html(item.get("title"))
+    title = strip_html(item.get("title"), legacy=True)
     url = item.get("link")
     if not title or not isinstance(url, str) or not url.startswith("http"):
         return None
-    description = strip_html(item.get("content"))
+    legacy = legacy_extraction(url)
+    description = strip_html(item.get("content"), legacy=legacy)
     if not description and source.get("content_from_page") and client is not None:
         try:
             response = detail_get(client, url)
             if response.status_code < 400:
-                description = page_text(response.text)
+                description = page_text(response.text, legacy=legacy)
             time.sleep(0.4)
         except httpx.HTTPError:
             description = ""
-    company, clean_title = split_company(title)
+    company, clean_title = split_company(title, legacy=legacy)
     return make_job(
         source["id"],
         url,
@@ -62,7 +65,7 @@ def scan(client, source, entry, summary, limit_per_source=None) -> None:
             continue
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(items) > limit or len(items) >= params["per_page"])
 
 
 KINDS = ("wp-posts", "wp-job-listings")

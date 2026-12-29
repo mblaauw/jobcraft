@@ -9,7 +9,8 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from .common import _skip_recent_detail, _tally, make_job, safe_detail_get
+from ..store.ingestion import legacy_extraction
+from .common import _plain_text, _skip_recent_detail, _tally, finish_scan, make_job, safe_detail_get
 
 
 def _hn_ref(client, listing_url: str, fallback: str) -> str:
@@ -65,7 +66,8 @@ def _rijksoverheid_detail(client, url: str, entry: dict) -> tuple[str, str, str,
     main = soup.find("main") or soup
     heading = main.find("h1")
     title = heading.get_text(" ", strip=True) if heading else ""
-    text = re.sub(r"\s+", " ", main.get_text(" ", strip=True))
+    legacy = legacy_extraction(url)
+    text = _plain_text(main, legacy)
     marker = text.find("Dit ga je doen")
     if marker > 0:
         text = text[marker:]
@@ -73,6 +75,11 @@ def _rijksoverheid_detail(client, url: str, entry: dict) -> tuple[str, str, str,
     match = re.search(
         r" in ([A-ZÀ-Ý][\w' .-]{2,30}?) voor ([\d,.]+) uur", meta.get("description", "")
     )
+    if not legacy:
+        match = re.search(
+            r" in ([A-ZÀ-Ý][\w' .-]{2,30}?) voor ([\d,.]+(?:\s*(?:[-–—]|tot|t/m)\s*[\d,.]+)?)\s*uur",
+            meta.get("description", ""),
+        )
     if match:
         location = match.group(1).strip()
         hours = f"{match.group(2)} uur"
@@ -96,6 +103,7 @@ def _scan_rijksoverheid(client, source, entry, summary, limit_per_source=None) -
             url = f"{listing}?_hn:type=resource&_hn:ref={ref}&_hn:rid=vacancy-results{suffix}"
             response = client.get(url)
         if response.status_code >= 400:
+            entry["capped"] = True
             break
         cards.extend(_parse_hn_cards(response.text))
         time.sleep(0.4)
@@ -138,7 +146,7 @@ def _scan_rijksoverheid(client, source, entry, summary, limit_per_source=None) -
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
         time.sleep(0.35)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(cards) >= limit or len(cards) >= pages * per_page)
 
 
 scan = _scan_rijksoverheid

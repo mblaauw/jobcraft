@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from test_auth_events import UA, _bootstrap_password, _full_app_client, events
 
 from app import config, model_routes
-from tests.auth_helpers import _db, csrf_of, login, one_time_password, user_id
+from tests.auth_helpers import _db, csrf_of, login, user_id
 
 
 def _admin_on(env):
@@ -33,7 +33,7 @@ def test_a_password_reset_asks_first_by_name_and_changes_nothing_until_confirmed
     done = admin.post(
         f"/users/{target}/reset-password", data={"_csrf": csrf_of(asked.text), "bevestig": "1"}, follow_redirects=False
     )
-    assert done.status_code == 200 and one_time_password(done.text)
+    assert done.status_code == 200 and "/wachtwoord-herstellen/" in done.text and "Eenmalig wachtwoord" not in done.text
     assert [row["kind"] for row in events(env, user_id=target)] == ["password_reset"]
 
 

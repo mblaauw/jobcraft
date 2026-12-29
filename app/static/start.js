@@ -52,7 +52,7 @@
     const pay = document.getElementById("salary-summary");
     const travel = document.getElementById("travel-summary");
     if (pay) pay.textContent = salary ? "· vanaf € " + salary : "";
-    if (travel && form.elements.minutes) travel.textContent = form.elements.minutes.value + " min";
+    if (travel && form.elements.minutes) travel.textContent = Number(form.elements.minutes.value) ? form.elements.minutes.value + " min" : "Alle reistijden";
     window.clearTimeout(timer);
     count.textContent = "…";
     timer = window.setTimeout(refresh, 350, ++latest);

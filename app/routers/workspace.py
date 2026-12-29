@@ -8,7 +8,6 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import (
@@ -21,6 +20,7 @@ from .. import (
     job_import,
     job_verdict,
     notifications,
+    paid_work,
     ranking,
     store,
     tenancy,
@@ -30,6 +30,7 @@ from ..auth import require_user
 from ..auth.credentials import verify_password
 from ..auth.users import _get_user_by_id
 from ..scoring import reasons
+from ..submitted_form import SubmittedForm
 from ..web import templates
 from ..web_helpers import _jobs_return_target
 
@@ -119,8 +120,7 @@ def import_page(request: Request):
 
 
 @router.post("/jobs/toevoegen", response_class=HTMLResponse)
-async def import_submit(request: Request):
-    form = await request.form()
+def import_submit(request: Request, form: SubmittedForm):
     url = str(form.get("url") or "").strip()
     text = str(form.get("description") or "").strip()[:30000]
     title = str(form.get("title") or "").strip()[:200]
@@ -133,7 +133,7 @@ async def import_submit(request: Request):
         }
     else:
         try:
-            fields = await run_in_threadpool(job_import.fetch_page, url)
+            fields = job_import.fetch_page(url)
         except job_import.ImportBlocked as exc:
             return templates.TemplateResponse(
                 request, "job_import.html", {"error": str(exc), "url": url, "submitted": form}, status_code=400
@@ -207,12 +207,11 @@ def document_edit(request: Request, job_id: int, document_id: int):
 
 
 @router.post("/jobs/{job_id}/documents/{document_id}/bewerken", response_class=HTMLResponse)
-async def document_save(request: Request, job_id: int, document_id: int):
+def document_save(request: Request, form: SubmittedForm, job_id: int, document_id: int):
     job = _job_or_404(job_id)
     document, _meta = _editable(job_id, document_id)
     if moved := _old_format_only(job_id, _meta):
         return moved
-    form = await request.form()
     if document["kind"] == "resume":
         content = {
             "profile": str(form.get("profile") or "").strip(),
@@ -227,7 +226,7 @@ async def document_save(request: Request, job_id: int, document_id: int):
             ]
         }
     try:
-        await run_in_threadpool(document_edits.save_edited_version, job, document["kind"], content)
+        document_edits.save_edited_version(job, document["kind"], content)
     except ValueError as exc:
         return templates.TemplateResponse(
             request,
@@ -242,19 +241,12 @@ async def document_save(request: Request, job_id: int, document_id: int):
 def document_rewrite(job_id: int, document_id: int, style: str = Form("")):
     if style not in document_edits.REWRITE_STYLES:
         raise HTTPException(status_code=400, detail="unknown style")
-    job = _job_or_404(job_id)
-    document, meta = _editable(job_id, document_id)
+    _job_or_404(job_id)
+    _, meta = _editable(job_id, document_id)
     if moved := _old_format_only(job_id, meta):
         return moved
-    problem = ""
-    try:
-        if document_edits.rewrite(job, document["kind"], meta["content"], style) is None:
-            problem = "Herschrijven kan nu niet. Probeer het later opnieuw of bewerk de tekst zelf."
-    except Exception:
-        log.exception("document rewrite failed")
-        problem = "Herschrijven is niet gelukt. Je document is niet veranderd."
-    query = f"?{urlencode({'doc_error': problem})}" if problem else ""
-    return RedirectResponse(url=f"/jobs/{job_id}{query}#documenten", status_code=303)
+    task_id = paid_work.enqueue_rewrite(job_id, document_id, style)
+    return RedirectResponse(url=f"/jobs/{job_id}?rewrite={task_id}#documenten", status_code=303)
 
 
 @router.post("/jobs/{job_id}/documents/{document_id}/verwijderen")

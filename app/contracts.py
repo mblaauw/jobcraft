@@ -32,7 +32,9 @@ class CvPoint(TypedDict):
     source: str
 
 
-class CvRole(TypedDict):
+class ProfileRole(TypedDict):
+    """Editable work history with stable local IDs and provenance for each point."""
+
     id: str
     title: str
     organisation: str
@@ -50,7 +52,7 @@ class CvEducation(TypedDict):
 
 class CvData(TypedDict):
     summary: str
-    roles: list[CvRole]
+    roles: list[ProfileRole]
     education: list[CvEducation]
     skills: list[str]
     languages: list[str]

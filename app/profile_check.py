@@ -19,7 +19,7 @@ NOTES = re.compile(
     re.IGNORECASE,
 )
 def _public(sections: list[dict]) -> list[dict]:
-    return [item for item in sections if not profile.is_hidden_heading(item["heading"])]
+    return [item for item in sections if not item.get("private", profile.is_hidden_heading(item["heading"]))]
 
 
 MANUAL_NOTE = "handmatige bewerking"

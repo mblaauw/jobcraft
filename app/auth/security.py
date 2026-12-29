@@ -10,12 +10,16 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
+from starlette.concurrency import run_in_threadpool
 
 from .. import account_lifecycle, activity, tenancy
 from ..store.connection import request_connections
 from ..web import templates
 from .constants import COOKIE_NAME, CSRF_FIELD, CSRF_HEADER, PUBLIC_PATHS, ROLE_ADMIN, SAFE_METHODS
 from .sessions import _clear_session_cookie, _session_for_request, _session_row
+from .timestamps import _expired
+
+LINK_PATHS = ("/uitnodiging/", "/wachtwoord-herstellen/")
 
 
 def csrf_token(request: Request) -> str:
@@ -115,7 +119,7 @@ def safe_next(value: str | None) -> str:
         return ""
     if parts.scheme or parts.netloc or not parts.path.startswith("/"):
         return ""
-    if parts.path in ("/login", "/logout"):
+    if parts.path in ("/login", "/logout") or parts.path.startswith(LINK_PATHS):
         return ""
     return target
 
@@ -169,7 +173,10 @@ def _after_login(request: Request) -> str:
 
 
 def _login_redirect(request: Request) -> RedirectResponse:
-    return RedirectResponse(url=_login_url(safe_next(_after_login(request))), status_code=303)
+    url = _login_url(safe_next(_after_login(request)))
+    if request.method not in SAFE_METHODS and "text/html" in request.headers.get("accept", ""):
+        url += ("&" if "?" in url else "?") + "expired=1"
+    return RedirectResponse(url=url, status_code=303)
 
 
 
@@ -225,17 +232,16 @@ async def middleware(request: Request, call_next):
 
 
 async def _authenticated(request, call_next):
-    session, user, invalid = _session_for_request(request)
+    session, user, invalid = await run_in_threadpool(_session_for_request, request)
     deleting = request.method == "POST" and request.url.path == "/account/verwijderen"
     owner = user["id"] if user and not deleting else None
     try:
         with account_lifecycle.access(owner):
             # Deletion may have completed between resolving the session and taking the lock.
-            if (
-                owner and owner != tenancy.LEGACY_ID and session and session.get("token_hash")
-                and _session_row(session["token_hash"]) is None
-            ):
-                session, user, invalid = None, None, True
+            if owner and owner != tenancy.LEGACY_ID and session and session.get("token_hash"):
+                current = await run_in_threadpool(_session_row, session["token_hash"])
+                if current is None or current["revoked"] or _expired(current["expires_at"]):
+                    session, user, invalid = None, None, True
             return await _serve(request, call_next, session, user, invalid)
     except account_lifecycle.AccountBusy as exc:
         return _uncached(_reject(request, 409, str(exc)))
@@ -243,6 +249,7 @@ async def _authenticated(request, call_next):
 
 async def _serve(request: Request, call_next, session, user, invalid):
     request.state.user = user
+    request.state.session_expires = session.get("expires_at") if user and session else None
     request.state.csrf_token = (session or {}).get("csrf_token")
     request.state.auth_session_id = (session or {}).get("token_hash")
     request.state.anonymous_session = bool(session) and user is None
@@ -253,15 +260,17 @@ async def _serve(request: Request, call_next, session, user, invalid):
 
 
 async def _dispatch(request: Request, call_next, session, user, invalid):
-    invitation = request.url.path.startswith("/uitnodiging/")
-    if request.url.path in PUBLIC_PATHS or invitation or request.url.path.startswith("/static/"):
+    account_link = request.url.path.startswith(LINK_PATHS)
+    if request.url.path in PUBLIC_PATHS or account_link or request.url.path.startswith("/static/"):
         response = await call_next(request)
         if invalid and not any(
             header.startswith(f"{COOKIE_NAME}=")
             for header in response.headers.getlist("set-cookie")
         ):
             _clear_session_cookie(response)
-        return _uncached(response) if invitation or request.url.path == "/login" else response
+        if account_link:
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return _uncached(response) if account_link or request.url.path == "/login" else response
 
     if user is None:
         response = (
@@ -282,9 +291,10 @@ async def _dispatch(request: Request, call_next, session, user, invalid):
     if route == "/account/verwijderen":
         # A second deletion request could finish after the workspace has gone.
         if response.status_code == 303:
-            activity.forget(user["id"])
+            await run_in_threadpool(activity.forget, user["id"])
     elif route:  # which part of the app was used, never the address or what was typed
-        activity.record(
+        await run_in_threadpool(
+            activity.record,
             user["id"], request.method, route, request.url.path, response.status_code,
             int((time.monotonic() - started) * 1000),
         )

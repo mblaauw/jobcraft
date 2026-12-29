@@ -6,6 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 
 from . import matching, ranking, store, systemone, vacancy_text
+from .store.ingestion import parser_cutoff
 from .util import LOCAL_TZ, now_local
 
 OUTCOMES = {
@@ -166,6 +167,7 @@ def board() -> list[dict]:
             except ValueError:
                 continue  # Older records may have an invalid date in the backfill.
             history.setdefault(event["job_id"], {}).setdefault(event["value"], day.isoformat())
+    cutoff = parser_cutoff()
     for status in STATUSES:
         group = "rejected" if status in OUTCOMES else status
         for row in store.list_jobs(None, status, include_stale=True, sort="newest"):
@@ -181,7 +183,7 @@ def board() -> list[dict]:
             card["snoozed"] = card.get("reminder") != "done" and reminder_paused(card, today)
             card["next"] = next_step(status, card, today)
             card["days_here"] = _days_since(card, status, today)
-            card["apply_by"] = vacancy_text.apply_by(row["description"] or "")
+            card["apply_by"] = vacancy_text.apply_by(row["description"] or "", legacy=row["id"] <= cutoff)
             columns[group]["cards"].append(card)
     for column in columns.values():
         column["cards"].sort(key=lambda card: card.get("deadline") or "9999")

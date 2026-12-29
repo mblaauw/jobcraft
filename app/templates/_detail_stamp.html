@@ -2,5 +2,5 @@
 {% import "_ui.html" as ui %}
 <div id="detail-stamp">
   {{ ui.stamp(dict(job, signals=signals), big=True) }}
-  <p class="stamp-caption">{% if job['rank_score'] is none and job['match_score'] is none %}nog geen match{% elif job['match_score'] is none %}voorlopige rangschikking{% else %}rangschikking{% endif %}</p>
+  <p class="stamp-caption">{% if job['rank_score'] is none and job['match_score'] is none %}nog geen match{% elif job['match_score'] is none %}voorlopige matchscore{% else %}matchscore{% endif %}</p>
 </div>

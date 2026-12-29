@@ -184,7 +184,8 @@ def test_restart_repairs_abandoned_work_only_for_the_exact_owner_job_and_kind(mo
             assert store.meta_get("match_status") == ("running" if owner == "b" else "interrupted")
             assert json.loads(store.meta_get("doc_status:7"))["state"] == ("running" if owner == "a" else "error")
             assert json.loads(store.meta_get("doc_status:8"))["state"] == "error"
-    tasks.cancel(queued[0], owner=None)
+    with store.connect() as con:
+        con.execute("UPDATE tasks SET status='error' WHERE id=?", (queued[0],))
     store.recover_interrupted_work()
     assert store.meta_get("scan_status") == "interrupted"
 
@@ -267,3 +268,31 @@ def test_only_an_administrator_is_sent_to_the_sources_page_after_a_failed_round(
     admin = _full_app_client("admin", _bootstrap_password("admin"))
     assert "Bekijk welke bronnen" in admin.get("/jobs").text
     admin.close()
+
+
+def test_account_erasure_scrubs_sqlite_and_wal(member):
+    browser, owner, form = member
+    marker = b"unique-synthetic-erasure-fixture-545659"
+    with tenancy.scope({"id": owner}):
+        store.set_profile(marker.decode())
+    with store.connect() as observer:
+        observer.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        assert marker in config.DB_PATH.read_bytes()
+        assert _delete(browser, form).status_code == 303
+        assert all(marker not in path.read_bytes() for path in config.DB_PATH.parent.glob(config.DB_PATH.name + "*")
+                   if path.is_file())
+
+
+def test_checkpoint_survives_workspace_cleanup_error(member, monkeypatch):
+    _, owner, _ = member
+    marker = b"synthetic-erasure-on-ioerror"
+    with tenancy.scope({"id": owner}), store.connect() as observer:
+        config.workspace_dir().mkdir(parents=True, exist_ok=True)
+        store.set_profile(marker.decode())
+        observer.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        assert marker in config.DB_PATH.read_bytes()
+        monkeypatch.setattr(account_data.shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("fixture")))
+        with pytest.raises(OSError, match="fixture"):
+            account_data.delete_account()
+        assert marker not in config.DB_PATH.read_bytes()
+        assert marker not in config.DB_PATH.with_name("app.db-wal").read_bytes()

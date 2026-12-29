@@ -131,7 +131,7 @@ def test_claimed_task_cv_and_ranking_return_declared_fields():
     data = cv_model.from_read({"roles": [{"title": "Gids", "points": ["Feit"]}], "education": [{"title": "Taal"}]})
     assert contracts.CvData.__required_keys__ <= data.keys()
     assert contracts.CvEducation.__required_keys__ <= data["education"][0].keys()
-    assert contracts.CvRole.__required_keys__ <= data["roles"][0].keys()
+    assert contracts.ProfileRole.__required_keys__ <= data["roles"][0].keys()
     assert contracts.CvPoint.__required_keys__ <= data["roles"][0]["points"][0].keys()
 
 

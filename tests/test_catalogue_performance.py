@@ -170,7 +170,7 @@ def test_only_visible_web_alternatives_and_honest_extraction_evidence(client):
     assert detail.select_one("#detail-original")["href"] == "https://original.test/job"
     evidence = detail.select_one("[data-extraction-evidence]").get_text()
     assert f"{len('Werk op de servicebalie.')} tekens" in evidence and "kan onvolledig zijn" in evidence
-    assert "Niet herkend: maandsalaris" in evidence
+    assert "Controleer in de vacature of er informatie staat over maandsalaris" in evidence
     narrowed = soup(client.get("/jobs?source=first&within=0"))
     assert not narrowed.select(".vacancy-origin details a, details.vacancy-origin a")
 
@@ -185,5 +185,5 @@ def test_no_web_destination_or_body_is_never_claimed_to_be_complete(client):
 def test_missing_weekly_hours_are_distinct_from_known_pay(client):
     job = _posting("https://example.test/no-hours", body="Salaris € 4.500. Reactie binnen 24 uur.", hours=None)
     evidence = soup(client.get(f"/jobs/{job}")).select_one("[data-extraction-evidence]").get_text()
-    assert "Niet herkend: uren per week." in evidence
+    assert "Controleer in de vacature of er informatie staat over uren per week." in evidence
     assert "maandsalaris" not in evidence

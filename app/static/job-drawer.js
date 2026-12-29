@@ -134,11 +134,26 @@
     }
   }
 
-  function render(html, preserveScroll, focusId, revision) {
+  function render(html, preserveScroll, focusId, revision, polling = false) {
     const page = new DOMParser().parseFromString(html, "text/html");
     const detail = page.querySelector("[data-job-detail]");
     if (!detail || detail.dataset.jobId !== String(context.jobId)) {
       throw new Error("invalid detail response");
+    }
+    const current = body.querySelector("[data-job-detail]");
+    if (polling && current && current.dataset.jobId === detail.dataset.jobId) {
+      // Only replace completed work. Preserve focus, local drafts and independent swaps.
+      if (current.dataset.documentState === "running" && detail.dataset.documentState !== "running") {
+        const updated = detail.querySelector("#documenten");
+        if (updated) current.querySelector("#documenten")?.replaceWith(updated);
+        current.dataset.documentState = detail.dataset.documentState || "";
+      }
+      if (current.querySelector("#inzicht [data-auto-refresh]") && !detail.querySelector("#inzicht [data-auto-refresh]")) {
+        const updated = detail.querySelector("#inzicht");
+        if (updated) current.querySelector("#inzicht").replaceWith(updated);
+      }
+      watch(current);
+      return;
     }
     const heading = detail.querySelector("h1");
     const jobTitle = heading ? heading.textContent.trim() : "Vacaturedetails";
@@ -165,6 +180,10 @@
         target.focus({ preventScroll: true });
       }
     }
+    watch(detail);
+  }
+
+  function watch(detail) {
     if (detail.dataset.documentState === "running" || detail.querySelector("#inzicht [data-auto-refresh]")) {
       const retry = () => {
         if (document.hidden) {
@@ -172,7 +191,7 @@
           return;
         }
         delay = Math.min(30000, delay * 1.5);
-        loadDetail(true);
+        loadDetail(true, true);
       };
       pollTimer = window.setTimeout(retry, delay);
     }
@@ -181,7 +200,7 @@
     if (window.jobcraftStartClocks) window.jobcraftStartClocks();
   }
 
-  async function loadDetail(preserveScroll = false) {
+  async function loadDetail(preserveScroll = false, polling = false) {
     if (!dialog.open || !context || posting) return;
     clearRequest();
     const ticket = version;
@@ -195,7 +214,7 @@
       if (!response.ok) throw new Error("detail unavailable");
       const html = await response.text();
       if (ticket !== version || !dialog.open) return;
-      render(html, preserveScroll, "", ticket);
+      render(html, preserveScroll, "", ticket, polling);
       announce("");
     } catch (error) {
       if (error.name === "AbortError" || ticket !== version || !dialog.open) return;

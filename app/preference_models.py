@@ -39,12 +39,13 @@ class Keywords(BaseModel):
 
 
 class HomeBase(BaseModel):
-    """Home point for travel-time estimates (edit in preferences.json)."""
+    """Home point and the travel limits chosen in the profile."""
 
     label: str = "Nog niet ingesteld"
     lat: float = Field(default=0, ge=-90, le=90, allow_inf_nan=False)
     lon: float = Field(default=0, ge=-180, le=180, allow_inf_nan=False)
     # Minutes one way for each way of travelling; 0 means you do not travel that way.
+    unlimited: bool = False
     bike_minutes: int = 30
     bike_kind: Literal["fiets", "ebike"] = "ebike"
     transit_minutes: int = 35
@@ -62,6 +63,8 @@ class HomeBase(BaseModel):
     @model_validator(mode="after")
     def car_follows_its_budget(self):
         self.car_available = self.car_minutes > 0
+        if self.bike_minutes or self.transit_minutes or self.car_minutes:
+            self.unlimited = False
         return self
 
 

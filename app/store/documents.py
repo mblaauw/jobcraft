@@ -76,3 +76,17 @@ def count_documents() -> int:
             f"SELECT COUNT(*) AS n FROM documents WHERE owner=? AND {_VISIBLE}", (tenancy.user_id(),)
         ).fetchone()["n"]
 
+
+
+def reserve_version(job_id: int, kind: str, minimum: int) -> int:
+    # A failed render consumes its number. The transaction ends before rendering,
+    # so a slow converter cannot hold up edits, other accounts or another writer.
+    key = f"document_sequence:{job_id}:{kind}"
+    with connect() as con:
+        row = con.execute(
+            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
+            "ON CONFLICT(owner,key) DO UPDATE SET value="
+            "MAX(CAST(value AS INTEGER)+1,CAST(excluded.value AS INTEGER)) RETURNING value",
+            (tenancy.user_id(), key, minimum),
+        ).fetchone()
+        return int(row["value"])

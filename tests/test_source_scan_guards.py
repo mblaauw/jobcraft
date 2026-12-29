@@ -1,0 +1,213 @@
+import json
+
+import httpx
+import pytest
+from test_admin_overview import _admin
+
+from app import config, sources, store
+from app.adapters import jsonld, local_json
+from app.adapters.common import make_job
+from app.routers.pages import _last_scan
+from scripts import browser_import
+from tests.test_ui_templates import render
+
+
+def _scan(client, source):
+    entry = {"items": 0, "new": 0, "updated": 0}
+    jsonld.scan(client, source, entry, {"new": 0, "updated": 0})
+    return entry
+
+
+@pytest.mark.parametrize("cap", ["child_limit", "per_page", "detail_cap"])
+def test_clipped_scan_cannot_expire_a_live_vacancy(monkeypatch, cap):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index", cap: 1}
+    store.sync_sources([source])
+    old, _ = store.upsert_job(make_job("test", "https://example.test/old", "Old"))
+    with store.connect() as con:
+        con.execute("UPDATE jobs SET last_seen='2000-01-01' WHERE id=?", (old,))
+
+    def handler(request):
+        if request.url.path == "/index":
+            listing = "<sitemapindex><loc>https://example.test/a</loc><loc>https://example.test/b</loc></sitemapindex>"
+        elif request.url.path in ("/a", "/b"):
+            listing = f"<loc>https://example.test/posting{request.url.path}</loc>"
+        else:
+            listing = "<html>No posting here</html>"
+        return httpx.Response(200, text=listing)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert _scan(client, source)["capped"]
+        assert old in {row["id"] for row in store.list_jobs()}
+        assert old in {row["id"] for row in store.list_jobs_for_matching()}
+        del source[cap]
+        assert not _scan(client, source).get("capped")
+        assert old not in {row["id"] for row in store.list_jobs()}
+        assert old not in {row["id"] for row in store.list_jobs_for_matching()}
+
+
+def test_read_without_a_job_is_not_repeated_until_the_next_refresh(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    calls = []
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index"}
+    store.sync_sources([source])
+
+    def handler(request):
+        if request.url.path == "/index":
+            return httpx.Response(200, text="<loc>https://example.test/empty</loc>")
+        calls.append(request)
+        return httpx.Response(200, text="<html>No vacancy</html>")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        _scan(client, source)
+        _scan(client, source)
+        assert len(calls) == 1 and not store.list_jobs()
+        with store.connect() as con:
+            con.execute("UPDATE meta SET value='2000-01-01' WHERE key LIKE 'detail_fetched:%'")
+        _scan(client, source)
+        assert len(calls) == 2
+
+
+def test_flagged_sources_keep_their_defaults_with_an_admin_review_notice(client):
+    catalogue = {item["id"]: item for item in sources.load_sources()}
+    flagged = {"meesterbaan", "eures", "omring", "radboudumc"}
+    assert {key for key, item in catalogue.items() if item.get("review_terms")} == flagged
+    assert all(catalogue[key]["enabled"] for key in flagged)
+    store.sync_sources(list(catalogue.values()))
+    notice = "Controleer de toestemming voor automatisch ophalen"
+    assert notice not in client.get("/sources").text
+    admin = _admin()
+    try:
+        assert admin.get("/sources").text.count(notice) == len(flagged)
+    finally:
+        admin.close()
+
+
+def test_browser_exports_are_importable_in_the_configured_data_directory(monkeypatch):
+    monkeypatch.setenv("APP_DATA_DIR", str(config.DATA_DIR))
+    catalogue = {item["id"]: item for item in sources.load_sources()}
+    for name in (*browser_import.TARGETS, "brandweer-regio", "nationalevacaturebank", "jobbird", "indeed"):
+        source = catalogue[name]
+        assert source["kind"] == "local-json" and not source["enabled"]
+        assert source["file"] == f"imports/{name}.json"
+        path = config.DATA_DIR / source["file"]
+        payload = {"jobs": [{"title": "Baan", "url": f"https://example.test/{name}"}]}
+        if name in browser_import.TARGETS:
+            monkeypatch.setattr(browser_import.sys, "argv", ["browser_import.py", name])
+            monkeypatch.setattr(browser_import, "scrape", lambda *_, payload=payload: payload)
+            assert browser_import.main() == 0
+            assert json.loads(path.read_text()) == payload
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload))
+        store.sync_sources([source])
+        entry = {"items": 0, "new": 0, "updated": 0}
+        local_json.scan(None, source, entry, {"new": 0, "updated": 0})
+        assert entry["new"] == 1
+
+
+def test_partial_is_a_successful_round_and_is_labeled_for_the_admin():
+    source = {
+        "id": "fixture", "name": "Fixture", "last_status": "partial",
+        "enabled": True, "kind": "rss", "last_scan_at": "2026-11-06T09:00:00+00:00",
+    }
+    assert _last_scan([source]) == source["last_scan_at"]
+    html = render(
+        "sources.html", "/sources", sources=[source], user_sources={"fixture": {"selected": True}},
+        jobs_by_source={"fixture": 3}, scan_status="idle", summary=None, counts={"total": 3},
+    )
+    row = html.select_one(".source-row")
+    assert "Deels opgehaald" in row.get_text()
+    assert "mislukt" not in row.get_text() and "data-source-trouble" not in row.attrs
+
+
+@pytest.mark.parametrize("legacy_kind", ["manual", "browser-import"])
+def test_legacy_import_upgrades_on_the_first_scan(legacy_kind):
+    name = "politie" if legacy_kind == "browser-import" else "indeed"
+    sources.DATA_FILE.write_text(f"sources:\n  - id: {name}\n    kind: {legacy_kind}\n    enabled: false\n")
+    source = {s["id"]: s for s in sources.load_sources()}[name]
+    assert source["kind"] == "local-json" and source["file"] == f"imports/{name}.json"
+    assert not source["enabled"]
+    assert {s["id"]: s for s in store.load_source_configs()}[name]["kind"] == "local-json"
+
+
+@pytest.mark.parametrize("kind", [
+    "rss", "local-json", "defensie-cms", "html-listing", "html-fondsen", "wp-posts",
+    "exenzo-json", "hn-resource", "ats-registry", "getro-html", "eures-json",
+])
+def test_other_adapters_report_limited_coverage(kind, monkeypatch):
+    from app.adapters import ats, registry
+
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    base = "https://example.test"
+    source = {
+        "id": "test", "kind": kind, "base_url": base, "feed_url": base, "path": "/listing",
+        "link_pattern": "/vacature/", "pages": 1, "hn_ref": "x", "enrich_details": False,
+    }
+    store.sync_sources([source])
+    items = [{"url": f"{base}/vacature/{i}", "title": f"Job {i}", "location": "Amsterdam",
+              "link": f"{base}/vacature/{i}", "slug": str(i), "description": "Work", "posted_at": ""}
+             for i in range(2)]
+    if kind == "local-json":
+        folder = config.DATA_DIR / "imports"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "test.json").write_text(json.dumps(items))
+    if kind == "ats-registry":
+        monkeypatch.setattr(ats, "load_employers", lambda: [{"system": "sample", "slug": "one", "name": "One"}])
+        monkeypatch.setitem(ats.SYSTEMS, "sample", lambda *_: items)
+    body = {
+        "rss": "<rss><item/><item/></rss>",
+        "defensie-cms": "<source><item/><item/></source>",
+        "wp-posts": json.dumps(items),
+        "exenzo-json": json.dumps({"data": items}),
+        "hn-resource": "".join(
+            f'<section class="vacancy"><a data-govan-action="view-card" href="/vacature/{i}">Planner</a></section>'
+            for i in range(2)
+        ),
+    }.get(kind, '<a href="/vacature/one">One</a><a href="/vacature/two">Two</a>')
+    if kind == "getro-html":
+        jobs = {"found": [{"slug": str(i), "organization": {"slug": "a"}} for i in range(2)]}
+        data = {"props": {"pageProps": {"initialState": {"jobs": jobs}}}}
+        body = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>'
+
+    class Board:
+        def get(self, url, **kwargs):
+            return httpx.Response(200, text=body, request=httpx.Request("GET", url))
+
+        def post_json(self, url, payload):
+            return httpx.Response(200, json={"jvs": [{"id": "old", "creationDate": 1}]},
+                                  request=httpx.Request("POST", url))
+
+    entry = {"items": 0, "new": 0, "updated": 0}
+    registry()[kind](Board(), source, entry, {"new": 0, "updated": 0}, 1)
+    assert entry["capped"]
+    assert store.list_sources()[0]["last_status"] == "partial"
+
+
+@pytest.mark.parametrize("kind", ["hn-resource", "sitemap-jsonld"])
+def test_failed_second_page_or_empty_child_cannot_be_complete(monkeypatch, kind):
+    from app.adapters import rijksoverheid
+
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    root = "https://example.test"
+    source = {"id": "test", "kind": kind, "base_url": root, "sitemap_url": root + "/index", "hn_ref": "r1"}
+    store.sync_sources([source])
+
+    def handler(request):
+        if request.url.path == "/index":
+            return httpx.Response(200, text=f"<sitemapindex><loc>{root}/a</loc><loc>{root}/b</loc></sitemapindex>")
+        if request.url.path == "/a":
+            return httpx.Response(200, text=f"<loc>{root}/job</loc>")
+        if request.url.params.get("pagina") == "2":
+            return httpx.Response(503)
+        if request.url.path == "/vacatures":
+            return httpx.Response(200, text='<section class="vacancy"><a data-govan-action="view-card" href="/job">Planner</a></section>')
+        return httpx.Response(200, text="maintenance")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        entry = {"items": 0, "new": 0, "updated": 0}
+        adapter = jsonld if kind == "sitemap-jsonld" else rijksoverheid
+        adapter.scan(client, source, entry, {"new": 0, "updated": 0})
+    assert entry["capped"]
+    with store.connect() as con:
+        assert con.execute("SELECT last_status FROM sources WHERE id='test'").fetchone()[0] == "partial"

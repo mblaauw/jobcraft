@@ -7,13 +7,9 @@ import uuid
 from fastapi import Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import account_lifecycle, profile
+from .. import account_lifecycle, profile, workspace_edits
 from . import activity
-from .bootstrap import (
-    _bootstrap_credentials_lock,
-    _read_bootstrap_accounts,
-    _write_bootstrap_accounts,
-)
+from .bootstrap import clear_bootstrap_password
 from .constants import (
     _USERNAME_RE,
     ANONYMOUS_TTL_SECONDS,
@@ -26,7 +22,9 @@ from .constants import (
 )
 from .credentials import _verify_dummy_password, verify_password
 from .http import router
+from .invites import _public_base
 from .rate_limit import _clear_failures, _failure_key, _rate_limit_wait, _record_failure
+from .resets import issue_reset
 from .security import current_user, require_admin, require_user, safe_next
 from .sessions import (
     _clear_session_cookie,
@@ -78,7 +76,6 @@ def login_page(request: Request):
     return response
 
 
-
 @router.post("/login", response_class=HTMLResponse)
 def login_submit(
     request: Request,
@@ -87,7 +84,7 @@ def login_submit(
     csrf: str = Form("", alias=CSRF_FIELD),
     next_url: str = Form("", alias="next"),
 ):
-    username = username[:64]  # twice the longest name: nothing longer is kept, logged or echoed
+    username = username[:64]
     session_id = getattr(request.state, "auth_session_id", None)
     session = _session_row(session_id) if session_id else None
     target = safe_next(next_url)
@@ -104,7 +101,6 @@ def login_submit(
         response = _login_response(
             request,
             error="Je sessie is verlopen. Probeer het opnieuw.",
-            username=username,
             next_url=target,
             status_code=403,
         )
@@ -120,7 +116,6 @@ def login_submit(
         return _login_response(
             request,
             error="Te veel mislukte pogingen. Probeer het straks opnieuw.",
-            username=username,
             next_url=target,
             status_code=429,
             headers={"Retry-After": str(int(wait) + 1)},
@@ -133,46 +128,35 @@ def login_submit(
     # A sign-in starts anonymous. Acquire the target account's lock after
     # verification and recheck the credentials before publishing a session.
     with account_lifecycle.access(row["id"] if row is not None else None):
-        if row is not None:
-            current = _get_user_by_id(row["id"])
-            valid_password = valid_password and current is not None and current["password_hash"] == row["password_hash"]
-            if current is None:
-                return _login_response(
-                    request, error="Onjuiste gebruikersnaam of wachtwoord.", username=username,
-                    next_url=target, status_code=401,
-                )
-            row = current
         if row is None or not row["active"] or not valid_password:
             _record_failure(key)
-            log.warning("login failed for user=%r", username)
             activity.record(request, "login_failed", user_id=row["id"] if row is not None else None, username=username)
             csrf = _rotate_csrf(session["token_hash"]) or session["csrf_token"]
             request.state.csrf_token = csrf
             return _login_response(
                 request,
                 error="Onjuiste gebruikersnaam of wachtwoord.",
-                username=username,
                 next_url=target,
                 status_code=401,
             )
 
+        issued = _create_session(
+            row["id"], SESSION_TTL_SECONDS, request.headers.get("user-agent"), expected_hash=row["password_hash"]
+        )
+        if not issued:
+            return _login_response(
+                request, error="Onjuiste gebruikersnaam of wachtwoord.", next_url=target, status_code=401
+            )
+        token, _ = issued
         _clear_failures(key)
         _revoke_session(session["token_hash"])
-        token, csrf = _create_session(row["id"], SESSION_TTL_SECONDS, request.headers.get("user-agent"))
         _mark_login(row["id"])
-        with _bootstrap_credentials_lock:
-            accounts = _read_bootstrap_accounts()
-            if isinstance(accounts.get(row["username"]), dict) and accounts[row["username"]].get(
-                "password"
-            ):
-                accounts[row["username"]]["password"] = None
-                _write_bootstrap_accounts(accounts)
+        clear_bootstrap_password(row["id"])
         response = RedirectResponse(url=target or _default_home(row), status_code=303)
         _set_session_cookie(response, token, SESSION_TTL_SECONDS)
         log.info("login ok for user id=%s", row["id"])
         activity.record(request, "login_ok", user_id=row["id"])
         return response
-
 
 
 @router.post("/logout", dependencies=[Depends(require_user)])
@@ -187,11 +171,32 @@ def logout(request: Request):
     return response
 
 
-
 @router.get("/account", response_class=HTMLResponse, dependencies=[Depends(require_user)])
 def account_page(request: Request):
     return _account_response(request, user=require_user(request))
 
+
+@router.post("/account/contact", response_class=HTMLResponse, dependencies=[Depends(require_user)])
+def account_contact(
+    request: Request,
+    name: str = Form(""),
+    email: str = Form(""),
+    phone: str = Form(""),
+    place: str = Form(""),
+    linkedin: str = Form(""),
+):
+    from .. import document_contact
+
+    user = require_user(request)
+    if not profile.seeker(user):
+        raise HTTPException(status_code=403, detail="Contactgegevens horen bij een sollicitatieprofiel.")
+    values = {"name": name, "email": email, "phone": phone, "place": place, "linkedin": linkedin}
+    errors = document_contact.validation_errors(values)
+    if errors:
+        return _account_response(request, user=user, contact=values, contact_errors=errors, status_code=400)
+    with workspace_edits.editing():
+        document_contact.save(values)
+    return RedirectResponse(url="/account?contact=1#contact", status_code=303)
 
 
 @router.post("/account/password", response_class=HTMLResponse, dependencies=[Depends(require_user)])
@@ -212,12 +217,12 @@ def account_password(
     problem = _password_problem(new_password, confirm_password, row["password_hash"])
     if problem:
         return _account_response(request, user=user, error=problem, status_code=400)
-    _set_password(row["id"], new_password)
-    revoked = _revoke_other_sessions(row["id"], getattr(request.state, "auth_session_id", None))
+    revoked = _set_password(row["id"], new_password, row["password_hash"], request.state.auth_session_id)
+    if revoked is None:
+        raise HTTPException(status_code=409, detail="Je wachtwoord is al gewijzigd. Log opnieuw in.")
     log.info("password changed for user id=%s, %d other sessions revoked", row["id"], revoked)
     activity.record(request, "password_changed", user_id=row["id"])
     return RedirectResponse(url="/account?changed=1", status_code=303)
-
 
 
 @router.post("/account/uitloggen-overal", dependencies=[Depends(require_user)])
@@ -240,7 +245,6 @@ def users_activity(request: Request, account: str = "", soort: str = "", periode
     """Who signed in when and from where, and what administrators did to accounts."""
     require_admin(request)
     return _activity_response(request, account=account, kind=soort, period=periode)
-
 
 
 @router.post("/users", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
@@ -293,7 +297,6 @@ def users_create(
     )
 
 
-
 def _ask_first(request: Request, admin: dict, action: str, target, confirmed: str):
     """An action that puts someone out is asked once, naming the person; the answer posts again with bevestig=1."""
     if confirmed == "1":
@@ -329,7 +332,6 @@ def users_deactivate(request: Request, user_id: str, bevestig: str = Form("")):
     return _users_response(request, user=admin, notice=f"{target['username']} is gedeactiveerd.")
 
 
-
 @router.post("/users/{user_id}/activate", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def users_activate(request: Request, user_id: str):
     admin = require_admin(request)
@@ -340,7 +342,6 @@ def users_activate(request: Request, user_id: str):
     log.info("user activated id=%s", target["id"])
     activity.record(request, "activated", user_id=target["id"], actor_id=admin["id"])
     return _users_response(request, user=admin, notice=f"{target['username']} is weer actief.")
-
 
 
 @router.post("/users/{user_id}/uitloggen", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
@@ -367,18 +368,18 @@ def users_reset_password(request: Request, user_id: str, bevestig: str = Form(""
     target = _get_user_by_id(user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="Onbekende gebruiker.")
+    if target["id"] == admin["id"]:
+        return _users_response(request, user=admin, error="Wijzig je eigen wachtwoord bij Account.", status_code=400)
     if asked := _ask_first(request, admin, "reset-password", target, bevestig):
         return asked
-    password = secrets.token_urlsafe(18)
-    _set_password(target["id"], password)
-    revoked = _revoke_sessions_for(target["id"])
-    log.info("password reset for user id=%s, %d sessions revoked", target["id"], revoked)
+    token = issue_reset(target["id"])
+    if not token:
+        return _users_response(request, user=admin, error="Dit account is niet actief.", status_code=400)
     activity.record(request, "password_reset", user_id=target["id"], actor_id=admin["id"])
     return _users_response(
         request,
         user=admin,
-        notice=f"Nieuw wachtwoord voor {target['username']}. Alle sessies zijn afgemeld.",
-        new_password=password,
+        notice=f"{target['username']} is op alle apparaten uitgelogd.",
+        reset_link=f"{_public_base(request)}/wachtwoord-herstellen/{token}",
         created_username=target["username"],
     )
-

@@ -14,6 +14,7 @@
 </header>
 
 {% if problem %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ problem }}</span></p>{% endif %}
+{% if saved == 'actueel' %}<p class="banner ok" role="status">Er zijn geen versies die nieuwe contactgegevens nodig hebben.</p>{% endif %}
 {% if saved == 'gegevens' %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Je gegevens zijn opgeslagen. Ze staan in elke nieuwe versie.</span></p>{% endif %}
 {% if saved == 'gegevens-nieuw' %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Je gegevens zijn opgeslagen en staan nu bovenaan een nieuwe versie van je cv en brief. De vorige versies blijven bewaard.</span></p>{% endif %}
 {% if request.query_params.get('verwijderd') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Die versie is verwijderd.</span></p>{% endif %}
@@ -46,7 +47,7 @@
 {% elif not plan and not can_write %}
   <section class="studio-start">
     <h2>Zelf je sollicitatie voorbereiden</h2>
-    <p>{% if ai_limited %}Je daglimiet voor AI is bereikt.{% else %}AI is niet ingesteld. Automatisch schrijven is uitgeschakeld.{% endif %}</p>
+    <p>{% if ai_limited %}Je daglimiet voor AI is bereikt.{% else %}AI is nu niet beschikbaar. Automatisch schrijven is uitgeschakeld.{% endif %}</p>
     <ol>
       <li><a href="/jobs/{{ job['id'] }}#detail-text-title">Lees de vacature</a> en kies de twee belangrijkste eisen.</li>
       <li>Zoek voor elke eis een concreet voorbeeld in <a href="/profile?tab=cv">je cv</a>.</li>
@@ -66,7 +67,7 @@
   </section>
 {% else %}
   {% if not can_write and not problem %}
-    <p class="banner" role="status">{{ ui.icon('info') }}<span>{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is niet ingesteld. Automatisch schrijven is uitgeschakeld.{% endif %} Je kunt je plan bekijken en bestaande documenten zelf aanpassen.</span></p>
+    <p class="banner" role="status">{{ ui.icon('info') }}<span>{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is nu niet beschikbaar. Automatisch schrijven is uitgeschakeld.{% endif %} Je kunt je plan bekijken en bestaande documenten zelf aanpassen.</span></p>
   {% endif %}
   {% set studio_url = '/jobs/' ~ job['id'] ~ '/sollicitatie' if contact_errors else '' %}
   <nav class="studio-tabs" aria-label="Onderdelen van je sollicitatie">

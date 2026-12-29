@@ -14,12 +14,14 @@ import re
 import time
 
 from .. import store
+from ..store.ingestion import legacy_extraction
 from .ats import in_netherlands
 from .common import (
     SHORT_SUMMARY,
     _skip_recent_detail,
     _tally,
     best_description,
+    finish_scan,
     make_job,
     safe_detail_get,
     strip_html,
@@ -55,12 +57,17 @@ def _scan_getro(client, source, entry, summary, limit_per_source=None) -> None:
     listed = [_job_url(base, job) for job in jobs.get("found") or []]
     if jobs.get("total") and not any(listed):
         raise RuntimeError("Het bord meldt vacatures, maar de pagina noemt er geen")
-    known = store.source_urls_seen_longest_ago(source["id"], int(source.get("recheck", 60)))
+    recheck = int(source.get("recheck", 60))
+    known = store.source_urls_seen_longest_ago(source["id"], recheck + 1)
+    if len(known) > recheck:
+        entry["capped"] = True
+        known = known[:recheck]
     budget = limit_per_source or int(source.get("detail_cap", PAGE_CAP))
     for url in dict.fromkeys(url for url in [*listed, *known] if url):
         if _skip_recent_detail(url, entry, summary):
             continue
         if budget <= 0:
+            entry["capped"] = True
             break
         budget -= 1
         page = safe_detail_get(client, url, entry)
@@ -76,8 +83,9 @@ def _scan_getro(client, source, entry, summary, limit_per_source=None) -> None:
         place = _place(job.get("locations") or [])
         if not place and job.get("locations"):
             continue  # abroad
-        text = strip_html(job.get("description") or "")
-        description = text if len(text) >= SHORT_SUMMARY else best_description(text, page.text)
+        legacy = legacy_extraction(url)
+        text = strip_html(job.get("description") or "", legacy=legacy)
+        description = text if len(text) >= SHORT_SUMMARY else best_description(text, page.text, legacy=legacy)
         stored = make_job(
             source["id"],
             url,
@@ -89,7 +97,7 @@ def _scan_getro(client, source, entry, summary, limit_per_source=None) -> None:
         )
         _, created = store.upsert_job(stored)
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry)
 
 
 scan = _scan_getro

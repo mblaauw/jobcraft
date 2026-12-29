@@ -7,7 +7,7 @@ import json
 from app import ranking, store, tasks, tenancy
 from app.store import job_walk
 from tests.test_jobs_page import add_job
-from tests.test_phase2_start import _add_jobs, _choices
+from tests.test_quick_start import _add_jobs, _choices
 
 REAL_RERANK = ranking.rerank_all  # the client fixture swaps it for a stand-in
 

@@ -20,6 +20,7 @@ from . import geo, store, tenancy
 from .adapters.common import make_job, page_text, strip_html
 from .adapters.jsonld import jsonld_company, jsonld_jobs, jsonld_location
 from .source_http import USER_AGENT, landed_public
+from .store.ingestion import legacy_extraction, parser_cutoff
 
 MAX_BYTES = 3 * 1024 * 1024
 MAX_HOPS = 4
@@ -105,15 +106,16 @@ def fetch_page(url: str) -> dict:
             raise ImportBlocked(CLOSED) from None
     if page.status_code >= 400:
         raise ImportBlocked(CLOSED)
-    items = jsonld_jobs(page.text)
+    legacy = legacy_extraction(_private_url(url, ""))
+    items = jsonld_jobs(page.text, url, legacy=legacy)
     if items:
         data = items[0]
-        location, lat, lon = jsonld_location(data)
+        location, lat, lon = jsonld_location(data, legacy=legacy)
         return {
             "title": str(data.get("title") or "").strip(),
             "company": jsonld_company(data),
             "location": location,
-            "description": strip_html(data.get("description")) or page_text(page.text),
+            "description": strip_html(data.get("description"), legacy=legacy) or page_text(page.text, legacy=legacy),
             "posted_at": str(data.get("datePosted") or ""),
             "lat": lat,
             "lon": lon,
@@ -121,7 +123,7 @@ def fetch_page(url: str) -> dict:
     soup = BeautifulSoup(page.text, "html.parser")
     heading = soup.find("h1")
     title = heading.get_text(" ", strip=True) if heading else ""
-    description = page_text(page.text)
+    description = page_text(page.text, legacy=legacy)
     if not title or len(description) < 200:  # A login wall or an empty JavaScript shell.
         raise ImportBlocked(CLOSED)
     return {"title": title, "company": "", "location": "", "description": description}
@@ -154,6 +156,7 @@ def add(fields: dict, url: str = "") -> int:
             _web_address(url)
         except ImportBlocked:
             url = ""
+    parser_cutoff(initialize=True)
     job = make_job(
         store.import_source(),
         _private_url(url, fields.get("description") or ""),

@@ -31,18 +31,20 @@
         <h1 id="login-title">Inloggen</h1>
         <p class="muted">Log in met het account dat je van de beheerder hebt gekregen.</p>
 
+        {% if expired %}<p class="banner warn" role="alert">Je sessie is verlopen. Je laatste wijzigingen zijn niet opgeslagen. Ga terug en kopieer je tekst als die er nog staat.</p>{% endif %}
+        {% if reset %}<p class="banner ok" role="status">Je wachtwoord is gewijzigd. Log in met je nieuwe wachtwoord.</p>{% endif %}
         {% if error %}<p class="banner warn" id="login-error" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ error }}</span></p>{% endif %}
         {% if notice %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ notice }}</span></p>{% endif %}
 
         <form method="post" action="/login" class="form-stack auth-form">
           {{ csrf_input(request) }}
           <input type="hidden" name="next" value="{{ next_url or '' }}">
-          <div class="field"><label for="username">Gebruikersnaam</label><input id="username" name="username" type="text" value="{{ username or '' }}" autocomplete="username" autocapitalize="none" spellcheck="false" required{% if not error %} autofocus{% endif %}></div>
-          <div class="field"><label for="password">Wachtwoord</label><input id="password" name="password" type="password" autocomplete="current-password" required{% if error %} autofocus aria-invalid="true" aria-describedby="login-error"{% endif %}></div>
+          <div class="field"><label for="username">Gebruikersnaam</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus{% if error %} aria-describedby="login-error"{% endif %}></div>
+          <div class="field"><label for="password">Wachtwoord</label><input id="password" name="password" type="password" autocomplete="current-password" required{% if error %} aria-invalid="true" aria-describedby="login-error"{% endif %}></div>
           <button class="button primary block" type="submit">Inloggen</button>
         </form>
 
-        <p class="auth-foot">Geen account? Er is geen openbare registratie; vraag de beheerder om toegang. Wachtwoord vergeten? De beheerder kan een nieuw wachtwoord voor je maken.</p>
+        <p class="auth-foot">Geen account? Vraag de beheerder om een uitnodiging. Wachtwoord vergeten? Vraag om een herstellink.</p>
       </section>
     </main>
   </div>

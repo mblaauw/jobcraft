@@ -10,7 +10,7 @@
   </div>
   <div class="page-actions jobs-matching">
     {# The words of the vacancy page: an "uitgebreide beoordeling" is what the queue waits for. #}
-    <span>{% if not ai_available() %}AI is niet ingesteld. Je kunt zelf zoeken, stemmen en bewaren.{% elif queue is none %}{% elif queue %}Nog {{ queue }} {{ 'vacature krijgt' if queue == 1 else 'vacatures krijgen' }} een uitgebreide beoordeling{% elif not welcome %}Alle uitgebreide beoordelingen zijn bij{% endif %}</span>
+    <span>{% if not ai_available() %}AI is nu niet beschikbaar. Je kunt zelf zoeken, stemmen en bewaren.{% elif queue is none %}{% elif queue %}Nog {{ queue }} {{ 'vacature krijgt' if queue == 1 else 'vacatures krijgen' }} een uitgebreide beoordeling{% elif not welcome %}Alle uitgebreide beoordelingen zijn bij{% endif %}</span>
     <span class="jobs-links"><a class="button small" href="/jobs/doorlopen">Eén voor één bekijken</a><a class="button small" href="/jobs/toevoegen">{{ ui.icon('plus') }}Vacature toevoegen</a></span>
   </div>
 </div>
@@ -41,7 +41,7 @@
       <label for="job-search">Zoeken</label>
       <div class="input-icon">{{ ui.icon('search') }}<input id="job-search" type="search" name="q" value="{{ query or '' }}" placeholder="Functie, organisatie of trefwoord"></div>
     </div>
-    <button class="button filters-more" type="button" hidden>{{ ui.icon('sliders-horizontal') }}<span data-label>Filters</span>{% if reach %}<span class="wide-only"> · {{ reach.minutes }} min</span>{% endif %}</button>
+    <button class="button filters-more" type="button" hidden>{{ ui.icon('sliders-horizontal') }}<span data-label>Filters</span>{% if reach %}<span class="wide-only"> · {{ reach.minutes ~ ' min' if reach.minutes else 'Alle reistijden' }}</span>{% endif %}</button>
   </div>
 
   {% if reach %}
@@ -56,9 +56,9 @@
     </div>
     <div class="reach-scale">
       <label class="visually-hidden" for="reach-minutes">Maximale reistijd in minuten</label>
-      <input id="reach-minutes" type="range" name="reis" min="{{ reach_stops[0] }}" max="{{ reach_stops[-1] }}" step="15" value="{{ reach.minutes }}" data-reach-counts="{{ reach.counts_json }}" aria-valuetext="{{ reach.minutes }} minuten">
-      <output for="reach-minutes" data-reach-minutes>{{ reach.minutes }} min</output>
-      <div class="reach-ticks" aria-hidden="true">{% for tick in reach.ticks %}<span style="--at: {{ tick.at }}"{% if tick.minutes in (45, 75, 105) %} class="is-minor"{% endif %}>{{ tick.minutes }}</span>{% endfor %}</div>
+      <input id="reach-minutes" type="range" name="reis" min="{{ reach_stops[0] }}" max="{{ reach_stops[-1] }}" step="15" value="{{ reach.minutes }}" data-reach-counts="{{ reach.counts_json }}" aria-valuetext="{{ reach.minutes ~ ' minuten' if reach.minutes else 'Alle reistijden' }}">
+      <output for="reach-minutes" data-reach-minutes>{{ reach.minutes ~ ' min' if reach.minutes else 'Alle reistijden' }}</output>
+      <div class="reach-ticks" aria-hidden="true">{% for tick in reach.ticks %}<span style="--at: {{ tick.at }}"{% if tick.minutes in (45, 75, 105) %} class="is-minor"{% endif %}>{{ tick.minutes or 'Alle' }}</span>{% endfor %}</div>
     </div>
     <input type="hidden" name="vanaf" value="{{ reach.base }}">
     <p class="reach-hint" id="reach-hint" data-reach-hint>{{ reach.hint }}</p>
@@ -149,7 +149,7 @@
     </ul>
   </details>
   <details class="card disclosure"><summary>Hoe komt de matchscore tot stand?{{ ui.icon('chevron-down', 'chev') }}</summary>
-    <p>De matchscore is een rangschikking op basis van je voorkeuren, de beoordelingen en je stemmen. Het is geen kans op succes. Een stippelrand om de score betekent dat er geen actuele uitgebreide beoordeling is. Een positieve stem geeft minstens 80, een negatieve hoogstens 10.</p>
+    <p>De matchscore hangt af van je voorkeuren, de beoordelingen en je stemmen. Het is geen kans op succes. Een stippelrand om de score betekent dat er geen actuele uitgebreide beoordeling is. Een positieve stem geeft minstens 80, een negatieve hoogstens 10.</p>
     <p>Geef met duim omhoog of omlaag aan wat je aanspreekt. Vernieuw de lijst voor de nieuwe volgorde. Klik nog eens op een gekozen duim om je stem te wissen. Reistijden zijn schattingen. Vacatures met een onbekende reistijd blijven zichtbaar.</p>
   </details>
 </div>{% endif %}
@@ -234,7 +234,7 @@
   <details class="card disclosure jobs-signals"><summary><span>Wat we leren van je stemmen <span class="muted small">{{ feedback.counts.up }} interessant · {{ feedback.counts.down }} minder passend</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <div class="jobs-signals-rows">
       <p><span class="jobs-signals-label">Vaker gekozen</span>{% for item in feedback.get('liked_keywords', [])[:10] %}<span class="chip chip-ok">{{ item.keyword }}</span>{% else %}<span class="muted small">Nog geen woorden</span>{% endfor %}</p>
-      <p><span class="jobs-signals-label">Vaker afgewezen</span>{% for item in feedback.get('disliked_keywords', [])[:10] %}<span class="chip chip-warn">{{ item.keyword }}</span>{% else %}<span class="muted small">Nog geen woorden</span>{% endfor %}</p>
+      <p><span class="jobs-signals-label">Vaker minder passend gevonden</span>{% for item in feedback.get('disliked_keywords', [])[:10] %}<span class="chip chip-warn">{{ item.keyword }}</span>{% else %}<span class="muted small">Nog geen woorden</span>{% endfor %}</p>
     </div>
     <p class="small muted">Automatisch gevonden woorden uit vacatures die je hebt beoordeeld. Ze zijn niet hetzelfde als je voorkeuren in je profiel.</p>
   </details>

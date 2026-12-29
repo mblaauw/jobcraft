@@ -10,7 +10,8 @@ from xml.etree import ElementTree
 import httpx
 
 from .. import store
-from .common import _skip_recent_detail, _tally, make_job, strip_html
+from ..store.ingestion import legacy_extraction
+from .common import _skip_recent_detail, _tally, finish_scan, make_job, strip_html
 
 DEFENSIE_HOST = "https://werkenbijdefensie.nl"
 
@@ -45,7 +46,7 @@ def _defensie_component_payloads(client, href: str) -> list[dict]:
 
 
 
-def _defensie_details(payloads: list[dict]) -> tuple[str, str]:
+def _defensie_details(payloads: list[dict], *, legacy: bool = False) -> tuple[str, str]:
     """Return (description, location) from the component payloads."""
     bodies: list[str] = []
     location = ""
@@ -56,7 +57,7 @@ def _defensie_details(payloads: list[dict]) -> tuple[str, str]:
             for key in ("body", "snippet_description", "description", "intro"):
                 value = data.get(key)
                 if isinstance(value, str) and len(value) > 40:
-                    bodies.append(strip_html(value))
+                    bodies.append(strip_html(value, legacy=legacy))
         if not location:
             match = re.search(
                 r'"(?:location|city|place|work_location|standplaats)"\s*:\s*"([^"]{2,40})"', blob
@@ -85,20 +86,21 @@ def normalize_defensie(source: dict, item: ElementTree.Element) -> dict | None:
             return ""
         return (element.text or "").strip()
 
-    title = strip_html(text("title"))
     url = text("url")
+    legacy = legacy_extraction(url)
+    title = strip_html(text("title"), legacy=legacy)
     if not title or not url.startswith("http"):
         return None
     unit = text("business_unit")
     work_areas = [
-        strip_html(element.text or "") for element in item.findall("work_areas/work_area/title")
+        strip_html(element.text or "", legacy=legacy) for element in item.findall("work_areas/work_area/title")
     ]
     additionals = item.find("additionals")
     salary = days_off = licence = ""
     if additionals is not None:
-        salary = strip_html((additionals.findtext("salary") or "").strip())
-        days_off = strip_html((additionals.findtext("days_off") or "").strip())
-        licence = strip_html((additionals.findtext("driver_license_provided") or "").strip())
+        salary = strip_html((additionals.findtext("salary") or "").strip(), legacy=legacy)
+        days_off = strip_html((additionals.findtext("days_off") or "").strip(), legacy=legacy)
+        licence = strip_html((additionals.findtext("driver_license_provided") or "").strip(), legacy=legacy)
     header = [
         "Defensie burgerfunctie (niet-militair)",
         f"Organisatieonderdeel: {unit}" if unit else "",
@@ -106,7 +108,7 @@ def normalize_defensie(source: dict, item: ElementTree.Element) -> dict | None:
         f"Salaris: {salary}" if salary else "",
         f"Vakantiedagen: {days_off}" if days_off else "",
         f"Rijbewijs via Defensie: {licence}" if licence else "",
-        f"Korte intro: {strip_html(text('short_intro'))}" if text("short_intro") else "",
+        f"Korte intro: {strip_html(text('short_intro'), legacy=legacy)}" if text("short_intro") else "",
     ]
     return make_job(
         source["id"],
@@ -136,7 +138,7 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
         if enrich:
             path = re.sub(r"^https?://[^/]+", "", job["url"]) or "/"
             payloads = _defensie_component_payloads(client, path)
-            details, location = _defensie_details(payloads)
+            details, location = _defensie_details(payloads, legacy=legacy_extraction(job["url"]))
             if details:
                 store.record_detail_fetch(job["url"])
                 job["description"] = f"{job['description']}\n\n{details}"[:20000]
@@ -148,7 +150,7 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
         time.sleep(0.3)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(items) > limit)
 
 
 

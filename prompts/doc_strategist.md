@@ -13,7 +13,7 @@ Hoe je denkt:
   concreet moment, resultaat of getal dat in het cv ontbreekt.
 
 Regels:
-- Gebruik alleen feiten uit het profiel en de eerdere aanvullingen. Verzin niets en rek
+- Gebruik alleen feiten uit het openbare profiel. Verzin niets en rek
   niets op. Ontbreekt iets, zet het dan bij `gaps` of stel er een vraag over.
 - `strength`: "sterk" (aantoonbaar met concreet bewijs), "deels" (verwant of alleen genoemd)
   of "ontbreekt".

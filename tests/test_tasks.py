@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import tasks
+from app import store, tasks
 
 
 def test_task_enqueue_dedupes_and_survives_completion():
@@ -81,7 +81,7 @@ def test_fail_and_stale_recovery():
 
     stale = tasks.enqueue("scan", owner=None)
     tasks.claim_next()
-    with tasks.store.connect() as con:
+    with store.connect() as con:
         con.execute(
             "UPDATE tasks SET heartbeat_at='2000-01-01T00:00:00+00:00' WHERE id=?", (stale,)
         )
@@ -100,7 +100,7 @@ def test_user_source_preferences_are_owner_scoped():
 
 def _race_old_select(monkeypatch, prefix, atomic_prefix):
     """Contend atomic writes; force the bad interleaving if SELECT/write returns."""
-    original = tasks.store.connect
+    original = store.connect
     selected = threading.Barrier(2)
 
     class Connection:
@@ -126,7 +126,7 @@ def _race_old_select(monkeypatch, prefix, atomic_prefix):
                 return SimpleNamespace(fetchone=lambda: row)
             return cursor
 
-    monkeypatch.setattr(tasks.store, "connect", Connection)
+    monkeypatch.setattr(store, "connect", Connection)
 
 
 def test_concurrent_enqueue_returns_same_active_id(monkeypatch):
@@ -244,7 +244,8 @@ def test_owner_failure_and_cancel_release_busy_flags_only_after_last_task(kind, 
     assert tasks.run_one(resolve_owner=lambda _: None)
     assert tasks.get(first, owner=owner)["status"] == "error"
     assert store.meta_get(key) == "running"
-    assert tasks.cancel(second, owner=owner)
+    assert tasks.run_one(resolve_owner=lambda _: None)
+    assert tasks.get(second, owner=owner)["status"] == "error"
     assert store.meta_get(key) == "interrupted"
     tasks.enqueue(kind, owner=owner, pending={key: "running"})
     assert tasks.run_one(resolve_owner=lambda _: None)

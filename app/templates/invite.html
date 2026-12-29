@@ -6,13 +6,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#133a2d">
-  <title>Uitnodiging · Jobcraft</title>
+  <title>{% block title %}Uitnodiging{% endblock %} · Jobcraft</title>
   <link rel="preload" href="/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <link rel="icon" href="/static/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
 </head>
 <body>
-  <a href="#main-content" class="skip-link">Naar je uitnodiging</a>
+  <a href="#main-content" class="skip-link">Naar het formulier</a>
   <div class="auth-page">
     <aside class="auth-side">
       <span class="brand"><span class="brand-mark" aria-hidden="true">j</span>Jobcraft</span>
@@ -27,6 +27,7 @@
       </div>
     </aside>
     <main class="auth-shell" id="main-content" tabindex="-1">
+      {% block form %}
       <section class="auth-card" aria-labelledby="invite-title">
         <h1 id="invite-title">Welkom bij Jobcraft</h1>
         {% if usable %}
@@ -44,6 +45,7 @@
         <p><a class="button" href="/login">Naar inloggen</a></p>
         {% endif %}
       </section>
+      {% endblock %}
     </main>
   </div>
 </body>

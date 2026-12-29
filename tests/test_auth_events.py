@@ -30,9 +30,9 @@ def test_a_sign_in_a_failure_and_a_sign_out_are_recorded_with_address_and_browse
     env.client.post("/logout", data={"_csrf": token}, follow_redirects=False)
     rows = events(env)
     assert [row["kind"] for row in rows] == ["login_failed", "login_failed", "login_ok", "logout"]
-    assert rows[0]["user_id"] == user_id(env, "owner") and rows[0]["username"] == "owner"
-    assert rows[1]["user_id"] is None and rows[1]["username"] == "nobody"
-    assert rows[2]["username"] is None  # the typed name is kept for failures only
+    assert rows[0]["user_id"] == user_id(env, "owner") and rows[0]["username"] is None
+    assert rows[1]["user_id"] is None and re.fullmatch("[a-f0-9]{64}", rows[1]["username"])
+    assert rows[2]["username"] is None
     assert all(row["ip"] == "testclient" and row["user_agent"] == UA for row in rows)
     assert rows[3]["user_id"] == user_id(env, "owner")
 
@@ -74,7 +74,7 @@ def test_the_activity_page_lists_events_and_groups_guessers_for_administrators_o
     assert "Mislukte pogingen, laatste 24 uur" in html
     assert re.search(r"<td class=\"num\">4</td><td class=\"num\">4</td>", html)  # four attempts, four names
     only_failed = admin.get("/users/activiteit?soort=login_failed&periode=dag").text
-    assert "Ingelogd</td>" not in only_failed and "nobody" in only_failed
+    assert "Ingelogd</td>" not in only_failed and "nobody" not in only_failed
     one_account = admin.get(f"/users/activiteit?account={user_id(env, 'owner')}").text
     assert "nobody" not in one_account and "Ingelogd" in one_account
 
@@ -155,7 +155,7 @@ def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, mo
     monkeypatch.setattr(auth_routes, "_rate_limit_wait", lambda key: 30.0)
     assert login(env.client, "owner", "fout").status_code == 429
     last = events(env, kind="login_failed")[-1]
-    assert last["username"] == "owner" and last["user_id"] is None  # refused before the lookup
+    assert re.fullmatch("[a-f0-9]{64}", last["username"]) and last["user_id"] is None  # refused before the lookup
 
 
 def test_the_prune_runs_once_a_day_per_process(env, monkeypatch):

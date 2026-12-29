@@ -176,24 +176,30 @@ sources:
 
   - id: nationalevacaturebank
     name: Nationale Vacaturebank (handmatig)
-    kind: manual
+    kind: local-json
+    revision: 2
+    file: imports/nationalevacaturebank.json
     base_url: https://www.nationalevacaturebank.nl
     enabled: false
-    notes: "JS/anti-bot; handmatig zoeken of via import-by-URL toen die functie bestaat."
+    notes: "Leest data/imports/nationalevacaturebank.json. Vul dit bestand handmatig met vacatures die je mag opslaan."
 
   - id: jobbird
     name: Jobbird (handmatig)
-    kind: manual
+    kind: local-json
+    revision: 2
+    file: imports/jobbird.json
     base_url: https://www.jobbird.com
     enabled: false
-    notes: "Nuxt-SPA zonder publieke feed; handmatig."
+    notes: "Leest data/imports/jobbird.json. Vul dit bestand handmatig met vacatures die je mag opslaan."
 
   - id: indeed
     name: Indeed (handmatig)
-    kind: manual
+    kind: local-json
+    revision: 2
+    file: imports/indeed.json
     base_url: https://nl.indeed.com
     enabled: false
-    notes: "Recon 2026-10-26: robots.txt staat /job/ en /jobs/ disallowed; geen publieke feed/API gevonden. Vereist account en anti-bot. Alleen browser-import of handmatige import. Kandidaat voor een toekomstige authenticated connector met admin-entered credentials, mits ToS en robots dat toestaan."
+    notes: "Leest data/imports/indeed.json. Vul dit bestand handmatig met vacatures die je mag opslaan."
 
   - id: defensie-civilian
     name: Defensie (burgerfuncties)
@@ -239,25 +245,31 @@ sources:
     notes: "Recon 2026-10-26: sitemap-vacatures.xml levert individuele vacature-URL's; detailpagina's bevatten schema.org JobPosting JSON-LD met titel, organisatie, locatie en beschrijving. Aanvulling op de rijksoverheid-bron; geen login nodig."
 
   - id: ats-platform
-    name: ATS Platform (OLVG, Staatsbosbeheer, Zaanstad, ...) - client-id nodig
-    kind: browser-import
+    name: ATS Platform (OLVG, Staatsbosbeheer, Zaanstad, ...)
+    kind: local-json
+    revision: 2
+    file: imports/ats-platform.json
     base_url: https://api.ats-platform.com
     enabled: false
-    notes: "Gedeeld sollicitatieplatform achter de applicant-widget; api.ats-platform.com reageert maar vereist een client-id die niet in de paginamarkup staat. Zodra bekend: json-adapter voor meerdere publieke werkgevers tegelijk."
+    notes: "Leest data/imports/ats-platform.json. Maak het bestand met scripts/browser_import.py ats-platform als de bron dit toestaat."
 
   - id: politie
-    name: Politie (burgerfuncties) - browser-import nodig
-    kind: browser-import
+    name: Politie (burgerfuncties)
+    kind: local-json
+    revision: 2
+    file: imports/politie.json
     base_url: https://www.werkenbijdepolitie.nl
     enabled: false
-    notes: "Verbinding wordt gereset voor niet-browser clients (WAF, 18-10-2026). Alleen via browser-import."
+    notes: "Leest data/imports/politie.json. Maak het bestand met scripts/browser_import.py politie als de bron dit toestaat."
 
   - id: brandweer-regio
     name: Brandweer / veiligheidsregio's - per regio
-    kind: browser-import
+    kind: local-json
+    revision: 2
+    file: imports/brandweer-regio.json
     base_url: https://www.brandweer.nl
     enabled: false
-    notes: "De landelijke sitemap bevat medewerkersverhalen, geen vacatures; elke veiligheidsregio heeft een eigen vacaturepagina (Amsterdam-Amstelland nog te vinden)."
+    notes: "Leest data/imports/brandweer-regio.json. Vul dit bestand handmatig met vacatures die je mag opslaan."
 
   - id: handmatige-import
     name: Handmatige import uit JSON
@@ -265,7 +277,7 @@ sources:
     file: imports/handmatige-import.json
     per_page: 100
     enabled: false
-    notes: "Leest data/imports/<bestand>.json met [{url,title,company,location,hours,description}], gevuld door scripts/browser_import.py of met de hand. Bedoeld voor bronnen die alleen via een browser te lezen zijn (ATS-platform van OLVG/Staatsbosbeheer/Zaanstad, Politie)."
+    notes: "Leest data/imports/handmatige-import.json met een lijst van vacatures met url, title, company, location, hours en description."
 
   - id: ats-bedrijven
     name: Werkgevers met een eigen vacaturesysteem
@@ -466,6 +478,7 @@ sources:
     notes: "Recon 2026-11-06: ~190 vacatures met JSON-LD (onderdelen als Mentrum als werkgever), zonder plaats; Amsterdam is de standaard. Disclaimer van arkin.nl: verveelvoudigen alleen met schriftelijke toestemming. PoC, afspraak nodig."
 
   - id: omring
+    review_terms: true
     scope: regional
     regions: [Hoorn]
     name: Omring (zorg, West-Friesland)
@@ -479,6 +492,7 @@ sources:
     notes: "Recon 2026-11-06: ~450 vacatures met JSON-LD. Disclaimer van omring.nl: niets mag worden verveelvoudigd of opgeslagen. PoC, afspraak nodig."
 
   - id: radboudumc
+    review_terms: true
     scope: regional
     regions: [Nijmegen]
     name: Radboudumc
@@ -560,6 +574,7 @@ sources:
   # Boards without JobPosting data: h1 as title, the page text, and place or employer
   # from the <title> through `title_pattern` (named groups `place` and `company`).
   - id: meesterbaan
+    review_terms: true
     name: Meesterbaan (onderwijs)
     kind: sitemap-jsonld
     revision: 2
@@ -641,6 +656,7 @@ sources:
     notes: "Recon 2026-11-06: ~120 detacheringsvacatures bij overheid en onderwijs; geen JSON-LD, plaats (soms een provincie) in de titel. Disclaimer: geen kopieerbepaling gevonden."
 
   - id: eures
+    review_terms: true
     name: EURES (werk.nl en andere vacatures in Nederland)
     kind: eures-json
     revision: 4

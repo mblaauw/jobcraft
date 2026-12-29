@@ -31,6 +31,7 @@ import numpy as np
 
 from . import config, feedback, memory, store
 from .config import env
+from .store.learning import public_texts
 
 log = logging.getLogger("jobcraft")
 
@@ -198,11 +199,8 @@ def _refresh() -> int:
         )).encode()).hexdigest()
         same_words = index is not None and index.vocabulary == vocabulary
         ids, hashes, keys, texts, todo, reuse = [], [], [], [], [], []
-        with store.connect() as con:
-            for row in con.execute(
-                "SELECT id, title, description, content_hash FROM jobs "
-                "WHERE source_id IS NULL OR source_id NOT LIKE 'import:%' ORDER BY id"
-            ):
+        with public_texts(for_index=True) as rows:
+            for row in rows:
                 pos = len(ids)
                 job_id, digest = row["id"], row["content_hash"] or ""
                 ids.append(job_id)

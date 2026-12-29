@@ -34,11 +34,14 @@
 
   <section aria-labelledby="angle-title">
     <h2 id="angle-title">{{ 'Kies je verhaal' if can_write else 'Je verhaal' }}</h2>
+    {% if not strategy_current %}
+    <p class="banner warn">Dit advies hoort bij een ouder profiel of plan. De AI krijgt alleen je huidige openbare profiel en de vacaturegegevens. Maak het plan opnieuw om een invalshoek te gebruiken.</p>
+    {% endif %}
     <p class="muted">Eén duidelijke lijn blijft beter hangen dan een opsomming van alles wat je kunt.</p>
     <div class="angles">
       {% for angle in strategy.angles %}
       <label class="angle">
-        <input type="radio" name="invalshoek" value="{{ angle.id }}"{% if plan.angle == angle.id %} checked{% endif %}{% if not can_write %} disabled{% endif %}>
+        <input type="radio" name="invalshoek" value="{{ angle.id }}"{% if plan.angle == angle.id %} checked{% endif %}{% if not can_write or not strategy_current %} disabled{% endif %}>
         <span class="angle-body"><strong>{{ angle.title }}</strong>{% if angle.id == strategy.recommended_angle %}<span class="chip chip-lime">Onze aanrader</span>{% endif %}<span class="angle-story">{{ angle.story }}</span></span>
       </label>
       {% endfor %}
@@ -47,8 +50,8 @@
 
   {% if strategy.questions %}
   <section aria-labelledby="questions-title">
-    <h2 id="questions-title">Maak het sterker</h2>
-    {% if can_write %}<p class="muted">Geef concrete voorbeelden en controleer de feiten in het resultaat. Sla gerust over wat je niet weet. We bewaren je antwoorden voor je volgende sollicitaties.</p>{% endif %}
+    <h2 id="questions-title">Voorbeelden voor jezelf</h2>
+    <p class="muted">Je antwoorden en eerdere verhalen blijven in je account. De AI krijgt ze niet. Wil je een voorbeeld in je cv of brief gebruiken? Zet het in het openbare deel van <a href="/profile">je profiel</a>.</p>
     {% for question in strategy.questions %}
     <div class="field plan-question">
       <label for="q-{{ question.id }}">{{ question.question }}</label>
@@ -71,7 +74,7 @@
       {% if research.employer_facts %}
       <ul class="plain-list">{% for item in research.employer_facts %}<li>{{ item.fact }} <a class="small" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">Bron</a></li>{% endfor %}</ul>
       {% else %}
-      <p class="muted">We vonden online niets bruikbaars. {% if can_write %}De brief leunt daarom op de vacaturetekst. Weet jij iets over deze werkgever? Zet het hieronder.{% else %}Gebruik de vacaturetekst als bron.{% endif %}</p>
+      <p class="muted">We vonden online niets bruikbaars. De brief gebruikt de vacaturetekst als bron.</p>
       {% endif %}
     </section>
   </div>
@@ -79,8 +82,8 @@
   {% if can_write %}
   <section>
     <div class="field">
-      <label for="plan-note">Nog iets dat we moeten weten voor deze sollicitatie?</label>
-      <span class="hint">Bijvoorbeeld waarom juist deze organisatie, of een ervaring die niet in je cv staat. Dit mag in je brief terechtkomen.</span>
+      <label for="plan-note">Privénotitie bij deze sollicitatie</label>
+      <span class="hint">Alleen voor jezelf. De AI krijgt deze notitie niet.</span>
       <textarea id="plan-note" name="toelichting" rows="3" maxlength="2000">{{ plan.note or '' }}</textarea>
     </div>
   </section>

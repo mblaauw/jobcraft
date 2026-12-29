@@ -23,8 +23,8 @@
 {% set score = job['rank_score'] if job['rank_score'] is not none else job['match_score'] %}
 {% set provisional = score is not none and job['match_score'] is none %}
 {% set tag = 'a' if href else 'div' %}
-<{{ tag }} class="vacancy-score{% if score is not none %} {{ score_level(score) }}{% endif %}{% if provisional %} is-provisional{% endif %}{% if big %} big{% endif %}"{% if score is not none %} style="--p: {{ '%.0f' | format(score) }}"{% endif %}{% if href %} href="{{ href }}"{% if link %} data-job-link tabindex="-1"{% endif %}{% endif %}{% if id %} id="{{ id }}"{% endif %} title="{% if score is none %}Nog niet beoordeeld{% elif provisional %}Voorlopige rangschikking zonder actuele uitgebreide beoordeling{% else %}Match op basis van je profiel, voorkeuren en stemmen{% endif %}">
-  <span class="vacancy-score-label visually-hidden">{{ 'Matchscore' if job['rank_score'] is not none else 'Beoordeling' }}</span>
+<{{ tag }} class="vacancy-score{% if score is not none %} {{ score_level(score) }}{% endif %}{% if provisional %} is-provisional{% endif %}{% if big %} big{% endif %}"{% if score is not none %} style="--p: {{ '%.0f' | format(score) }}"{% endif %}{% if href %} href="{{ href }}"{% if link %} data-job-link tabindex="-1"{% endif %}{% endif %}{% if id %} id="{{ id }}"{% endif %} title="{% if score is none %}Nog niet beoordeeld{% elif provisional %}Voorlopige matchscore zonder actuele uitgebreide beoordeling{% else %}Match op basis van je profiel, voorkeuren en stemmen{% endif %}">
+  <span class="vacancy-score-label visually-hidden">Matchscore</span>
   {% if score is not none %}<strong>{{ '%.0f' | format(score) }}<span class="visually-hidden">/100</span></strong>{% else %}<span class="stamp-none" aria-hidden="true">–</span><span class="visually-hidden">Nog niet beoordeeld</span>{% endif %}
 </{{ tag }}>
 {%- endmacro %}

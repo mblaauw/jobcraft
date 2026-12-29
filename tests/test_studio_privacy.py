@@ -120,9 +120,10 @@ def test_removal_before_publication_discards_staged_files(monkeypatch, mode):
         monkeypatch.setattr(document_pipeline, "write_reviewed", lambda *args, **kwargs: (LETTER, {}))
     with pytest.raises(ValueError, match="verwijderd verhaal"):
         if mode == "retone":
-            document_pipeline.retone(manager, job, "motivatie", LETTER, {}, "warmer")
+            document_pipeline.retone(manager, job, "motivatie", LETTER, {"profile_key": application_plan.profile_key()}, "warmer")
         else:
             document_pipeline.create(manager, job, "motivatie")
+    assert not application_plan.stories()
     assert not store.list_documents(job["id"])
     assert not list(config.jobs_dir().rglob("*.docx"))
 

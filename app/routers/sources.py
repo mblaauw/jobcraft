@@ -14,6 +14,7 @@ from fastapi.responses import (
 from .. import (
     auth,
     scheduler,
+    source_policy,
     sources,
     store,
     tasks,
@@ -49,6 +50,7 @@ def sources_page(request: Request):
         "sources.html",
         {
             "sources": store.list_sources(),
+            "review_terms": {key for key, meta in source_policy.seed_metadata().items() if meta.get("review_terms")},
             "user_sources": store.effective_user_sources(),
             "jobs_by_source": by_source,
             "full_text": full_text,

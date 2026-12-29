@@ -10,7 +10,7 @@ import json
 
 from . import geo
 
-STOPS = (15, 30, 45, 60, 75, 90, 105, 120)
+STOPS = (0, 15, 30, 45, 60, 75, 90, 105, 120)
 MODES = (("fiets", "Fiets", "bike"), ("ebike", "E-bike", "bike"), ("ov", "OV", "train-front"), ("auto", "Auto", "car"))
 LIST_PARAMS = ("reis", "met", "vanaf")
 
@@ -29,15 +29,16 @@ def budgets(minutes: int, modes: list[str]) -> dict:
     """One time budget for each chosen way of travelling, as stored in a home."""
     cycling = "ebike" in modes or "fiets" in modes
     return {
-        "bike_minutes": minutes if cycling else 0,
+        "unlimited": not minutes,
+        "bike_minutes": geo.budget(minutes, 180) if cycling else 0,
         "bike_kind": "ebike" if "ebike" in modes or not cycling else "fiets",
-        "transit_minutes": minutes if "ov" in modes else 0,
-        "car_minutes": minutes if "auto" in modes else 0,
+        "transit_minutes": geo.budget(minutes, 240) if "ov" in modes else 0,
+        "car_minutes": geo.budget(minutes, 180) if "auto" in modes else 0,
     }
 
 
 def _stop(minutes: int) -> int:
-    return min(STOPS, key=lambda stop: abs(stop - minutes))
+    return min(STOPS[1:], key=lambda stop: abs(stop - minutes)) if minutes else 0
 
 
 def _key(minutes: int, modes: list[str]) -> str:
@@ -46,9 +47,10 @@ def _key(minutes: int, modes: list[str]) -> str:
 
 def from_query(query, home: dict) -> dict:
     """The reach a list shows: your own, unless the slider or the ways were changed."""
-    own_modes = saved_modes(home)
-    base = _key(_stop(longest(home) or 30), own_modes)
-    minutes, modes = _stop(longest(home) or 30), own_modes
+    own_modes = saved_modes(home) or (["ebike", "ov"] if home.get("unlimited") else [])
+    default = 0 if home.get("unlimited") else longest(home) or 30
+    base = _key(_stop(default), own_modes)
+    minutes, modes = _stop(default), own_modes
     if "met" in query:
         # Ticked boxes repeat "met"; links carry them joined ("ebike,ov", or "geen").
         picked = {part for value in query.getlist("met") for part in value.split(",")}
@@ -56,7 +58,7 @@ def from_query(query, home: dict) -> dict:
         if "ebike" in modes and "fiets" in modes:
             modes.remove("fiets")
     raw = query.get("reis", "")
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit() and len(raw) <= 3:
         minutes = _stop(int(raw))
     # Untouched controls mean your own reach, also when its minutes differ per way.
     changed = query.get("vanaf", base) != base or _key(minutes, modes) != base
@@ -80,6 +82,8 @@ def view(reach: dict, counts: list[int], visible: int) -> dict:
 
 
 def hint(minutes: int, by_stop: dict[int, int]) -> str:
+    if not minutes:
+        return "Alle reistijden. Schuif naar rechts om een maximum te kiezen."
     later = [stop for stop in STOPS if stop > minutes]
     if not later:
         return "Dit is de ruimste stand."

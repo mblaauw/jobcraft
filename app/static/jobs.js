@@ -31,12 +31,16 @@
 
   function show() {
     const minutes = Number(slider.value);
-    output.textContent = minutes + " min";
-    slider.setAttribute("aria-valuetext", minutes + " minuten");
+    output.textContent = minutes ? minutes + " min" : "Alle reistijden";
+    slider.setAttribute("aria-valuetext", minutes ? minutes + " minuten" : "Alle reistijden");
     if (counts[minutes] !== undefined) {
       count.parentElement.hidden = false;
       count.textContent = number.format(counts[minutes]);
       document.querySelector("[data-reach-noun]").textContent = counts[minutes] === 1 ? "vacature" : "vacatures";
+    }
+    if (!minutes) {
+      hint.textContent = "Alle reistijden. Schuif naar rechts om een maximum te kiezen.";
+      return;
     }
     const next = minutes + 15;
     if (counts[next] === undefined) {
@@ -144,7 +148,8 @@
     const next = rows().findIndex(row => row.id === resume.get("triage"));
     const at = next >= 0 ? next : Number(resume.get("at")) || 0;
     const target = rows()[Math.min(at, rows().length - 1)] || rows()[0];
-    window.addEventListener("pageshow", () => select(rows().indexOf(target)), { once: true });
+    // Wait for native fragment scrolling and focus restoration to finish.
+    window.addEventListener("pageshow", () => requestAnimationFrame(() => select(rows().indexOf(target))), { once: true });
     const message = document.createElement("p");
     message.setAttribute("role", "status");
     message.className = "small";

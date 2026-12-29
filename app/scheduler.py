@@ -69,7 +69,12 @@ def run_due(now: datetime | None = None) -> str | None:
     raw = schedule_times()
     if not raw.strip():
         return None
-    due = due_slot(now, raw, store.meta_get("scheduler_last_fire"))
+    last = store.meta_get("scheduler_last_fire")
+    if not last:
+        # A new installation has no missed runs to catch up on.
+        store.meta_set("scheduler_last_fire", now.isoformat())
+        return None
+    due = due_slot(now, raw, last)
     if due:
         tasks.enqueue("scan", owner=None, dedupe_key="scan")
         store.meta_set("scheduler_last_fire", due)
@@ -85,22 +90,10 @@ def run_digest_due(now: datetime | None = None) -> bool:
     today = local.date().isoformat()
     if not moments or (local.hour, local.minute) < moments[0]:
         return False
-    with store.connect() as con:
-        owners = con.execute(
-            """SELECT u.id FROM users u JOIN profiles p ON p.owner=u.id
-               JOIN user_meta enabled ON enabled.owner=u.id AND enabled.key='digest_enabled'
-               JOIN user_meta address ON address.owner=u.id AND address.key='digest_email'
-               WHERE u.active=1 AND enabled.value='1' AND address.value<>''
-                 AND NOT EXISTS (SELECT 1 FROM user_meta d WHERE d.owner=u.id
-                                 AND d.key='digest_last_date' AND d.value=?)
-                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.dedupe_key='digest:' || u.id
-                                 AND t.status IN ('queued','running'))""",
-            (today,),
-        ).fetchall()
+    owners = store.digest_recipients(today)
     # A worker may finish after selection. The unique queue key and owner-scoped
     # daily marker in send_if_due protect against another send.
-    for row in owners:
-        owner = row["id"]
+    for owner in owners:
         tasks.enqueue("digest", owner=owner, dedupe_key=f"digest:{owner}", active_only=True)
     return bool(owners)
 

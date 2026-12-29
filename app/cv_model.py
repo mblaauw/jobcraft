@@ -15,7 +15,7 @@ import secrets
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import cv_text, profile, store
-from .contracts import CvData, CvPoint, CvRole
+from .contracts import CvData, CvPoint, ProfileRole
 from .util import now_iso
 from .workspace_edits import editing
 
@@ -104,7 +104,7 @@ def profile_digest() -> str:
     return digest(_profile_sections())
 
 
-def _plain_roles(text: str) -> list[CvRole]:
+def _plain_roles(text: str) -> list[ProfileRole]:
     """Free text from a replacement or restore. Never infer employers or dates."""
     roles = []
     for block in text.split("\n\n"):
@@ -159,7 +159,7 @@ def digest(data: dict | None) -> str:
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def role_line(role: CvRole) -> str:
+def role_line(role: ProfileRole) -> str:
     where = ", ".join(part for part in (role.get("organisation"), role.get("place")) if part)
     head = " — ".join(part for part in (role.get("period"), role.get("title")) if part)
     return f"{head} | {where}" if where else head
@@ -203,11 +203,11 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
     store.meta_set(KEY, json.dumps(data, ensure_ascii=False))
 
 
-def find_role(data: CvData | Snapshot, role_id: str) -> CvRole | None:
+def find_role(data: CvData | Snapshot, role_id: str) -> ProfileRole | None:
     return next((role for role in data.get("roles") or [] if role["id"] == role_id), None)
 
 
-def find_point(data: CvData | Snapshot, point_id: str) -> tuple[CvRole, CvPoint] | None:
+def find_point(data: CvData | Snapshot, point_id: str) -> tuple[ProfileRole, CvPoint] | None:
     for role in data.get("roles") or []:
         for point in role["points"]:
             if point["id"] == point_id:

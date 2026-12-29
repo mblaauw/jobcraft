@@ -28,18 +28,15 @@ from . import (
 )
 from .ai_budget import budget_reached
 from .document_content import (
+    STYLE_RULE,
     CriticReview,
     CvContent,
     LetterContent,
     check_points,
-    cv_lines,
-    letter_evidence,
-    letter_length_problem,
-    letter_lines,
-    roles_changed,
     still_doubted,
-    style_problems,
-    unsupported_facts,
+)
+from .document_content import (
+    hard_problems as _hard_problems,
 )
 from .util import now_iso, now_local
 from .workspace_edits import editing
@@ -63,31 +60,10 @@ def _instruction(tone: str, meta: dict) -> str:
         points = "\n".join(f"- {item}" for item in check_points(meta.get("review") or {}))
         return (
             "Verander alleen wat nodig is zodat deze punten niet meer gelden: haal wat niet in de "
-            "gegevens staat weg, of zeg alleen wat er wel staat. Houd de rest en de stem gelijk.\n" + points
+            "gegevens staat weg, of zeg alleen wat er wel staat. Houd de rest en de stem gelijk.\n"
+            + application_plan.source_block(points)
         )
     return TONES[tone]
-
-
-def _lines(kind: str, content: dict) -> list[str]:
-    return cv_lines(content) if kind == "resume" else letter_lines(content)
-
-
-def _hard_problems(kind: str, content: dict, source: str, employer: str = "") -> list[str]:
-    lines = _lines(kind, content)
-    # A vacancy may explain the addressee and company. It cannot substantiate
-    # experience, a previous employer, or a result claimed by the applicant.
-    problems = style_problems(lines)
-    if kind == "resume":
-        problems += unsupported_facts(lines, source)
-    else:
-        problems += letter_evidence(content, source, employer)
-    if kind == "resume":
-        problems += roles_changed(content, source)
-    else:
-        problem = letter_length_problem(content)
-        if problem:
-            problems.append(problem)
-    return problems
 
 
 def _write_prompt(kind: str, job: dict, plan: dict, feedback: str = "", draft: dict | None = None) -> str:
@@ -97,38 +73,43 @@ def _write_prompt(kind: str, job: dict, plan: dict, feedback: str = "", draft: d
         "period, bullets}), education (elk {title, organisation, period}), skills, languages. "
         # The same limits the answer is checked against: unsaid, a long career cost three paid tries.
         "Hoogstens 12 functies, 7 punten per functie, 8 opleidingen en 20 vaardigheden; een period "
-        "is kort, zoals 'mrt 2019 – heden'."
+        "is kort, zoals 'mrt 2019 – heden'. Bij meer functies, punten, opleidingen of vaardigheden "
+        "selecteer je de relevantste en bij gelijke relevantie de recentste. Laat de rest weg. "
+        "Voeg nooit functies samen."
         if kind == "resume"
         else "Geef JSON met: salutation, paragraphs (3 of 4 alinea's)."
     )
     revision = (
         f"\n\n## Je vorige versie\n{json.dumps(draft, ensure_ascii=False)}\n\n"
-        f"## Commentaar van de recruiter, verwerk alles\n{feedback}\n"
-        "Behoud wat goed werkt en vooral de eigen stem. Haal niet-onderbouwde dingen weg in plaats "
-        "van ze te herformuleren, en maak de tekst daarbij niet vlakker of korter dan nodig."
+        f"## Commentaar van de recruiter\n{feedback}"
         if draft
         else ""
     )
-    return (
+    guidance = (
+        "Beoordeel het commentaar aan de hand van de feiten. Behoud de eigen stem en haal "
+        "ongefundeerde beweringen weg.\n" if draft else ""
+    )
+    return application_plan.source_block(
         f"## Vacature\n{job.get('title')} bij {job.get('company') or 'onbekende organisatie'}\n"
         f"{str(job.get('description') or '')[:7000]}\n\n"
         f"## Bronmateriaal over de persoon (de enige toegestane feiten)\n"
         f"{application_plan.person_source(plan)}\n\n"
-        f"## Sollicitatieplan\n{application_plan.writing_brief(plan)}\n\n{rules}{revision}\n\n{shape}"
-    )
+        f"## Sollicitatieplan\n{application_plan.writing_brief(plan)}{revision}"
+    ) + f"{rules}\n\n{STYLE_RULE}\n{guidance}{shape}"
 
 
 def _critic_prompt(kind: str, job: dict, plan: dict, content: dict, hard: list[str]) -> str:
     known = f"\n\nAl automatisch gevonden, neem dit mee: {'; '.join(hard)}" if hard else ""
-    return (
-        f"Dit is een {'cv' if kind == 'resume' else 'motivatiebrief'}.\n\n"
+    return application_plan.source_block(
         f"## Vacature\n{job.get('title')} bij {job.get('company') or 'onbekende organisatie'}\n"
         f"{str(job.get('description') or '')[:6000]}\n\n"
         f"## Toegestane feiten over de persoon\n{application_plan.person_source(plan)}\n\n"
         f"## Toegestane feiten over de werkgever\n"
         f"{json.dumps((plan.get('research') or {}).get('employer_facts') or [], ensure_ascii=False)}\n"
         f"Contactpersoon: {(plan.get('research') or {}).get('contact_person') or 'onbekend'}\n\n"
-        f"## Te beoordelen\n{json.dumps(content, ensure_ascii=False)}{known}\n\n"
+        f"## Te beoordelen\n{json.dumps(content, ensure_ascii=False)}{known}"
+    ) + (
+        f"Dit is een {'cv' if kind == 'resume' else 'motivatiebrief'}.\n{STYLE_RULE}\n"
         "Geef JSON met: score, first_impression (wat een recruiter in zes seconden ziet), strongest, "
         "unsupported, fixes."
     )
@@ -137,14 +118,15 @@ def _critic_prompt(kind: str, job: dict, plan: dict, content: dict, hard: list[s
 def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: None, *, revision: str | None = None) -> tuple[dict, dict]:
     """A draft, a critical read, and one revision when it needs it. Returns content and review."""
     agent, model = ("cv_writer", CvContent) if kind == "resume" else ("letter_writer", LetterContent)
-    call = partial(application_plan.call_json, revision=revision)
     ref = f"job:{job['id']}"
     source = application_plan.person_source(plan)
+    call = partial(application_plan.call_json, revision=revision, expected_profile=application_plan.profile_key(source))
     emit("cv" if kind == "resume" else "letter")
     content = call(mgr, _write_prompt(kind, job, plan), agent=agent, model=model, ref=ref)
-    hard = _hard_problems(kind, content, source, application_plan.employer_source(job, plan))
+    employer = application_plan.employer_source(job, plan)
+    hard = _hard_problems(kind, content, source, employer, final=False)
     if budget_reached():
-        return content, {"score": None, "warnings": hard}
+        return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
     emit("review")
     review = call(
         mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref
@@ -155,7 +137,7 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
         better = call(
             mgr, _write_prompt(kind, job, plan, notes, content), agent=agent, model=model, ref=ref
         )
-        better_hard = _hard_problems(kind, better, source, application_plan.employer_source(job, plan))
+        better_hard = _hard_problems(kind, better, source, employer, final=False)
         if len(better_hard) <= len(hard):
             content, hard = better, better_hard
             review = {"score": None}  # the previous review applied to a different draft
@@ -168,7 +150,7 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
                     model=CriticReview,
                     ref=ref,
                 )
-    return content, {**review, "warnings": hard}
+    return content, {**review, "warnings": _hard_problems(kind, content, source, employer)}
 
 
 # ---------------------------------------------------------------- layout and versions
@@ -253,11 +235,14 @@ def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design:
     return pdf, error, _pages(pdf)
 
 
-OLD_STORY = "Deze versie kan een verwijderd verhaal bevatten. Schrijf eerst een nieuwe tekst vanuit je plan."
+OLD_STORY = "Deze versie kan privégegevens of een verwijderd verhaal bevatten. Schrijf eerst een nieuwe tekst vanuit je plan."
 
 
 def can_rewrite(meta: dict) -> bool:
-    return meta.get("story_revision", "") == (store.meta_get(application_plan.REMOVED_AT) or "")
+    return (
+        meta.get("story_revision", "") == (store.meta_get(application_plan.REMOVED_AT) or "")
+        and meta.get("profile_key") == application_plan.profile_key()
+    )
 
 
 def checked_review(content: dict, review: dict | None) -> dict:
@@ -308,6 +293,7 @@ def save_version(
             "pages": pages,
             "review": checked_review(content, review) if design != OWN_LAYOUT else {},
             "story_revision": store.meta_get(application_plan.REMOVED_AT) or "",
+            "profile_key": application_plan.profile_key(),
             "angle": plan.get("angle"),
             "pdf_error": pdf_error,
             "contact_key": document_contact.key(contact),
@@ -316,6 +302,8 @@ def save_version(
         with editing():
             if generated_at_revision is not None and generated_at_revision != (store.meta_get(application_plan.REMOVED_AT) or ""):
                 raise ValueError(OLD_STORY)
+            if generated_at_revision is not None and meta["profile_key"] != application_plan.profile_key():
+                raise ValueError("Je profiel is intussen gewijzigd. Maak het plan opnieuw.")
             document_id = document_versions.publish(docx_path, pdf, meta)
     return {"id": document_id, "version": version, "meta": meta}
 
@@ -327,11 +315,13 @@ def create(mgr, job: dict, kind: str, emit=lambda stage: None) -> dict:
     if not plan or plan.get("needs_strategy"):
         plan = application_plan.make(mgr, job, emit)
     with docs._generation_lock(tenancy.user_id(), job["id"], kind):
+        profile_key = application_plan.profile_key()
         content, review = write_reviewed(mgr, job, kind, plan, emit, revision=revision)
         if revision != (store.meta_get(application_plan.REMOVED_AT) or ""):
             raise ValueError(OLD_STORY)
         emit("layout")
-        return save_version(job, kind, content, review=review, generated_at_revision=revision)
+        return save_version(job, kind, content, review=review, generated_at_revision=revision,
+                            extra={"profile_key": profile_key})
 
 
 def create_all(mgr, job: dict, kinds: tuple[str, ...], emit=lambda stage: None) -> int | None:
@@ -372,9 +362,12 @@ def retone(mgr, job: dict, kind: str, content: dict, meta: dict, tone: str) -> d
     agent, model = ("cv_writer", CvContent) if kind == "resume" else ("letter_writer", LetterContent)
     if not can_rewrite(meta):
         raise ValueError(OLD_STORY)
-    prompt = _write_prompt(kind, job, plan, _instruction(tone, meta), content)
+    prompt = _write_prompt(kind, job, plan, draft=content) + "\n" + _instruction(tone, meta)
     with docs._generation_lock(tenancy.user_id(), job["id"], kind):
-        better = application_plan.call_json(mgr, prompt, agent=agent, model=model, ref=f"job:{job['id']}", revision=meta.get("story_revision", ""))
+        better = application_plan.call_json(
+            mgr, prompt, agent=agent, model=model, ref=f"job:{job['id']}",
+            revision=meta.get("story_revision", ""), expected_profile=meta["profile_key"],
+        )
         source = application_plan.person_source(plan)
         return save_version(
             job,
@@ -383,5 +376,5 @@ def retone(mgr, job: dict, kind: str, content: dict, meta: dict, tone: str) -> d
             design=None if meta.get("design") == OWN_LAYOUT else meta.get("design"),
             colour=meta.get("colour"),
             review={"score": None, "warnings": _hard_problems(kind, better, source, application_plan.employer_source(job, plan)), "unsupported": still_doubted(meta.get("review") or {}, better)},
-            extra={"tone": tone}, generated_at_revision=meta.get("story_revision", ""),
+            extra={"tone": tone, "profile_key": meta["profile_key"]}, generated_at_revision=meta.get("story_revision", ""),
         )

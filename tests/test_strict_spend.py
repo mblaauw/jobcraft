@@ -126,7 +126,7 @@ def test_a_retry_or_reasoning_fallback_needs_its_own_reservation(failure, monkey
         calls.append(request)
         if failure == "timeout":
             raise httpx.ReadTimeout("timeout")
-        return httpx.Response(failure)
+        return httpx.Response(failure, text="unsupported reasoning_effort")
 
     monkeypatch.setattr("app.llm_client.time.sleep", lambda _: None)
     with pytest.raises(BudgetExceeded):
@@ -331,3 +331,9 @@ def test_conflicting_stream_reports_cannot_release_headroom():
             'data: {"usage":{"cost_usd":"0.01","total_tokens":5}}\n\ndata: [DONE]\n\n')
     list(_client(lambda _: httpx.Response(200, text=data)).stream_complete(MESSAGES))
     assert store.daily_usage_cost() == 0.06 and store.daily_usage_tokens() == 1000
+
+
+def test_utf8_prompt_estimate_reserves_framing_and_minimum_output():
+    edge = "é" * ((1000 - 64 - 256) * 3 // 2)
+    assert ai_budget.answer_room(edge) == 256
+    assert ai_budget.answer_room(edge + "x") == 0

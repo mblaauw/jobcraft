@@ -53,14 +53,15 @@ def profile_home(form, previous: dict) -> tuple[dict, str]:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Vul hele minuten in voor je reisbereik.") from exc
 
-    car = minutes("car_minutes", 180)
+    bike, transit, car = minutes("bike_minutes", 180), minutes("transit_minutes", 240), minutes("car_minutes", 180)
     return {
         "label": label,
         "lat": coords[0] if coords else 0.0,
         "lon": coords[1] if coords else 0.0,
-        "bike_minutes": minutes("bike_minutes", 180),
+        "bike_minutes": bike,
         "bike_kind": "fiets" if form.get("bike_kind", previous["bike_kind"]) == "fiets" else "ebike",
-        "transit_minutes": minutes("transit_minutes", 240),
+        "transit_minutes": transit,
         "car_minutes": car,
         "car_available": car > 0,
+        "unlimited": not (car or bike or transit),
     }, ""

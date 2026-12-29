@@ -8,21 +8,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, store, tenancy
+from . import config, store
 
 
 def reserve(job_id: int, kind: str, minimum: int) -> int:
-    # A failed render consumes its number. The transaction ends before rendering,
-    # so a slow converter cannot hold up edits, other accounts or another writer.
-    key = f"document_sequence:{job_id}:{kind}"
-    with store.connect() as con:
-        row = con.execute(
-            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
-            "ON CONFLICT(owner,key) DO UPDATE SET value="
-            "MAX(CAST(value AS INTEGER)+1,CAST(excluded.value AS INTEGER)) RETURNING value",
-            (tenancy.user_id(), key, minimum),
-        ).fetchone()
-        return int(row["value"])
+    return store.reserve_version(job_id, kind, minimum)
 
 
 @contextmanager

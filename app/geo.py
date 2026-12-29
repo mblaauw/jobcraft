@@ -89,6 +89,7 @@ def _settings_cached(serialized: str) -> dict:
     data = json.loads(serialized)
     car_minutes = int(data.get("car_minutes", 0))
     return {
+        "unlimited": bool(data.get("unlimited")),
         "label": str(data.get("label") or "Nog niet ingesteld"),
         "lat": float(data.get("lat") or 0),
         "lon": float(data.get("lon") or 0),
@@ -151,6 +152,8 @@ def reach_line(settings: dict) -> str:
         )
         if minutes
     ]
+    if settings.get("unlimited"):
+        return "alle reistijden"
     if not parts:
         return "geen manier van reizen gekozen"
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " of " + parts[-1]
@@ -183,6 +186,8 @@ def too_far_sql(settings: dict, column: str = "travel_json", *, projected: bool 
         return f"trip_{key}" if projected else f"json_extract({column},'$.{key}')"
 
     ways = _ways(settings)
+    if settings.get("unlimited"):
+        return "0", []
     reachable = " OR ".join(f"{value(key)} <= ?" for key, _ in ways) or "0"
     sql = (
         f"({value('transit_min')} IS NOT NULL"
@@ -351,7 +356,10 @@ def judge(found: dict, settings: dict) -> dict:
         else:
             label = "reistijd onbekend" if found.get("located") else "locatie onbekend"
         return result | {"label": label}
-    in_range = any(found.get(key) is not None and found[key] <= budget for key, budget in _ways(settings))
+    ways = _ways(settings)
+    in_range = settings.get("unlimited") or any(
+        found.get(key) is not None and found[key] <= budget for key, budget in ways
+    )
     times = f"~{result['bike_min']} min {BIKE_WORDS[kind]} / ~{found['transit_min']} min OV"
     if settings.get("car_minutes", 0) > 0:
         times += f" / ~{found['car_min']} min auto"

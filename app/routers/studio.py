@@ -10,7 +10,6 @@ import subprocess
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from starlette.datastructures import FormData
@@ -31,6 +30,7 @@ from .. import (
 from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..document_content import SAVE_PROBLEM, edited_content
+from ..submitted_form import SubmittedForm
 from ..web import ai_available, templates
 from ..workflows import AI_LIMIT, _doc_status, _document_lock, enqueue_document
 from ..workspace_paths import document_file
@@ -166,6 +166,7 @@ def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None
         {
             "job": job,
             "plan": plan,
+            "strategy_current": application_plan.strategy_current(plan),
             "plan_key": plan_key,
             "tab": tab,
             "versions": versions,
@@ -198,25 +199,24 @@ def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None
 
 
 @router.post("/jobs/{job_id}/sollicitatie/plan")
-async def make_plan(request: Request, job_id: int):
+def make_plan(request: Request, form: SubmittedForm, job_id: int):
     _job(job_id)
     if not profile.profile_exists():
         return RedirectResponse(url="/start", status_code=303)
-    problem = await run_in_threadpool(_enqueue, job_id, "plan", await request.form())
+    problem = _enqueue(job_id, "plan", form)
     return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
 
 
 @router.post("/jobs/{job_id}/sollicitatie/schrijven")
-async def write(request: Request, job_id: int):
+def write(request: Request, form: SubmittedForm, job_id: int):
     """Keep the choices from the plan, then write what was asked for."""
     _job(job_id)
-    form = await request.form()
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
     if document_contact.validation_errors({key: str(form.get(key) or "") for key in document_contact.FIELDS}):
-        return await run_in_threadpool(_studio_page, request, job_id, form)
-    problem = await run_in_threadpool(_enqueue, job_id, kind, form)
+        return _studio_page(request, job_id, form)
+    problem = _enqueue(job_id, kind, form)
     # The wait shows on every tab; once done, the person lands on what was written.
     tab = "plan" if problem else ("brief" if kind == "motivatie" else "cv")
     return RedirectResponse(url=_here(job_id, tab, probleem=problem), status_code=303)
@@ -230,24 +230,23 @@ def _renew(job: dict) -> int:
             meta = rows[0]["meta"]
             document_pipeline.save_version(
                 job, kind, meta["content"], design=meta.get("design"), colour=meta.get("colour"), review=meta.get("review"),
-                extra={"story_revision": meta.get("story_revision", "")},
+                extra={"story_revision": meta.get("story_revision", ""), "profile_key": meta.get("profile_key")},
             )
             renewed += 1
     return renewed
 
 
 @router.post("/jobs/{job_id}/sollicitatie/gegevens")
-async def save_contact(request: Request, job_id: int):
+def save_contact(request: Request, form: SubmittedForm, job_id: int):
     job = _job(job_id)
-    form = await request.form()
     values = {key: str(form.get(key) or "") for key in document_contact.FIELDS}
     if document_contact.validation_errors(values):
-        return await run_in_threadpool(_studio_page, request, job_id, form)
+        return _studio_page(request, job_id, form)
     if problem := application_plan.keep_draft(job_id, form):
         return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
     before = document_contact.for_document()
     document_contact.save(values)
-    renewed = await run_in_threadpool(_renew, job) if document_contact.for_document() != before else 0
+    renewed = _renew(job) if document_contact.for_document() != before else 0
     target = str(form.get("tab") or "")
     return RedirectResponse(
         url=_here(job_id, target if target in ("plan", "cv", "brief") else "", opgeslagen="gegevens-nieuw" if renewed else "gegevens"),
@@ -256,17 +255,16 @@ async def save_contact(request: Request, job_id: int):
 
 
 @router.post("/jobs/{job_id}/sollicitatie/gegevens/vernieuwen")
-async def renew_contact(job_id: int, tab: str = Form("")):
+def renew_contact(job_id: int, tab: str = Form("")):
     """Put the current details on the newest CV and letter, without AI."""
-    renewed = await run_in_threadpool(_renew, _job(job_id))
+    renewed = _renew(_job(job_id))
     target = tab if tab in ("plan", "cv", "brief") else ""
-    return RedirectResponse(url=_here(job_id, target, opgeslagen="gegevens-nieuw" if renewed else ""), status_code=303)
+    return RedirectResponse(url=_here(job_id, target, opgeslagen="gegevens-nieuw" if renewed else "actueel"), status_code=303)
 
 
 @router.post("/jobs/{job_id}/sollicitatie/verhaal/{index}/verwijderen")
-async def remove_story(request: Request, job_id: int, index: int):
+def remove_story(request: Request, form: SubmittedForm, job_id: int, index: int):
     _job(job_id)
-    form = await request.form()
     if problem := application_plan.keep_draft(job_id, form):
         return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
     if not application_plan.remove_story(index, str(form.get("story_key") or "")):
@@ -304,36 +302,34 @@ def restyle(job_id: int, document_id: int, design: str = Form(""), colour: str =
         store.meta_set(document_pipeline.STYLE_KEY, json.dumps({"design": design, "colour": colour}))
     document_pipeline.save_version(
         job, row["kind"], meta["content"], design=design, colour=colour, review=meta.get("review"),
-        extra={"story_revision": meta.get("story_revision", "")},
+        extra={"story_revision": meta.get("story_revision", ""), "profile_key": meta.get("profile_key")},
     )
     _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"])
 
 
 @router.post("/jobs/{job_id}/sollicitatie/documenten/{document_id}/tekst")
-async def save_text(request: Request, job_id: int, document_id: int):
+def save_text(request: Request, form: SubmittedForm, job_id: int, document_id: int):
     job = _job(job_id)
     row, meta = _document(job_id, document_id)
-    form = await request.form()
     try:
         content = edited_content(row["kind"], meta["content"], form)
     except (ValidationError, ValueError):
         return _after(job_id, row["kind"], probleem=SAVE_PROBLEM[row["kind"]])
-    await run_in_threadpool(
-        document_pipeline.save_version,
+    document_pipeline.save_version(
         job,
         row["kind"],
         content,
         design=None if meta.get("design") == document_pipeline.OWN_LAYOUT else meta.get("design"),
         colour=meta.get("colour"),
-        extra={"edited": True, "story_revision": meta.get("story_revision", "")},
+        extra={"edited": True, "profile_key": None, "story_revision": meta.get("story_revision", "")},
     )
     _forget_failure(job_id, row["kind"])
     return _after(job_id, row["kind"], opgeslagen="tekst")
 
 
 @router.post("/jobs/{job_id}/sollicitatie/documenten/{document_id}/toon")
-async def retone(request: Request, job_id: int, document_id: int, tone: str = Form("")):
+def retone(request: Request, form: SubmittedForm, job_id: int, document_id: int, tone: str = Form("")):
     """In the background like all writing, so nobody has to stay on this page."""
     if tone not in (*document_pipeline.TONES, document_pipeline.CHECKED):
         raise HTTPException(status_code=400, detail="unknown tone")
@@ -341,7 +337,7 @@ async def retone(request: Request, job_id: int, document_id: int, tone: str = Fo
     row, meta = _document(job_id, document_id)
     if not document_pipeline.can_rewrite(meta):
         return _after(job_id, row["kind"], probleem=document_pipeline.OLD_STORY)
-    problem = await run_in_threadpool(_enqueue, job_id, f"tone:{tone}:{document_id}", await request.form())
+    problem = _enqueue(job_id, f"tone:{tone}:{document_id}", form)
     return _after(job_id, row["kind"], probleem=problem)
 
 

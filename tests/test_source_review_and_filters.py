@@ -9,7 +9,7 @@ from app import auth, config, sources, store
 from app.adapters.fondsen import _scan_fondsen
 from app.adapters.html_listing import _scan_html_listing
 from app.adapters.jsonld import _scan_sitemap_jsonld
-from tests.test_phases_6_7 import add, titles
+from tests.test_job_filters_and_navigation import add, titles
 
 
 def test_hours_filter_reads_the_words_a_vacancy_uses(client):

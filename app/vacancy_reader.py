@@ -28,6 +28,7 @@ from . import (
 from .ai_budget import budget_reached, display_limits
 from .document_content import _numbers
 from .runtime import get_manager
+from .store.ingestion import parser_cutoff
 
 log = logging.getLogger("jobcraft")
 
@@ -193,7 +194,7 @@ def view(job) -> dict:
         facts = [(label, reading["facts"].get(key)) for key, label in FACT_LABELS if reading["facts"].get(key)]
         summary, must, watch = reading["summary"], reading["must_have"], reading["watch_out"]
     else:
-        plain = vacancy_text.structure(job["description"] or "")
+        plain = vacancy_text.structure(job["description"] or "", legacy=job["id"] <= parser_cutoff())
         sections, facts, summary, must, watch = plain["sections"], plain["facts"], "", [], []
     shown = []
     for section in sections:

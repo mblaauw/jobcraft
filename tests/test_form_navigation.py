@@ -6,7 +6,7 @@ import pytest
 
 from app import insights, profile, runtime, store
 from tests.test_jobs_page import add_job, soup
-from tests.test_phases_3_5 import GAP, FakeManager, _run_insights
+from tests.test_sources_and_applications import GAP, FakeManager, _run_insights
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,10 @@ under `data/` and is git-ignored; never commit `data/`, `seed/`, `.runtime/`,
 
 ## Commands
 
-- Run: `LLM_BASE_URL=... LLM_API_KEY=... APP_USER=owner APP_PASSWORD=dev-local uv run uvicorn app.main:app --port 8080`
+- Local run uses a private `.env.local` copied from `.env.example`. Set a unique
+  `APP_PASSWORD`. With verified limits use `LLM_MAX_CALL_USD`, `LLM_MAX_CALL_TOKENS`
+  and `SYSTEMONE_MAX_CALL_USD` for the providers in use. Empty ceilings keep AI off.
+  Run `uv run uvicorn app.main:app --env-file .env.local --host 127.0.0.1 --port 8080 --no-access-log`
 - Checks: `scripts/check.sh` (ruff, JavaScript syntax, pytest; prints the revision first).
   Pieces: `uv run pytest -q` · `uv run ruff check .` · Container: `docker build -t jobcraft:local .`
 - Quality check after matching changes: `uv run python scripts/matching_quality.py`
@@ -25,8 +28,9 @@ under `data/` and is git-ignored; never commit `data/`, `seed/`, `.runtime/`,
   and `Open vragen` sections are stripped; letters/CVs use only public facts.
 - **Accounts are isolated.** Pass ownership explicitly to background work with
   `tenancy.capture`; never rely on module globals for request identity.
-- **Sources are config, not code.** New sources go in `seeds/sources.yaml` +
-  `data/sources.yaml` with an existing adapter kind; use the `vacaturebron-recon`
+- **Sources are configured in `seeds/sources.yaml`.** Use an existing adapter and
+  raise `revision` to update an existing source. SQLite owns the configuration after
+  the first import of `data/sources.yaml`. Use the `vacaturebron-recon`
   skill and verify content access (not just titles) before enabling.
 - **Documents are immutable versions.** Never overwrite generated CVs/letters.
 - **Container parity:** the app must work in the Docker image; no browser or local
@@ -47,7 +51,8 @@ There is no `review`, `verifier` or `ux-designer` agent.
   requirement and the checks already run; it returns findings only. Up to three
   rounds; a round without findings ends the review.
 - Acceptance → `scripts/check.sh`, run by the primary on the frozen revision
-  (the same gates as CI), plus `scripts/container_smoke.sh` when the image or
+  plus the separate CI browser checks in `scripts/browser_regression.cjs` (see README)
+  and `scripts/container_smoke.sh` when the image or
   its startup path changed. After two failed correction rounds, change
   diagnosis instead of retrying.
 - Cross-family review is optional and manual: a separate session on another

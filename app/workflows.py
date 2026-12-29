@@ -21,6 +21,7 @@ from . import (
     job_verdict,  # noqa: F401  (registers its task)
     matching,
     notifications,
+    paid_work,  # noqa: F401  (registers its tasks)
     profile,
     ranking,
     runtime,
