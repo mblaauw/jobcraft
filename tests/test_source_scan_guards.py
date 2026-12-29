@@ -211,3 +211,41 @@ def test_failed_second_page_or_empty_child_cannot_be_complete(monkeypatch, kind)
     assert entry["capped"]
     with store.connect() as con:
         assert con.execute("SELECT last_status FROM sources WHERE id='test'").fetchone()[0] == "partial"
+
+
+def _status(kind, source, board, monkeypatch):
+    from app.adapters import registry
+
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    store.sync_sources([{"id": "test", "kind": kind}])
+    entry = {"items": 0, "new": 0, "updated": 0}
+    registry()[kind](board, {"id": "test", "kind": kind, "base_url": "https://example.test", **source}, entry, {"new": 0, "updated": 0})
+    return store.list_sources()[0]["last_status"]
+
+
+def _answers(reply):
+    class Board:
+        def get(self, url, **kwargs):
+            text, headers = reply(url)
+            return httpx.Response(200, text=text, headers=headers, request=httpx.Request("GET", url))
+    return Board()
+
+
+@pytest.mark.parametrize(("pages", "shown", "status"), [
+    (2, "=1", "ok"), (1, "=1", "partial"), (2, "none", "partial"), (2, "=", "partial"),  # "=": page 1 repeated
+    (3, "=2", "partial"),  # an empty first page, then vacancies: the empty page was no end
+])
+def test_a_paged_listing_is_complete_only_after_a_page_without_vacancies(pages, shown, status, monkeypatch):
+    board = _answers(lambda url: ('<a href="/vacature/one">One</a>' if shown in url else "leeg", {}))
+    source = {"listing_url": "https://example.test/lijst?p={page}", "link_pattern": "/vacature/", "pages": pages}
+    assert _status("html-listing", source, board, monkeypatch) == status
+
+
+@pytest.mark.parametrize(("total", "status"), [
+    ({"X-WP-Total": "2"}, "ok"), ({"X-WP-Total": "5"}, "partial"), ({}, "partial"), ({"X-WP-Total": "0"}, "partial"),
+])
+def test_a_full_wordpress_page_is_complete_when_the_site_says_that_was_all(total, status, monkeypatch):
+    items = [{"link": f"https://example.test/vacature/{i}", "title": {"rendered": f"Job {i}"}} for i in range(2)]
+    board = _answers(lambda url: (json.dumps(items), total))
+    assert _status("wp-posts", {"path": "/wp-json/wp/v2/posts", "per_page": 2}, board, monkeypatch) == status
+

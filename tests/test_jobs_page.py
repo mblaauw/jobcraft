@@ -589,3 +589,11 @@ def test_a_status_list_starts_from_the_status_index_and_stays_per_account(client
             (tenancy.user_id(), "saved"),
         ))
     assert "job_states_status" in plan
+
+
+def test_document_outcome_sits_in_the_part_the_drawer_swaps(client):
+    job_id = add_job()
+    assert soup(client.get(f"/jobs/{job_id}")).select_one("[data-document-notice][hidden]")
+    store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "both", "error": "Mislukt."}))
+    notice = soup(client.get(f"/jobs/{job_id}")).select_one("[data-document-notice]:not([hidden])")
+    assert "Mislukt." in notice.get_text()
