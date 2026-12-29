@@ -190,8 +190,10 @@ case "$*" in
   "inspect -f"*) echo sha256:running ;;
   "images jobcraft --no-trunc"*) cat "$TAGS" 2>/dev/null || true ;;
   "images jobcraft --format"*) cut -d" " -f1 "$TAGS" 2>/dev/null || true ;;
-  "tag "*) echo "${3#jobcraft:} $2" >> "$TAGS" ;;
+  "tag "*) { grep -v "^${3#jobcraft:} " "$TAGS" 2>/dev/null; echo "${3#jobcraft:} $2"; } > "$TAGS.new"; mv "$TAGS.new" "$TAGS" ;;
   *" build") exit "${BUILD_EXIT:-0}" ;;
+  *" stop") exit "${STOP_EXIT:-0}" ;;
+  "rmi "*) sed -i.bak "/^${2#jobcraft:} /d" "$TAGS" ;;
   *" up -d") exit "${UP_EXIT:-0}" ;;
 esac
 """)
@@ -203,11 +205,17 @@ esac
         calls.write_text("")
         env = {"PATH": f"{tools}:{os.environ['PATH']}", "CALLS": str(calls), "TAGS": str(tmp_path / "tags"),
                "REVISION": "abc123", "FULL_COPY": "1", **settings}
-        code = subprocess.run(["bash", "-se"], input=remote.encode(), cwd=host, env=env, stdout=stdout, stderr=subprocess.PIPE).returncode
-        return code, [line.split("compose.vps.yml ")[-1] for line in calls.read_text().splitlines() if line.startswith("compose ")]
+        done = subprocess.run(["bash", "-se"], input=remote.encode(), cwd=host, env=env, stdout=stdout, stderr=subprocess.PIPE)
+        deploy.said = done.stderr.decode()
+        return done.returncode, [line.split("compose.vps.yml ")[-1] for line in calls.read_text().splitlines() if line.startswith("compose ")]
 
     code, steps = deploy(UP_EXIT="1")  # the new version does not come up
     assert code != 0 and steps[-3:] == ["build", "up -d", "start"] and "stop" in steps
+    assert "deels de nieuwe versie" in deploy.said  # no claim that the old version is back
+    code, steps = deploy(UP_EXIT="1", FULL_COPY="0")  # the same without a full copy: `up -d` took the old one down
+    assert code != 0 and steps[-2:] == ["up -d", "start"]
+    code, steps = deploy(STOP_EXIT="1")  # stopping failed halfway
+    assert code != 0 and steps[-2:] == ["stop", "start"] and "vorige versie draait weer" in deploy.said
     assert len(list(backups.glob("jobcraft-full-*.tgz"))) == 1 and not list(backups.glob("*.part"))
     assert not (host / "REVISION").exists()
 
@@ -216,6 +224,7 @@ esac
     code, steps = deploy(stdout=writer)  # the connection is gone: the first line the script prints fails
     os.close(writer)
     assert code != 0 and steps[-2:] == ["stop", "start"]
+    assert "trap '' HUP PIPE" in remote  # a dropped connection sends these; the handler above must still run
 
     code, steps = deploy(BUILD_EXIT="1", FULL_COPY="0")
     assert code != 0 and "stop" not in steps and "start" not in steps  # the old version never stopped
@@ -224,4 +233,10 @@ esac
     assert code == 0 and "start" not in steps and (host / "REVISION").read_text().startswith("abc123 ")
     # One roll-back name for the image that was running, however many attempts it took.
     assert len((tmp_path / "tags").read_text().splitlines()) == 1
+    # Other images keep their names up to three in all, and the running one is never the one to go.
+    (tmp_path / "tags").write_text("".join(f"rollback-2026010{n}T000000Z sha256:old{n}\n" for n in range(1, 5))
+                                   + "rollback-20250101T000000Z sha256:running\n")
+    assert deploy(FULL_COPY="0")[0] == 0
+    kept = sorted(line.split()[1] for line in (tmp_path / "tags").read_text().splitlines())
+    assert kept == ["sha256:old3", "sha256:old4", "sha256:running"]
 

@@ -20,10 +20,12 @@ cd "$ROOT"
 
 SYNC_DATA="${SYNC_DATA:-0}"
 FULL_COPY="${FULL_COPY:-0}"
-case "$DIR" in ""|/*|*..*|*[!a-zA-Z0-9_./-]*|.|./*|*/.|*/./*|*/) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
+case "$DIR" in ""|/*|*..*|*[!a-zA-Z0-9_./-]*|.|./*|*/.|*/./*) echo "Invalid relative deployment directory" >&2; exit 2 ;; esac
 case "$SYNC_DATA" in 0|1) ;; *) echo "Invalid SYNC_DATA" >&2; exit 2 ;; esac
 case "$FULL_COPY" in 0|1) ;; *) echo "Invalid FULL_COPY" >&2; exit 2 ;; esac
-echo "== deploying $(git log -1 --format='%h %s' | cut -c1-80) =="
+# One commit for everything below, even when the checkout moves while this runs.
+REV="$(git rev-parse HEAD)"
+echo "== deploying $(git log -1 --format='%h %s' "$REV" | cut -c1-80) =="
 
 # Never walk the working tree. In particular ignored recovery copies may sit beside data/.
 umask 077
@@ -33,7 +35,7 @@ trap 'rm -rf "$stage"' EXIT
   # The source tree will be read by the unprivileged user in the image.
   umask 022
   mkdir "$stage/source"
-  git archive HEAD -- .dockerignore Dockerfile compose.yaml pyproject.toml uv.lock \
+  git archive "$REV" -- .dockerignore Dockerfile compose.yaml pyproject.toml uv.lock \
     app docker deploy prompts seeds .opencode/skills | tar -xf - -C "$stage/source"
 )
 if [ "$SYNC_DATA" = "1" ]; then
@@ -52,7 +54,7 @@ echo "== sync committed source =="
 ssh -o BatchMode=yes "$HOST" 'case "$(id -u)" in 0|1000) exit 0 ;; *) echo "Use a deployment account with access to UID 1000 files" >&2; exit 1 ;; esac'
 echo "== check server settings =="
 # The new Compose files against the settings on the host, before anything there changes.
-git archive -o "$stage/settings-check.tar" HEAD -- compose.yaml deploy/compose.vps.yml deploy/preflight.sh
+git archive -o "$stage/settings-check.tar" "$REV" -- compose.yaml deploy/compose.vps.yml deploy/preflight.sh
 ssh -o BatchMode=yes "$HOST" 'new=$(mktemp -d) && tar -xf - -C "$new" && bash "$new/deploy/preflight.sh" "$new" ~/'"$DIR"'; code=$?; rm -rf "$new"; exit $code' < "$stage/settings-check.tar"
 ssh -o BatchMode=yes "$HOST" "mkdir -p ~/$DIR"
 rsync -az --stats "$stage/source/" "$HOST:$DIR/"
@@ -78,7 +80,7 @@ echo "== work in flight? =="
 ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && python3 deploy/inflight.py --data data" || true
 
 echo "== build + restart =="
-ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && FULL_COPY=$FULL_COPY REVISION=$(git rev-parse HEAD) bash -se" <<'REMOTE'
+ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && FULL_COPY=$FULL_COPY REVISION=$REV bash -se" <<'REMOTE'
 set -euo pipefail
 test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
 chmod 600 .env.local
@@ -86,18 +88,22 @@ run_compose() {
   docker compose -f compose.yaml -f deploy/compose.vps.yml "$@" </dev/null
 }
 BUILD_LOG=$(mktemp)
-stopped=0
+down=""  # "stopped": this script stopped the app; "replacing": the new version was being started
 copy=""
 finish() {
   code=$?
   set +e
   rm -f "$BUILD_LOG" ${copy:+"$copy.part"}
-  if [ "$stopped" = 1 ]; then
-    # Never leave the app stopped behind a failed or interrupted deploy.
-    if run_compose start >/dev/null 2>&1; then
-      echo '!! afgebroken: de bestaande containers zijn weer gestart; controleer met docker compose ps' >&2
+  if [ -n "$down" ]; then
+    # Never leave the app stopped behind a failed or interrupted deploy. A killed shell or
+    # a reboot of the host at this point is beyond a handler: check the app afterwards.
+    echo '!! afgebroken: de containers worden weer gestart...' >&2
+    if ! run_compose start >/dev/null 2>&1; then
+      echo '!! de app staat mogelijk UIT. Start hem op de host met: docker compose -f compose.yaml -f deploy/compose.vps.yml up -d' >&2
+    elif [ "$down" = stopped ]; then
+      echo '!! de vorige versie draait weer; controleer met docker compose ps' >&2
     else
-      echo '!! de app staat UIT. Start hem op de host met: docker compose -f compose.yaml -f deploy/compose.vps.yml up -d' >&2
+      echo '!! gestart wat er stond. Dat kan deels de nieuwe versie zijn: controleer met docker compose ps en de logs' >&2
     fi
   fi
   exit "$code"
@@ -105,17 +111,21 @@ finish() {
 trap finish EXIT
 # A lost connection must not end this shell between stopping and starting the app.
 trap '' HUP PIPE
-# Keep the image the app runs now under a second name, once per image, so that failed
-# attempts cannot push the last good one out. `docker tag jobcraft:rollback-<stamp>
-# jobcraft:local` and `up -d` bring that code back; the data stays as it is.
-current=$(run_compose ps -aq app 2>/dev/null | head -1) || current=""
+# Give the image the app runs now a second name with a fresh stamp, so the newest roll-back
+# names are always the images that ran last. `docker tag jobcraft:rollback-<stamp>
+# jobcraft:local` and `up -d` bring that code back; the data stays as it is. Never fatal.
+current=$(run_compose ps -aq app 2>/dev/null) || current=""
 image=""
-[ -z "$current" ] || image=$(docker inspect -f '{{.Image}}' "$current" 2>/dev/null) || image=""
+[ -z "$current" ] || image=$(docker inspect -f '{{.Image}}' "${current%%[[:space:]]*}" 2>/dev/null) || image=""
 if [ -n "$image" ]; then
-  known=$(docker images jobcraft --no-trunc --format '{{.Tag}} {{.ID}}')
-  if ! grep -q "^rollback-.* $image\$" <<<"$known"; then
-    docker tag "$image" "jobcraft:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
-    docker images jobcraft --format '{{.Tag}}' | grep '^rollback-' | sort -r | tail -n +4 | sed 's/^/jobcraft:/' | xargs -r docker rmi >/dev/null || true
+  fresh="rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+  if docker tag "$image" "jobcraft:$fresh"; then
+    known=$(docker images jobcraft --no-trunc --format '{{.Tag}} {{.ID}}') || known=""
+    older=$(awk -v image="$image" -v fresh="$fresh" '$1 ~ /^rollback-/ && $2 == image && $1 != fresh {print "jobcraft:" $1}' <<<"$known")
+    beyond=$(awk -v image="$image" '$1 ~ /^rollback-/ && $2 != image {print $1}' <<<"$known" | sort -r | tail -n +3 | sed 's/^/jobcraft:/')
+    for name in $older $beyond; do docker rmi "$name" >/dev/null 2>&1 || true; done
+  else
+    echo '!! het draaiende image kreeg geen terugvalnaam; de deploy gaat door' >&2
   fi
 fi
 if [ "$FULL_COPY" = 1 ]; then
@@ -125,7 +135,7 @@ if [ "$FULL_COPY" = 1 ]; then
   test -d data && test ! -L data || { echo 'error: data/ is geen gewone map' >&2; exit 1; }
   backups="../$(basename "$PWD")-backups"
   copy="$backups/jobcraft-full-$(date -u +%Y%m%dT%H%M%SZ).tgz"
-  stopped=1
+  down=stopped
   run_compose stop
   (umask 077 && mkdir -p "$backups" && tar -czf "$copy.part" data && mv "$copy.part" "$copy")
   echo "full copy: $copy ($(ls "$backups"/jobcraft-full-*.tgz | wc -l | tr -d ' ') kept; remove old ones yourself)"
@@ -135,8 +145,10 @@ if ! run_compose build > "$BUILD_LOG" 2>&1; then
   exit 1
 fi
 tail -3 "$BUILD_LOG"
+# `up -d` removes the old containers before it starts the new ones.
+down=replacing
 run_compose up -d
-stopped=0
+down=""
 
 # A heartbeat from the previous container can still look fresh. Wait for a new one
 # after Compose returns. The worker writes every 30 seconds into the shared DB.
@@ -159,9 +171,9 @@ for attempt in $(seq 1 60); do
   sleep 2
   if run_compose exec -T app curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null &&
      run_compose exec -T --user app worker python -c "$worker_check" "$started" 2>/dev/null; then
-    echo "health=ok worker=ok"
     # Which commit runs here, written only once it does.
     echo "$REVISION $(date -u +%Y-%m-%dT%H:%M:%SZ)" > REVISION
+    echo "health=ok worker=ok"
     run_compose ps
     exit 0
   fi

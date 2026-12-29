@@ -36,10 +36,11 @@ fi
 
 if [ -n "$container" ] && [ "$address" != "$(setting JOBCRAFT_PROXY_IP)" ]; then
   updated="$(umask 077 && mktemp .env.XXXXXX)"
+  trap 'rm -f "$updated"' EXIT
   grep -v '^JOBCRAFT_PROXY_IP=' .env > "$updated" || [ $? = 1 ]  # 1: no other line; anything else is a failed read
   printf 'JOBCRAFT_PROXY_IP=%s\n' "$address" >> "$updated"
   cp -p .env .env.previous
-  mv "$updated" .env
+  cat "$updated" > .env  # in place: the file keeps its owner and mode
   echo "proxy-adres bijgewerkt in .env (vorige versie: .env.previous)"
 fi
 
