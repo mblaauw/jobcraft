@@ -163,9 +163,10 @@ def test_a_retry_after_header_cannot_crash_or_stall_the_worker(header, monkeypat
     assert waits and max(waits) <= 31
 
 
-def test_an_answer_without_text_is_empty_not_a_client_error():
+@pytest.mark.parametrize("choice", [{"message": {"content": None}}, {"message": None}, {}])
+def test_an_answer_without_text_is_empty_not_a_client_error(choice):
     # Paid and unreadable: the match round sets that vacancy aside rather than buying it every round.
-    empty = {"choices": [{"message": {"content": None}}], "usage": {}}
+    empty = {"choices": [choice], "usage": {}}
     assert _client(lambda request: httpx.Response(200, json=empty)).complete([{"role": "user", "content": "x"}]).text == ""
 
 
@@ -190,8 +191,9 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
     assert len(seen) == 1
 
 
-def test_a_cut_off_answer_is_one_failure_not_three_purchases():
-    cut = {"choices": [{"message": {"content": '{"a": "half'}, "finish_reason": "length"}], "usage": {}}
+@pytest.mark.parametrize("message", [{"content": '{"a": "half'}, None])
+def test_a_cut_off_answer_is_one_failure_not_three_purchases(message):
+    cut = {"choices": [{"message": message, "finish_reason": "length"}], "usage": {}}
     calls = []
     client = _client(lambda request: calls.append(1) or httpx.Response(200, json=cut))
     with pytest.raises(LLMSchemaError, match="paste niet"):
