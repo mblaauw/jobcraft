@@ -251,10 +251,11 @@ class OpenAICompatClient:
                     usage = reservation.settle(payload.get("usage"))
                     try:
                         choice = payload["choices"][0]
-                        text = choice["message"].get("content")
+                        cut_off = choice.get("finish_reason") == "length"
+                        text = (choice.get("message") or {}).get("content")  # a cut-off answer may carry no message
                     except (KeyError, IndexError, TypeError, AttributeError):
                         raise LLMError("LLM response has no choices") from None
-                    if choice.get("finish_reason") == "length":
+                    if cut_off:
                         # Half an answer: asking again would buy the same half twice more.
                         raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
                     if not isinstance(text, str | None):

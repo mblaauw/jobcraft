@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from app import docs, llm, matching, profile, ranking, sources, store, systemone, tenancy
 
 
@@ -309,8 +311,9 @@ def test_interview_turn_includes_user_message_and_streams_tokens():
     assert done["assistant"]["text"] == "Nog hallo"
 
 
-def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch):
-    from app.llm_client import LLMError
+@pytest.mark.parametrize("unreadable", ["{}", "cut off"])
+def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch, unreadable):
+    from app.llm_client import LLMError, LLMSchemaError
 
     job_id = add_job(1, "Amsterdam", "2026-10-01T10:00:00")
     monkeypatch.setattr(systemone, "enabled", lambda: False)
@@ -318,7 +321,8 @@ def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch):
         matching.ranking, "escalation_candidates", lambda *args, **kwargs: [store.get_job(job_id)]
     )
     monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
-    outcomes = iter([LLMError("429"), LLMError("invalid response"), ValueError(), "{}"])
+    last = LLMSchemaError("paste niet") if unreadable == "cut off" else unreadable
+    outcomes = iter([LLMError("429"), LLMError("invalid response"), ValueError(), last])
 
     class Fake:
         def generate(self, *args, **kwargs):
