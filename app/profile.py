@@ -198,6 +198,13 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
 
 
 @editing()
+def add_private(text: str, note: str = "snelle start") -> None:
+    """Add to the private section; `merge_sections` alone would replace what is already there."""
+    own = next((item["text"] for item in split_sections(read_profile()) if item["heading"] == "Privé"), "")
+    merge_sections({"Privé": "\n\n".join(filter(None, (own, text)))}, note=note)
+
+
+@editing()
 def append_answer(question: str, answer: str) -> None:
     """Deterministically record one interview exchange in the answer log."""
     ensure_dirs()

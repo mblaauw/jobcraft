@@ -91,8 +91,18 @@ def _mark_visibility(sections: list[dict]) -> None:
 
 def public_answer(text: str) -> str:
     """Project each answer before adding a prompt label or flattening Markdown."""
-    safe = _PRIVATE.split(unicodedata.normalize("NFC", text), maxsplit=1)[0]
-    return " ".join(public_excerpt(safe.rstrip(" #*"), 2000).split())
+    safe, *cut = _PRIVATE.split(unicodedata.normalize("NFC", text), maxsplit=1)
+    # Only a cut leaves loose heading marks behind; an answer that ends in "C#" keeps them.
+    return " ".join(public_excerpt(safe.rstrip(" #*") if cut else safe, 2000).split())
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[#*]+", " ", text).split())
+
+
+def left_out(text: str) -> bool:
+    """Whether `public_answer` drops part of what was typed, so the caller can keep that elsewhere."""
+    return _plain(public_answer(text)) != _plain(unicodedata.normalize("NFC", text))
 
 
 _SUBHEADING = re.compile(r"^(#{3,6})\s+(.*)$")
