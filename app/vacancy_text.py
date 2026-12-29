@@ -80,6 +80,17 @@ FACT_PATTERNS = (
     ("Contract", re.compile(r"\b(?:vaste aanstelling|vast contract|onbepaalde tijd|bepaalde tijd|tijdelijke? (?:aanstelling|contract)|uitzicht op vast|zicht op vast|detachering|interim|stage|freelance|fixed[- ]term|permanent)\b", re.I)),
     ("Reageer voor", re.compile(rf"(?:sluitingsdatum|(?:solliciteer|solliciteren) (?:voor|vóór|uiterlijk)|reageer (?:voor|vóór|uiterlijk)|reageren (?:kan )?(?:tot|voor)|deadline|closing date|apply before)\W{{0,4}}(?:op\s+)?({_DATE})", re.I)),
 )
+_LEVEL = re.compile(
+    r"\b(?:WO|HBO|MBO|Master(?:'s)?|Bachelor|PhD|universitair|academisch)\b"
+    r"(?:\s*/\s*(?:wo|hbo|mbo)\b)?(?:[- ](?:werk- en )?(?:denk)?niveau)?(?:[- ]?[1-4]\b)?",
+    re.I,
+)
+_CLOSING = re.compile(
+    rf"\b(?:sluitingsdatum|uiterste reactiedatum|deadline|closing date|apply (?:before|by)|"
+    rf"(?:solliciteer|solliciteren|reageer|reageren)\s+(?:kan\s+)?"
+    rf"(?:tot(?: en met)?|t/m|voor|vóór|uiterlijk))\W{{0,4}}(?:is\s+)?(?:op\s+)?"
+    rf"(\d{{4}}-\d{{2}}-\d{{2}}|{_DATE})", re.I,
+)
 _IMPORTANT = re.compile(
     r"\b(?:minimaal \d+|tenminste|ten minste|vereist|verplicht|noodzakelijk|moet|must|required|essential|"
     r"VOG|rijbewijs|screening|diploma|afgeronde|hbo|wbo|wo|mbo|\d+\s+jaar)\b",
@@ -154,7 +165,7 @@ def _is_heading(match: re.Match, text: str) -> bool:
     return len(phrase.split()) >= 3 or phrase.lower() in _STRONG_SHORT
 
 
-def structure(description: str) -> dict:
+def structure(description: str, *, legacy: bool = False) -> dict:
     """{sections: [{kind, title, paragraphs, items}], facts: [(label, value)]}"""
     text = _NOISE_TAIL.sub("", _clean(description))
     found = [match for match in _SPLIT.finditer(text) if _is_heading(match, text)]
@@ -181,7 +192,7 @@ def structure(description: str) -> dict:
     elif other.strip():
         paragraphs, items, order = _chunks(other)
         sections.append({"kind": "other", "title": KIND_TITLES["other"], "paragraphs": paragraphs, "items": items, "order": order})
-    return {"sections": sections, "facts": facts_of(text)}
+    return {"sections": sections, "facts": facts_of(text, legacy=legacy)}
 
 
 def blocks(order: list[str], paragraphs: list, items: list) -> list[dict]:
@@ -223,19 +234,21 @@ def _salary_text(value: str) -> str:
     return f"{low} – {high if high.startswith('€') else '€ ' + high}"
 
 
-def facts_of(text: str) -> list[tuple[str, str]]:
+def facts_of(text: str, *, legacy: bool = False) -> list[tuple[str, str]]:
     facts = []
     for label, pattern in FACT_PATTERNS:
-        matches = list(pattern.finditer(text))
+        if not legacy:
+            pattern = {"Niveau": _LEVEL, "Reageer voor": _CLOSING}.get(label, pattern)
         if label == "Uren":
-            match = wishes.working_hours(text)
+            match = wishes.working_hours(text, extended=not legacy)
         elif label == "Salaris":
             # A salary in euros says more than the scale it may mention first, and a training
             # budget or bonus is no salary at all.
+            matches = list(pattern.finditer(text))
             pay = [item for item in matches if wishes.is_pay_context(text, item.start(), item.end())]
             match = next((item for item in pay if "€" in item.group(0)), pay[0] if pay else None)
         else:
-            match = matches[0] if matches else None
+            match = pattern.search(text)
         if match:
             value = " ".join((match.group(1) if label == "Reageer voor" else match.group(0)).split())
             if label == "Salaris":
@@ -246,9 +259,10 @@ def facts_of(text: str) -> list[tuple[str, str]]:
     return facts
 
 
-def apply_by(text: str) -> str:
+def apply_by(text: str, *, legacy: bool = False) -> str:
     """Only the closing date, for a board of many vacancies."""
-    match = next(pattern for label, pattern in FACT_PATTERNS if label == "Reageer voor").search(text)
+    pattern = next(pattern for label, pattern in FACT_PATTERNS if label == "Reageer voor") if legacy else _CLOSING
+    match = pattern.search(text)
     return " ".join(match.group(1).split()).rstrip(",-.") if match else ""
 
 

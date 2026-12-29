@@ -4,7 +4,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from app import sources
+from app import adapters, sources
 
 SAMPLE_FEED_ITEM = """<source><items><item>
 <unique_id>67230</unique_id>
@@ -57,23 +57,7 @@ def test_defensie_details_extracts_body_and_location():
 
 
 def test_configured_sources_use_known_adapters():
-    known = {
-        "wp-posts",
-        "wp-job-listings",
-        "html-fondsen",
-        "html-listing",
-        "sitemap-jsonld",
-        "rss",
-        "exenzo-json",
-        "defensie-cms",
-        "hn-resource",
-        "local-json",
-        "ats-registry",
-        "getro-html",
-        "eures-json",
-        "manual",
-        "browser-import",
-    }
+    known = adapters.registry()
     sources_list = sources.load_sources()
     assert sources_list, "no sources configured"
     for source in sources_list:
@@ -189,7 +173,7 @@ def test_sitemap_addresses_in_cdata_are_read_and_a_foreign_office_in_dutch_is_le
     from app.adapters.jsonld import _locs
 
     xml = "<loc> https://h.test/a?x=1&amp;y=2 </loc><loc><![CDATA[https://h.test/b]]></loc>"
-    assert _locs(xml) == ["https://h.test/a?x=1&amp;y=2", "https://h.test/b"]  # stored addresses stay as they were
+    assert _locs(xml) == ["https://h.test/a?x=1&y=2", "https://h.test/b"]
     assert not any(dutch_office(office) for office in ("Zurich, Zwitserland", "Halle, Duitsland"))
     assert dutch_office("Halle, Nederland") and dutch_office("Utrecht") and dutch_office("America, Limburg")
 

@@ -2,7 +2,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 
-from . import store
+from .. import store
 
 INTERRUPTED = "Onderbroken door een herstart."
 

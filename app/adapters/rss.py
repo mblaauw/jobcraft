@@ -5,7 +5,8 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from .. import store
-from .common import _tally, make_job, strip_html
+from ..store.ingestion import legacy_extraction
+from .common import _tally, finish_scan, make_job, strip_html
 
 
 def _scan_rss(client, source, entry, summary, limit_per_source=None) -> None:
@@ -30,10 +31,12 @@ def _scan_rss(client, source, entry, summary, limit_per_source=None) -> None:
         link = ""
         if link_element is not None:
             link = (link_element.text or "").strip() or link_element.get("href", "")
-        description = strip_html(child_text(("description", "summary", "content")))
         posted_at = child_text(("pubDate", "published", "updated"))
         if not title or not link:
             continue
+        legacy = legacy_extraction(link)
+        encoded = "" if legacy else child_text(("encoded",))
+        description = strip_html(encoded or child_text(("description", "summary", "content")), legacy=legacy)
         _, created = store.upsert_job(
             make_job(
                 source["id"],
@@ -44,7 +47,7 @@ def _scan_rss(client, source, entry, summary, limit_per_source=None) -> None:
             )
         )
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(items) > limit)
 
 
 scan = _scan_rss

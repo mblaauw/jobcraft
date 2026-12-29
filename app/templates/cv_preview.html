@@ -19,7 +19,7 @@
   <p class="small">Je controleert de indeling nog voordat je cv wordt opgeslagen. Na het opslaan kan de AI ook tips geven.</p>
   <div class="btn-row">
     {% if ai_available() %}<button class="button primary" name="actie" value="delen">Stuur naar de AI</button>
-    {% else %}<p>AI is niet ingesteld, dus je cv kan nu niet worden ingelezen. <a href="/profile?tab=notities">Bewerk je profiel zelf</a>.</p>{% endif %}
+    {% else %}<p>AI is nu niet beschikbaar, dus je cv kan nu niet worden ingelezen. <a href="/profile?tab=notities">Bewerk je profiel zelf</a>.</p>{% endif %}
     <button class="button" name="actie" value="annuleren">{{ 'Annuleren' if ai_available() else 'Terug naar je profiel' }}</button>
   </div>
 </form>

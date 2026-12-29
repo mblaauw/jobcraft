@@ -40,9 +40,18 @@
 </section>
 {% endif %}
 
+{% if reset_link %}
+<section class="panel" aria-labelledby="reset-link-title">
+  <h2 id="reset-link-title">Herstellink voor {{ created_username }}</h2>
+  <p>Geef de link persoonlijk door. Hij werkt één keer binnen een uur. Daarna kun je een nieuwe link maken.</p>
+  <div class="one-time" id="reset-value"><pre class="doc" tabindex="0">{{ reset_link }}</pre></div>
+  <button class="button" type="button" data-copy="#reset-value" hidden>Kopiëren</button>
+</section>
+{% endif %}
+
 {% if invite_link %}
 <section class="panel" aria-labelledby="invite-link-title">
-  <h2 id="invite-link-title">Uitnodiging</h2>
+  <h2 id="invite-link-title">Uitnodiging {{ invite_ref }}</h2>
   <p class="small">Stuur deze link naar één persoon. Die kiest zelf een gebruikersnaam en wachtwoord. De link werkt één keer, 7 dagen lang, en is hierna niet meer op te vragen.</p>
   <div class="one-time" id="invite-value"><pre class="doc" tabindex="0">{{ invite_link }}</pre></div>
 </section>
@@ -66,7 +75,7 @@
             <details class="row-menu" data-menu>
               <summary class="button small" aria-label="Acties voor {{ user.display_name }}">Acties{{ ui.icon('chevron-down', 'chev') }}</summary>
               <div class="row-menu-pop">
-                <form method="post" action="/users/{{ user.id }}/reset-password">{{ csrf_input(request) }}<button type="submit">Nieuw wachtwoord</button></form>
+                {% if user.active and not self %}<form method="post" action="/users/{{ user.id }}/reset-password">{{ csrf_input(request) }}<button type="submit">Nieuw wachtwoord</button></form>{% endif %}
                 {% if user.sessions and not self %}<form method="post" action="/users/{{ user.id }}/uitloggen">{{ csrf_input(request) }}<button type="submit">Overal uitloggen</button></form>{% endif %}
                 {% if user.active %}
                   {% if self %}
@@ -92,6 +101,17 @@
 <section class="panel" id="nieuw" aria-labelledby="new-title">
   <h2 id="new-title">Account toevoegen</h2>
   <form method="post" action="/users/uitnodiging" class="btn-row">{{ csrf_input(request) }}<button class="button" type="submit">Maak een uitnodigingslink</button><span class="small subtle">Makkelijkst: de ander kiest zelf een wachtwoord. Altijd een gewone gebruiker.</span></form>
+  {% if pending_invites %}
+  <h3>Openstaande uitnodigingen</h3>
+  {% for invite in pending_invites %}
+  <form method="post" action="/users/uitnodiging/intrekken" class="btn-row">
+    {{ csrf_input(request) }}
+    <input type="hidden" name="reference" value="{{ invite.reference }}">
+    <span>Uitnodiging <code>{{ invite.reference[:8] }}</code> · geldig tot {{ invite.expires }}</span>
+    <button class="button small danger" type="submit">Intrekken<span class="visually-hidden"> {{ invite.reference[:8] }}</span></button>
+  </form>
+  {% endfor %}
+  {% endif %}
   <h3>Of maak het account zelf aan</h3>
   <form method="post" action="/users" class="form-grid users-form">
     {{ csrf_input(request) }}

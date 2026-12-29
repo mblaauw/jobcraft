@@ -3,6 +3,9 @@
 {% set n = (signals.get('noul') if signals else none) or {} %}
 <section class="panel job-assessment" id="detail-assessment" data-assessment-job="{{ job.id }}" data-detail-section="assessment" aria-labelledby="detail-assessment-title"{% if verdict.pending %} data-swap{% endif %}>
     <h2 id="detail-assessment-title">Waarom dit (niet) past</h2>
+    {% if signals and job["match_score"] is none %}
+      <p class="small">Snelle beoordeling · Je matchscore is voorlopig.</p>
+    {% endif %}
     {% if job['vote'] %}<p class="small">Je stem bepaalt mede de volgorde. {% if job['vote'] > 0 %}Je positieve stem tilt de score naar minstens 80.{% else %}Je negatieve stem begrenst de score op 10.{% endif %}</p>{% endif %}
     {% if job["match_score"] is not none and reason %}
       {% if reason.why %}<p class="verdict-why">{{ reason.why }}</p>{% endif %}
@@ -21,7 +24,7 @@
         <span class="wait-text"><strong>We beoordelen deze vacature voor je</strong><span data-swap-wait>Dat duurt meestal tien tot dertig seconden. <span class="wait-elapsed" aria-hidden="true" data-elapsed="{{ verdict.since }}"></span></span><span data-swap-wait>De uitleg verschijnt hier vanzelf.</span><span data-swap-slow hidden>Dit duurt langer dan normaal. Open de vacature straks opnieuw om de voortgang te bekijken.</span></span>
       </div>
     {% elif not ai_available() and not signals %}
-      <p class="muted">AI is niet ingesteld. De rangschikking gebruikt je voorkeuren en stemmen. <a id="assessment-jump" href="#detail-text-title">Vergelijk zelf de vacature met je wensen.</a></p>
+      <p class="muted">AI is nu niet beschikbaar. De rangschikking gebruikt je voorkeuren en stemmen. <a id="assessment-jump" href="#detail-text-title">Vergelijk zelf de vacature met je wensen.</a></p>
     {% elif verdict.failed and route and route.outcome in ('wait', 'escalate') %}
       <p class="banner warn" role="alert">Het beoordelen lukte deze keer niet.{% if verdict_limited %} Je daglimiet voor AI is bereikt.{% elif not ai_available() %} De AI-dienst is niet beschikbaar.{% endif %}</p>
       {% if can_retry %}
@@ -45,19 +48,19 @@
       {% endif %}
     {% elif route and route.outcome == 'act' %}
       {% if route.code == 'sure' and grade %}
-      <p class="verdict-why">Volgens de snelle beoordeling past dit <strong>{{ grade }}</strong> bij je.{% if signals.get('grade_confidence') is not none %} Gewicht voor dit oordeel: {{ "%.0f" | format(signals.grade_confidence * 100) }}%.{% endif %} Een uitgebreide uitleg is daarom niet gemaakt.</p>
+      <p class="verdict-why">Volgens de snelle beoordeling past dit <strong>{{ grade }}</strong> bij je. Er is geen uitgebreide uitleg beschikbaar.</p>
       {% else %}
       <p class="verdict-why">{% if grade %}Volgens de snelle beoordeling past dit <strong>{{ grade }}</strong> bij je. {% endif %}Deze vacature staat laag in je lijst, dus een uitgebreide beoordeling is niet gemaakt.</p>
       {% endif %}
       {% if can_deepen %}
       <form method="post" action="/jobs/{{ job['id'] }}/oordeel/dieper" data-pending-form>{% include '_csrf.html' %}<button id="detail-deeper" class="button small" type="submit">{{ ui.icon('message-circle') }}Beoordeel dieper</button></form>
       {% elif not ai_available() %}
-      <p class="muted small">AI is niet ingesteld. Je kunt zelf de vacaturetekst vergelijken met je wensen.</p>
+      <p class="muted small">AI is nu niet beschikbaar. Je kunt zelf de vacaturetekst vergelijken met je wensen.</p>
       {% else %}
       <p class="muted small">{% if verdict_limited %}Je daglimiet voor AI is bereikt. Morgen kan het weer.{% else %}Een uitgebreide beoordeling kan nu niet worden gemaakt.{% endif %}</p>
       {% endif %}
     {% elif not ai_available() %}
-      <p class="muted">AI is niet ingesteld. Je hebt alleen een snelle beoordeling.</p>
+      <p class="muted">AI is nu niet beschikbaar. Je hebt alleen een snelle beoordeling.</p>
     {% elif signals %}
       <p class="muted">Deze vacature heeft alleen een snelle eerste beoordeling. {% if verdict_limited %}Je daglimiet voor AI is bereikt; morgen kan er een uitgebreide uitleg komen.{% else %}Een uitgebreide uitleg kan nu niet worden gemaakt.{% endif %}</p>
     {% else %}
@@ -76,19 +79,6 @@
         {% elif p is not none and no and p <= 0.25 %}<li class="chip chip-warn">{{ no }}</li>{% endif %}
       {% endfor %}
     </ul>
-    {% endif %}
-    {% if signals or (reason and reason.rule_notes) %}
-    <details class="disclosure">
-      <summary><span class="small">Technische details</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
-      <dl class="stats small">
-        {% if job["match_score"] is not none %}<div><dt>Uitgebreide beoordeling</dt><dd>{{ "%.0f" | format(job["match_score"]) }}/100</dd></div>{% endif %}
-        {% if job["rank_score"] is not none %}<div><dt>Rangschikking</dt><dd>{{ "%.0f" | format(job["rank_score"]) }}/100</dd></div>{% endif %}
-        {% if signals %}<div><dt>Snelle beoordeling</dt><dd>{% if signals.get('fit') is not none %}{{ signals.get('fit') }}/100{% else %}—{% endif %}</dd></div><div><dt>Gewicht voor de positieve of negatieve kant samen</dt><dd>{% if signals.get('confidence') is not none %}{{ "%.0f" | format(signals.get('confidence') * 100) }}%{% else %}—{% endif %}</dd></div><div><dt>Categorie</dt><dd>{{ signals.get('category') or "—" }}</dd></div>{% endif %}
-        <div><dt>Bron</dt><dd>{{ job["source_id"] }}</dd></div>
-        <div><dt>Eerst gezien</dt><dd>{{ ui.nl_date(job["first_seen"]) }}</dd></div>
-      </dl>
-      {% if reason and reason.rule_notes %}<p class="small muted">Regels: {{ reason.rule_notes | join(", ") }}</p>{% endif %}
-    </details>
     {% endif %}
   </section>
 {% if standalone %}

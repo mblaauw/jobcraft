@@ -31,6 +31,7 @@ def split_sections(markdown: str) -> list[dict]:
             lines.append(line)
     if heading or any(part.strip() for part in lines):
         sections.append({"heading": heading, "text": "\n".join(lines).strip(), "level": level})
+    _mark_visibility(sections)
     return sections
 
 
@@ -47,33 +48,76 @@ def join_sections(sections: list[dict]) -> str:
     )
 
 
+ANSWERS_HEADING = "Uit het gesprek"
+
+# One vocabulary for headings, plain-text CV labels and historical flattened answers.
+_PRIVATE = re.compile(
+    r"(?<![a-z])(?:priv[ée](?!kliniek)|(?:open[^a-z]+vragen|persoonsgegevens|persoonlijke[^a-z]+gegevens|"
+    r"contactgegevens|geboorte(?:datum|plaats)|woonadres|adres|postcode)(?![a-z]))", re.IGNORECASE,
+)
+
+
 def is_hidden_heading(heading: str) -> bool:
-    """Privé and Open vragen, however they were typed: "Prive", "privé:", "Open Vragen"."""
+    """Treat a private label in any flattened Word table cell as applying to the row."""
     plain = unicodedata.normalize("NFKD", heading or "").encode("ascii", "ignore").decode().casefold()
-    # CV extraction flattens Word table cells to one line separated by pipes.
-    # Treat a privacy label in any column as applying to the entire row.
-    for cell in plain.split("|"):
-        label = " ".join(re.sub(r"[^a-z]+", " ", cell).split())
-        if label.startswith(("prive", "open vragen")):
-            return True
-    return False
+    return any(_PRIVATE.match(re.sub(r"^[^a-z]+", "", cell)) for cell in plain.split("|"))
+
+
+# An unrecognised sibling ("Schulden", for example) does not end a private block.
+_PUBLIC = {
+    "gewenste functies", "uit het gesprek", "aanvullend", "energie en ritme", "afknappers",
+    "kern", "verder", "profiel", "over mij", "samenvatting", "werk", "werkervaring", "ervaring",
+    "opleiding", "opleidingen", "vaardigheden", "competenties", "talen", "cursussen", "certificaten",
+    "interesses", "projecten", "zoekprofiel", "werkvoorkeuren", "vrijwilligerswerk", "motivatie",
+}
+
+
+def _public_heading(name: str) -> bool:
+    return name.strip(" :#*").casefold() in _PUBLIC
+
+
+def _mark_visibility(sections: list[dict]) -> None:
+    """Keep ambiguous siblings private, including during local edits and restoration."""
+    hidden = 0
+    for part in sections:
+        if is_hidden_heading(part["heading"]):
+            hidden = min(hidden or 6, part["level"])
+        elif hidden and part["level"] <= hidden and _public_heading(part["heading"]):
+            hidden = 0
+        part["private"] = bool(hidden)
+        if not hidden and any(not _SUBHEADING.match(line) and is_hidden_heading(line) for line in part["text"].splitlines()):
+            hidden = part["level"]
+
+
+def public_answer(text: str) -> str:
+    """Project each answer before adding a prompt label or flattening Markdown."""
+    safe = _PRIVATE.split(unicodedata.normalize("NFC", text), maxsplit=1)[0]
+    return " ".join(public_excerpt(safe.rstrip(" #*"), 2000).split())
 
 
 _SUBHEADING = re.compile(r"^(#{3,6})\s+(.*)$")
 
 
-def partition_body(body: str) -> tuple[str, str]:
+def partition_body(body: str, *, conversation: bool = False) -> tuple[str, str]:
     """Project public text and retain the excluded lines locally for consolidation."""
     kept, private = [], []
     hidden_level = 0
-    for line in body.splitlines():
+    for line in unicodedata.normalize("NFC", body).splitlines():
         found = _SUBHEADING.match(line)
+        if hidden_level == 1 and _public_heading(line):
+            hidden_level = 0  # Plain-text CV exports often lose the Markdown markers.
         if not found and not hidden_level and is_hidden_heading(line):
             hidden_level = 1  # A flattened label hides the rest of the section.
-        if found and hidden_level and len(found.group(1)) <= hidden_level:
+        if found and hidden_level and len(found.group(1)) <= hidden_level and _public_heading(found.group(2)):
             hidden_level = 0
         if found and not hidden_level and is_hidden_heading(found.group(2)):
             hidden_level = len(found.group(1))
+        if not hidden_level and (conversation or line.startswith("**Antwoord:**") or "##" in line):
+            marker = _PRIVATE.search(line)
+            if marker:
+                kept.append(line[:marker.start()])
+                line = line[marker.start():]
+                hidden_level = 1
         (private if hidden_level else kept).append(line)
     return "\n".join(kept).strip(), "\n".join(private).strip()
 
@@ -99,9 +143,9 @@ def public_excerpt(markdown: str, max_chars: int = 6000, skip: tuple[str, ...] =
     chunks: list[str] = []
     for section in split_sections(markdown):
         heading = section["heading"]
-        if is_hidden_heading(heading) or heading in skip:
+        if section["private"] or heading in skip:
             continue
-        body, _ = partition_body(section["text"])
+        body, _ = partition_body(section["text"], conversation=heading.casefold() == ANSWERS_HEADING.casefold())
         if not body and not heading:
             continue
         chunks.append(f"## {heading}\n{body}".rstrip() if heading else body)

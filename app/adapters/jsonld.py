@@ -5,16 +5,18 @@ import json
 import re
 import time
 from html import unescape
+from urllib.parse import urldefrag, urljoin
 
 import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from ..store.ingestion import sitemap_offset
+from ..store.ingestion import legacy_extraction, sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
     best_description,
+    finish_scan,
     make_job,
     page_text,
     safe_detail_get,
@@ -22,16 +24,30 @@ from .common import (
 )
 
 
-def jsonld_jobs(raw_html: str) -> list[dict]:
+def _decode_fields(node: dict) -> dict:
+    """Decode entities after JSON parsing. HTML descriptions go to BeautifulSoup."""
+    for key, value in node.items():
+        if isinstance(value, str) and key != "description":
+            node[key] = unescape(value)
+    return node
+
+
+def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[dict]:
     """All schema.org JobPosting objects on a page (handles @graph and arrays)."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(unescape(block))
+            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields)
         except ValueError:
-            continue
+            if legacy:
+                continue
+            # Some sites entity-encode even JSON field delimiters.
+            try:
+                node = json.loads(unescape(block))
+            except ValueError:
+                continue
         stack = [node]
         while stack:
             current = stack.pop()
@@ -40,9 +56,28 @@ def jsonld_jobs(raw_html: str) -> list[dict]:
                 types = types if isinstance(types, list) else [types]
                 if "JobPosting" in [t for t in types if isinstance(t, str)]:
                     found.append(current)
-                stack.extend(current.values())
+                children = list(current.values())
+                stack.extend(children if legacy else reversed(children))
             elif isinstance(current, list):
-                stack.extend(current)
+                stack.extend(current if legacy else reversed(current))
+    if not legacy and url and len(found) > 1:
+        # Keep document order as the fallback. A direct page match outranks related jobs.
+        def matches_page(item: dict) -> bool:
+            for field in ("url", "mainEntityOfPage", "@id"):
+                address = item.get(field)
+                if isinstance(address, dict):
+                    address = address.get("@id") or address.get("url")
+                if not isinstance(address, str) or not address or address.startswith("#"):
+                    continue
+                try:
+                    candidate = urldefrag(urljoin(url, address)).url
+                except ValueError:
+                    continue
+                if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
+                    return True
+            return False
+
+        found.sort(key=matches_page, reverse=True)
     return found
 
 
@@ -55,9 +90,16 @@ def jsonld_company(data: dict) -> str:
 
 
 
-def jsonld_location(data: dict) -> tuple[str, float | None, float | None]:
+def jsonld_location(data: dict, *, legacy: bool = False) -> tuple[str, float | None, float | None]:
     location = data.get("jobLocation")
     if isinstance(location, list):
+        if not legacy:
+            places = [jsonld_location({"jobLocation": item}) for item in location if isinstance(item, dict)]
+            labels = list(dict.fromkeys(label for label, _, _ in places if label))
+            if len(labels) > 1:
+                return ", ".join(labels), None, None
+            if labels:
+                return next(place for place in places if place[0])
         location = location[0] if location else {}
     if not isinstance(location, dict):
         return "", None, None
@@ -69,6 +111,8 @@ def jsonld_location(data: dict) -> tuple[str, float | None, float | None]:
     label = ", ".join(
         str(part) for part in (address.get("addressLocality"), address.get("addressRegion")) if part
     )
+    if not legacy and address.get("addressLocality"):
+        label = str(address["addressLocality"])
     geo = location.get("geo") or {}
     lat = lon = None
     if isinstance(geo, dict):
@@ -81,7 +125,7 @@ def jsonld_location(data: dict) -> tuple[str, float | None, float | None]:
 
 
 
-def html_posting(raw_html: str, source: dict) -> dict | None:
+def html_posting(raw_html: str, source: dict, *, legacy: bool = False) -> dict | None:
     """A page without JobPosting: h1 as title, the page text, and place or employer from the
     <title> when the source's `title_pattern` has named groups `place` and `company`."""
     soup = BeautifulSoup(raw_html, "html.parser")
@@ -96,34 +140,44 @@ def html_posting(raw_html: str, source: dict) -> dict | None:
         "title": title,
         "company": (found.get("company") or "").strip() or source.get("default_company", ""),
         "location": (found.get("place") or "").strip(),
-        "description": page_text(raw_html),
+        "description": page_text(raw_html, legacy=legacy),
         "posted_at": "",
     }
 
 
-def _locs(xml: str) -> list[str]:
-    """Addresses in a sitemap; some wrap them in CDATA or blank space.
-
-    "&amp;" is left as written: the address is part of what a paid assessment is kept under,
-    so reading it right would have every such vacancy assessed again."""
-    return re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
+def _locs(xml: str, *, postings: bool = False) -> list[str]:
+    """Decode XML entities outside CDATA. Preserve old paid URL identities on rescans."""
+    matches = re.findall(r"<loc>\s*(<!\[CDATA\[)?\s*([^<\]\s]+)", xml)
+    known = set()
+    if postings:
+        escaped = [raw for cdata, raw in matches if not cdata and "&amp;" in raw]
+        for offset in range(0, len(escaped), 500):
+            known.update(store.known_job_urls(escaped[offset : offset + 500]))
+    return [raw if cdata or raw in known else raw.replace("&amp;", "&") for cdata, raw in matches]
 
 
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:
     response = client.get(source["sitemap_url"])
     response.raise_for_status()
-    urls = _locs(response.text)
-    if "<sitemapindex" in response.text:
+    index = "<sitemapindex" in response.text
+    urls = _locs(response.text, postings=not index)
+    if index:
         child_pattern = source.get("child_pattern") or r".*"
         children = [url for url in urls if re.search(child_pattern, url)]
         urls = []
-        for child in children[: int(source.get("child_limit", 4))]:
+        child_limit = int(source.get("child_limit", 4))
+        if len(children) > child_limit:
+            entry["capped"] = True
+        for child in children[:child_limit]:
             try:
                 child_response = client.get(child)
             except httpx.HTTPError:
+                entry["capped"] = True
                 continue  # the other parts of the sitemap are still read
-            if child_response.status_code < 400:
-                urls.extend(_locs(child_response.text))
+            listed = _locs(child_response.text, postings=True) if child_response.status_code == 200 else []
+            if not listed:
+                entry["capped"] = True
+            urls.extend(listed)
             time.sleep(0.4)
     if not urls:
         # A sitemap without a single <loc> is a maintenance or error page, not an empty board;
@@ -136,7 +190,10 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
     # page reads over rounds (known pages are still marked as listed) and `delay` paces them.
     budget = int(source.get("detail_cap") or 0) or None
     pause = float(source.get("delay", 0.4))
-    selected = list(dict.fromkeys(selected))[:max(0, limit)]
+    selected = list(dict.fromkeys(selected))
+    if len(selected) > limit:
+        entry["capped"] = True
+        selected = selected[:max(0, limit)]
     if budget and 0 < budget < len(selected):
         offset = sitemap_offset(source["id"], len(selected), budget)
         selected = selected[offset:] + selected[:offset]
@@ -145,25 +202,29 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         if budget is not None:
             if budget <= 0:
+                entry["capped"] = True
                 continue  # a later round reads it; the known pages after it are still marked
             budget -= 1
         page = safe_detail_get(client, url, entry)
         time.sleep(pause)
         if page is None or page.status_code >= 400:
             continue
-        items = jsonld_jobs(page.text)
+        legacy = legacy_extraction(url)
+        items = jsonld_jobs(page.text, url, legacy=legacy)
         if items:
             data = items[0]
-            location, lat, lon = jsonld_location(data)
+            location, lat, lon = jsonld_location(data, legacy=legacy)
             posting = {
                 "title": str(data.get("title") or "").strip(),
                 "company": jsonld_company(data),
                 "location": location,
-                "description": best_description(strip_html(data.get("description")), page.text),
+                "description": best_description(
+                    strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy
+                ),
                 "posted_at": str(data.get("datePosted") or ""),
             }
         elif source.get("html_fallback"):  # boards that render vacancies without structured data
-            posting, lat, lon = html_posting(page.text, source), None, None
+            posting, lat, lon = html_posting(page.text, source, legacy=legacy), None, None
         else:
             continue
         if not posting or not posting["title"]:
@@ -181,7 +242,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         )
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry)
 
 
 

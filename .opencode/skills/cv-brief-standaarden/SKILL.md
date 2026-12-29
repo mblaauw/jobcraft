@@ -20,18 +20,18 @@ metadata:
 
 ## CV
 
-- Kop: naam, huidige of gewenste rol, woonplaats uit het profiel, contact.
+- `headline` is de kop onder de naam, maximaal 60 tekens. Gebruik een functietitel die de persoon echt heeft gehad en het vakgebied. De opmaak voegt naam, woonplaats en contactgegevens toe. Laat die uit de tekst.
 - Profiel: maximaal 5 regels, concreet, in de taal van de vacature.
 - Werkervaring: meest recent eerst; per rol 2-4 punten met een zichtbaar resultaat; geen taaklijsten.
 - Opleiding en certificaten: alleen wat relevant is voor deze vacature.
 - Vaardigheden: gereedschap, systemen, talen (met niveau).
-- ATS: neem de letterlijke functietitel en 5-10 kernwoorden uit de vacature over waar ze kloppen; verzin geen synoniemen.
+- ATS: gebruik 5-10 kernwoorden uit de vacature waar ze kloppen met het profiel.
 
 ## Motivatiebrief
 
 - Structuur: een opening die de lezer vasthoudt, wat deze rol moet oplossen met het bewijs erbij (1-2 verhalen), wat deze persoon eigen maakt, een zelfverzekerde afronding met een vervolgstap.
 - Toon: warm, direct, bescheiden zonder zelfondergraving. "Je" als de vacature informeel is, anders "u".
-- Verboden clichés: "gedreven teamplayer", "duizendpoot", "passie voor", "op zoek naar een nieuwe uitdaging" zonder bewijs.
+- Vermijd clichés. Volg de lijst in de schrijfopdracht.
 - Noem beschikbaarheid en uren alleen zoals ze in het profiel staan; vul niets aan en suggereer geen periode of locatie die daar niet staat.
 - Eén concreet detail over de organisatie is genoeg; geen Wikipedia-samenvatting.
 - Een zorgpunt of vraag hoort in het gesprek, niet in de brief — tenzij het de rol onmogelijk maakt.

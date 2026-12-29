@@ -16,7 +16,8 @@ import json
 import re
 from collections import Counter
 
-from . import config, memory, store, tenancy
+from . import config, memory, store
+from .store.learning import public_texts
 from .util import now_iso
 
 FEEDBACK_FILE = config.PROFILE_DIR / "feedback.json"
@@ -226,10 +227,8 @@ def _tokens(row) -> set[str]:
 def _compute_document_frequency() -> tuple[Counter, int]:
     corpus: Counter = Counter()
     total = 0
-    with store.connect() as con:
-        for row in con.execute(
-            "SELECT title, description FROM jobs WHERE source_id IS NULL OR source_id NOT LIKE 'import:%'"
-        ):
+    with public_texts() as rows:
+        for row in rows:
             tokens = _tokens(row)
             if tokens:
                 total += 1
@@ -275,13 +274,8 @@ def _contrast(
 
 def negative_reasons() -> dict[int, str]:
     """Fetch once per pass so learning remains linear in the number of votes."""
-    with store.connect() as con:
-        rows = con.execute(
-            "SELECT key,value FROM user_meta WHERE owner=? AND key LIKE 'judgement:%'",
-            (tenancy.user_id(),),
-        ).fetchall()
     reasons = {}
-    for key, value in rows:
+    for key, value in store.meta_like("judgement:"):
         try:
             record = json.loads(value)
             job_id = int(key.split(":", 1)[1])

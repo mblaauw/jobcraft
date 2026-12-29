@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+import hmac
+import secrets
 from datetime import UTC, datetime, timedelta
 
 from ..config import env
 from .connection import connect, now
+
+# Process-local key. Count distinct failed attempts without keeping names or
+# giving anyone with a database copy a dictionary of mistyped passwords.
+_FAILURE_SECRET = secrets.token_bytes(32)
+
+
+def failure_tag(username: str) -> str:
+    name = username.strip().casefold()[:64]
+    return hmac.digest(_FAILURE_SECRET, name.encode(), "sha256").hex()
+
 
 KINDS = (
     "login_ok",
@@ -38,11 +50,10 @@ def record_auth_event(
     user_agent: str | None = None,
     actor_id: str | None = None,
 ) -> None:
-    """One row per moment. The typed name is kept for failed attempts only: a typo must be
-    visible without pretending it names a real account."""
+    """One row per moment. Existing accounts are identified by their ID alone."""
     if kind not in KINDS:
         raise ValueError("Unknown auth event kind")
-    typed = (username or "").strip()[:64] if kind == "login_failed" else ""
+    tag = failure_tag(username or "") if kind == "login_failed" and not user_id else None
     with connect() as con:
         con.execute(
             "INSERT INTO auth_events(at, kind, user_id, username, ip, user_agent, actor_id) VALUES (?,?,?,?,?,?,?)",
@@ -50,7 +61,7 @@ def record_auth_event(
                 now(),
                 kind,
                 user_id,
-                typed or None,
+                tag,
                 (ip or "")[:64] or None,
                 (user_agent or "")[:AGENT_LIMIT] or None,
                 actor_id,
@@ -85,7 +96,8 @@ def list_auth_events(
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     with connect() as con:
         rows = con.execute(
-            "SELECT id, at, kind, user_id, username, ip, user_agent, actor_id FROM auth_events"
+            # Older rows may still contain plaintext until retention purges them.
+            "SELECT id, at, kind, user_id, NULL AS username, ip, user_agent, actor_id FROM auth_events"
             + where
             + " ORDER BY id DESC LIMIT ?",
             [*params, limit],

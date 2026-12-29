@@ -1,14 +1,37 @@
 """SQLite meta operations."""
 from __future__ import annotations
 
+import json
+
 from .. import tenancy
 from .connection import connect
+
+SHARED_KEYS = {
+    "scan_status",
+    "scan_summary",
+    "ownership_v1",
+    "token_df_total",
+    "token_df_public_total",
+    "token_df_catalogue",
+    "scheduler_last_fire",
+    "source_health",
+    "digest_last_tick",
+    "worker_heartbeat",
+    "model_routes",
+    "model_reasoning",
+    "scan_schedule_enabled",
+    "scan_schedule_times",
+}
 
 
 def count_event(name: str) -> None:
     """Simple per-account counters, so progress need not be queried by hand."""
     key = f"counter:{name}"
-    meta_set(key, str(int(meta_get(key) or 0) + 1))
+    with connect() as con:
+        con.execute(
+            "INSERT INTO user_meta(owner,key,value) VALUES (?,?,'1') "
+            "ON CONFLICT(owner,key) DO UPDATE SET value=value+1", (tenancy.user_id(), key),
+        )
 
 
 def load_token_df() -> tuple[dict[str, int], int] | None:
@@ -67,22 +90,7 @@ def meta_like(prefix: str) -> list[tuple[str, str]]:
 
 def meta_get(key: str, default: str | None = None) -> str | None:
     with connect() as con:
-        if key in (
-            "scan_status",
-            "scan_summary",
-            "ownership_v1",
-            "token_df_total",
-            "token_df_public_total",
-            "token_df_catalogue",
-            "scheduler_last_fire",
-            "source_health",
-            "digest_last_tick",
-            "worker_heartbeat",
-            "model_routes",
-            "model_reasoning",
-            "scan_schedule_enabled",
-            "scan_schedule_times",
-        ):
+        if key in SHARED_KEYS:
             row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         else:
             row = con.execute(
@@ -94,22 +102,7 @@ def meta_get(key: str, default: str | None = None) -> str | None:
 
 def meta_set(key: str, value: str) -> None:
     with connect() as con:
-        if key in (
-            "scan_status",
-            "scan_summary",
-            "ownership_v1",
-            "token_df_total",
-            "token_df_public_total",
-            "token_df_catalogue",
-            "scheduler_last_fire",
-            "source_health",
-            "digest_last_tick",
-            "worker_heartbeat",
-            "model_routes",
-            "model_reasoning",
-            "scan_schedule_enabled",
-            "scan_schedule_times",
-        ):
+        if key in SHARED_KEYS:
             con.execute(
                 "INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, value),
@@ -120,3 +113,25 @@ def meta_set(key: str, value: str) -> None:
                 (tenancy.user_id(), key, value),
             )
 
+
+
+def save_question(token: str, exchanges: list[dict]) -> None:
+    """Discard responses that arrive after the person skipped the conversation."""
+    owner = tenancy.user_id()
+    with connect() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO user_meta(owner,key,value) SELECT ?, 'start_questions', ? "
+            "WHERE EXISTS (SELECT 1 FROM user_meta WHERE owner=? AND key='question_request' AND value=?)",
+            (owner, json.dumps(exchanges, ensure_ascii=False), owner, token),
+        )
+
+
+def save_personal_settings(changes: dict[str, str]) -> None:
+    """Apply a group of related account updates as one transaction."""
+    if SHARED_KEYS.intersection(changes):
+        raise ValueError("Shared settings cannot be written for a single account.")
+    with connect() as con:
+        con.executemany(
+            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value",
+            [(tenancy.user_id(), key, value) for key, value in changes.items()],
+        )

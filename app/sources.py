@@ -83,18 +83,18 @@ def _apply_seed_revisions(configured: list[dict]) -> list[dict]:
 
 
 def load_sources() -> list[dict]:
-    configured = _apply_seed_revisions(store.load_source_configs())
-    if configured:
-        return [source_policy.effective_metadata(source) for source in configured]
-    ensure_sources_file()
-    if not DATA_FILE.exists():
-        return []
-    payload = yaml.safe_load(DATA_FILE.read_text()) or {}
-    sources = payload.get("sources") or []
-    result = [source for source in sources if isinstance(source, dict) and source.get("id")]
-    for source in result:
-        store.save_source_config(source)
-    return [source_policy.effective_metadata(source) for source in result]
+    configured = store.load_source_configs()
+    if not configured:
+        ensure_sources_file()
+        if not DATA_FILE.exists():
+            return []
+        payload = yaml.safe_load(DATA_FILE.read_text()) or {}
+        sources = payload.get("sources") or []
+        configured = [source for source in sources if isinstance(source, dict) and source.get("id")]
+        # Keep the original catalogue order, then upgrade legacy import kinds before the first scan.
+        for source in configured:
+            store.save_source_config(source)
+    return [source_policy.effective_metadata(source) for source in _apply_seed_revisions(configured)]
 
 
 def set_enabled(source_id: str, enabled: bool) -> bool:

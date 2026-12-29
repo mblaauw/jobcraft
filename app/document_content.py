@@ -23,17 +23,23 @@ BANNED = (
     "met grote interesse",
     "gedreven",
     "passie",
-    "nieuwe uitdaging",
+    "uitdaging",
     "teamplayer",
     "duizendpoot",
     "ik ben ervan overtuigd",
     "resultaatgericht",
     "in een wereld waarin",
     "naadloos",
-    "dynamische",
+    "graag kom ik",
+    "niet alleen … maar ook",
+    "dynamisch",
     "hands-on mentaliteit",
     "i am writing to",
     "passionate",
+)
+STYLE_RULE = (
+    "Vermijd deze clichés en hun verbuigingen: " + ", ".join(f'“{term}”' for term in BANNED)
+    + ". Gebruik geen gedachtestreepjes in lopende tekst."
 )
 # Capitalised in the middle of a sentence without being a name someone could invent.
 _COMMON_CAPITALS = {
@@ -42,9 +48,16 @@ _COMMON_CAPITALS = {
     "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag",
     "nederland", "europese", "europa", "i", "cv", "ai",
 }
+_OPENERS = {
+    "aan", "als", "bij", "dat", "de", "deze", "die", "dit", "door", "een", "het", "in", "met",
+    "mijn", "na", "om", "op", "samen", "sinds", "toen", "uw", "van", "voor", "wij", "zo",
+    "as", "at", "from", "my", "our", "the", "we", "with", "your",
+}
 
 
 class CvRole(BaseModel):
+    """A selected role in a generated document. Its keys are part of the persisted version format."""
+
     model_config = ConfigDict(extra="forbid")
     role: str = Field(min_length=1, max_length=120)
     organisation: str = Field(max_length=120)
@@ -176,18 +189,20 @@ def _numbers(text: str) -> set[str]:
     return {re.sub(r"[.,](?=\d{3}\b)", "", item) for item in re.findall(r"\d+(?:[.,]\d+)*", text)}
 
 
-def _names(text: str) -> set[str]:
-    """Capitalised words that do not open a sentence: in Dutch, nearly always names."""
+def _names(text: str, *, include_first: bool) -> set[str]:
+    """Include standalone skills and the first word of a qualification on final review."""
     found = set()
     for sentence in re.split(r"(?<=[.!?:;])\s+|\n", text):
         words = re.findall(r"[^\W\d_][\w'’&-]*", sentence)
-        for word in words[1:]:
+        for index, word in enumerate(words):
+            if not index and (not include_first or _plain(word) in _OPENERS):
+                continue
             if word[0].isupper() and _plain(word) not in _COMMON_CAPITALS and len(word) > 1:
                 found.add(word)
     return found
 
 
-def unsupported_facts(lines: list[str], source: str) -> list[str]:
+def unsupported_facts(lines: list[str], source: str, *, include_first: bool = True) -> list[str]:
     """Numbers and names in the text that appear nowhere in what we were given."""
     plain_source = _plain(source)
     known_numbers = _numbers(source)
@@ -197,7 +212,7 @@ def unsupported_facts(lines: list[str], source: str) -> list[str]:
             problems.append(f"Het getal {number} staat niet in je gegevens of de vacature.")
     # Words the source writes without a capital are ordinary words, not people or employers.
     ordinary = _plain(" ".join(word for word in re.findall(r"[^\W\d_][\w'’-]*", source) if word[0].islower()))
-    for name in sorted(_names("\n".join(lines))):
+    for name in sorted(_names("\n".join(lines), include_first=include_first)):
         if not _stands_in(_plain(name), plain_source, ordinary):
             problems.append(f"De naam of term \"{name}\" staat niet in je gegevens of de vacature.")
     return problems
@@ -227,13 +242,24 @@ def roles_changed(content: dict, source: str) -> list[str]:
     return problems
 
 
+_LANGUAGE_LEVEL = re.compile(
+    r"^[^\W\d_]+\s*[—–]\s*(?:vloeiend|moedertaal|goed|basis(?:niveau)?|gevorderd|"
+    r"fluent|native|advanced|intermediate|basic|[abc][12])\.?$", re.I,
+)
+
+
 def style_problems(lines: list[str]) -> list[str]:
-    text = " ".join(lines)
-    plain = _plain(text)
+    plain = _plain(" ".join(lines))
     # At the start of a word: "passie" is a cliché, "compassievol" and "passief" are not.
-    problems = [f"Cliché: \"{phrase}\"." for phrase in BANNED if re.search(rf"(?<![a-z]){re.escape(phrase)}(?!f|ve\b)", plain)]
-    # Also the shorter dash between words; "2019 – 2021" is a period, not an aside.
-    if "—" in text or re.search(r"[^\W\d_],? – [^\W\d_]", text):
+    problems = []
+    for phrase in BANNED:
+        pattern = re.escape(phrase).replace("…", r"(?:[^.!?]*|\.{3})")
+        if re.search(rf"(?<![a-z]){pattern}(?!f|ve\b)", plain):
+            problems.append(f'Cliché: "{phrase}".')
+    # A range and a language/level pair are labels, not asides in prose.
+    prose = "\n".join(line for line in lines if not _LANGUAGE_LEVEL.fullmatch(line.strip()))
+    prose = re.sub(r"(?<=\d)\s*[—–]\s*(?=\d|heden\b|present\b)", " ", prose, flags=re.I)
+    if "—" in prose or re.search(r"[^\W\d_],? – [^\W\d_]", prose):
         problems.append("Gedachtestreepjes lezen als AI; schrijf gewone zinnen.")
     return problems
 
@@ -247,18 +273,34 @@ def letter_length_problem(content: dict) -> str:
     return ""
 
 
-def letter_evidence(content: dict, source: str, employer: str) -> list[str]:
+def letter_evidence(content: dict, source: str, employer: str, *, final: bool = True) -> list[str]:
     """The employer's words can confirm the addressee, never the applicant's results."""
     lines = letter_lines(content)
     problems = []
-    problems += unsupported_facts(lines, source + "\n" + employer)
-    for sentence in re.split(r"(?<=[.!?])\s+", "\n".join(content["paragraphs"])):
+    problems += unsupported_facts(lines, source + "\n" + employer, include_first=False)
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", "\n".join(content["paragraphs"])):
         # A number without clear attribution is a claim to check. A greeting
         # or an application to the named employer is not past experience.
-        if re.search(r"\d|\b(was|waren|gaf|gaven|ben geweest|werkte|stuurde|ervaring|leidinggegeven|behaalde|managed|led|worked|were)\b", sentence, re.I):
-            for problem in unsupported_facts([sentence], source):
-                if problem not in problems:
-                    problems.append(problem.replace("je gegevens of de vacature", "je eigen gegevens"))
+        personal = (
+            final and re.search(r"\b(ik|mijn|wij|we|i|my|our)\b", sentence, re.I)
+            and not re.fullmatch(r"(?:ik solliciteer bij|i (?:apply|am applying) to) [\w&.-]+[.!]?", sentence, re.I)
+        )
+        if personal or re.search(r"\d|\b(was|waren|gaf|gaven|ben geweest|werkte|stuurde|ervaring|leidinggegeven|behaalde|managed|led|worked|were)\b", sentence, re.I):
+            for problem in unsupported_facts([sentence], source, include_first=final):
+                own = problem.replace("je gegevens of de vacature", "je eigen gegevens")
+                if problem not in problems and own not in problems:
+                    problems.append(own)
+    return problems
+
+
+def hard_problems(kind: str, content: dict, source: str, employer: str = "", *, final: bool = True) -> list[str]:
+    """The broader name and first-person checks are warnings only, never a reason to pay."""
+    if kind == "resume":
+        lines = cv_lines(content)
+        return style_problems(lines) + unsupported_facts(lines, source, include_first=final) + roles_changed(content, source)
+    problems = style_problems(letter_lines(content)) + letter_evidence(content, source, employer, final=final)
+    if problem := letter_length_problem(content):
+        problems.append(problem)
     return problems
 
 
@@ -283,6 +325,5 @@ def still_doubted(review: dict, content: dict) -> list[str]:
     text = json.dumps(content, ensure_ascii=False).casefold()
     return [
         item for item in review.get("unsupported") or []
-        # Without a phrase to look for there is no telling that it was solved, so it stays.
-        if not _QUOTED.findall(item) or any(quote.casefold() in text for quote in _QUOTED.findall(item))
+        if any(quote.casefold() in text for quote in _QUOTED.findall(item))
     ]

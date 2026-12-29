@@ -198,7 +198,7 @@ def test_plan_cv_and_letter_calls_know_what_day_it_is(cv, monkeypatch):
     manager = _manager([{"notes": []}])
     cv_ai.coach(manager, cv)
     prompt = manager.client.calls[0]["messages"][-1]["content"]
-    assert prompt.rstrip().endswith("Vandaag is 5 november 2026. Reken een periode tot 'heden' tot vandaag.")
+    assert prompt.rstrip().endswith("Vandaag is 5 november 2026. Neem periodes uit de bron over, ook 'heden'. Bereken zelf geen duur.")
 
 
 def test_old_active_import_cannot_be_replaced_and_failed_submission_rolls_back(client, monkeypatch):

@@ -54,3 +54,25 @@ def test_public_scoring_store_llm_and_task_interfaces_are_annotated():
             ):
                 missing.append((str(path), node.name))
     assert not missing
+
+
+def test_embedding_runtime_dependencies_and_build_inputs_are_explicit():
+    import re
+    import tomllib
+
+    packages = tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"]
+    names = {re.split(r"[<=>\[]", package)[0] for package in packages}
+    assert {"numpy", "safetensors", "tokenizers", "model2vec"} <= names
+    docker = Path("Dockerfile").read_text()
+    assert re.search(r"^FROM python:[^@\s]+@sha256:[a-f0-9]{64}$", docker, re.MULTILINE)
+    assert re.search(r"pip install .*uv==\d+\.\d+\.\d+\b", docker)
+    assert "--no-access-log" in docker
+
+
+def test_sqlite_connections_stay_inside_store():
+    for path in Path("app").rglob("*.py"):
+        if "store" in path.parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call):
+                assert ast.unparse(node.func) not in {"store.connect", "sqlite3.connect"}, (path, node.lineno)

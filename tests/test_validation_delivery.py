@@ -109,7 +109,7 @@ def test_provider_envelope_errors_are_typed(provider, choices):
     assert not isinstance(caught.value, llm_client.LLMSchemaError)
 
 
-@pytest.mark.parametrize("failure", ["html", "date", "provider", "bad_choices", "bad_verdict"])
+@pytest.mark.parametrize("failure", ["html", "date", "provider", "bad_choices", "bad_verdict", "cutoff", "size"])
 def test_only_invalid_verdict_content_puts_the_job_aside_for_the_day(provider, monkeypatch, failure):
     client, responses = provider
     job_id = add_job()
@@ -118,7 +118,14 @@ def test_only_invalid_verdict_content_puts_the_job_aside_for_the_day(provider, m
     monkeypatch.setattr(matching.ranking, "calibration_sample", lambda *args: [])
     monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
     monkeypatch.setattr(llm_client.time, "sleep", lambda delay: None)
-    if failure == "date":
+    if failure == "size":
+        monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "256")
+    elif failure == "cutoff":
+        responses.append(httpx.Response(200, json={
+            "choices": [{"message": {"content": "{"}, "finish_reason": "length"}],
+            "usage": {"cost_usd": 0.02, "prompt_tokens": 70, "completion_tokens": 10},
+        }))
+    elif failure == "date":
         responses.extend([httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})] * 2)
     elif failure == "bad_choices":
         responses.append(httpx.Response(200, json={"choices": {"unexpected": True}}))
@@ -136,7 +143,14 @@ def test_only_invalid_verdict_content_puts_the_job_aside_for_the_day(provider, m
 
     summary = matching.match_jobs(Manager(), limit=1)
     assert summary["failed"] == 1 and not responses
-    assert matching._failed_today() == ({job_id} if failure == "bad_verdict" else set())
+    assert matching._failed_today() == ({job_id} if failure in ("bad_verdict", "cutoff") else set())
+    assert summary["cost_usd"] == pytest.approx(store.daily_usage_cost())
+    if failure == "size":
+        assert summary["cost_usd"] == 0
+        monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "4096")
+        responses.append(httpx.Response(200, json={"choices": [{"message": {"content": '{"score": 74}'}}]}))
+        assert matching.match_jobs(Manager(), limit=1)["matched"] == 1
+        assert not responses
 
 
 def test_digest_is_not_retried_after_message_accepted_but_quit_failed(client, monkeypatch):

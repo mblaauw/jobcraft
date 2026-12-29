@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import ai_budget, ai_log, auth, config, model_routes, runtime, store, tenancy
 from ..auth.users import _list_users
 from ..llm_client import LLMError
+from ..submitted_form import SubmittedForm
 from ..web import templates
 
 router = APIRouter(dependencies=[Depends(auth.require_admin)])
@@ -98,8 +99,7 @@ def ai_page(request: Request):
 
 
 @router.post("/admin/ai/modellen")
-async def save_models(request: Request):
-    form = await request.form()
+def save_models(request: Request, form: SubmittedForm):
     thinking = {role: str(form.get(f"reasoning_{role}") or "").strip() for role, _label, _about in model_routes.ROLES}
     if any(value not in model_routes.REASONING for value in thinking.values()):
         return RedirectResponse(url="/admin/ai?fout=Kies+een+van+de+aangeboden+denkstanden.", status_code=303)

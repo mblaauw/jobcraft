@@ -92,6 +92,7 @@ def _manager(replies):
 
 def _plan(job_id):
     plan = {"research": RESEARCH, "strategy": STRATEGY, "angle": "b", "answers": {}, "note": "", "pages": []}
+    plan["profile_key"] = application_plan.profile_key()
     application_plan.save(job_id, plan)
     return plan
 
@@ -183,7 +184,9 @@ def test_a_revision_that_invents_more_is_thrown_away():
     invented = {**CV, "profile": CV["profile"] + " Spaarde 900 euro uit."}
     manager = _manager([CV, {**GOOD, "score": 60}, invented])
     content, review = document_pipeline.write_reviewed(manager, job, "resume", plan)
-    assert "900" not in content["profile"] and review["warnings"] == []
+    assert "900" not in content["profile"]
+    assert not any("900" in warning for warning in review["warnings"])
+    assert any("Master" in warning for warning in review["warnings"])
 
 
 # ---------------------------------------------------------------- versions and rendering
@@ -264,8 +267,8 @@ def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):
     plan = application_plan.load(job_id)
     assert plan["angle"] == "a" and plan["answers"]["q1"] == "Twintig dossiers afgerond"
     assert application_plan.stories()[0]["answer"] == "Twintig dossiers afgerond"
-    assert "Twintig dossiers" in application_plan.person_source(plan)
-    assert "Ik ken de regio" in application_plan.person_source(plan)
+    assert "Twintig dossiers" not in application_plan.person_source(plan)
+    assert "Ik ken de regio" not in application_plan.person_source(plan)
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "done"}))
     assert "Twintig dossiers afgerond</textarea>" in client.get(f"/jobs/{job_id}/sollicitatie?tab=plan").text  # still answered
     document_pipeline.save_version(
@@ -665,8 +668,11 @@ def test_a_new_plan_keeps_what_was_answered_and_chosen(monkeypatch):
     assert [item["answer"] for item in application_plan.stories()] == ["Halve doorlooptijd"]
 
 
-def test_an_answer_still_in_the_plan_counts_as_the_persons_own_words():
-    assert "37% sneller" in application_plan.person_source({"answers": {"q1": "37% sneller"}})
+def test_an_answer_in_the_plan_is_local_until_added_to_the_public_profile():
+    plan = {"answers": {"q1": "37% sneller"}}
+    assert "37% sneller" not in application_plan.person_source(plan)
+    profile.write_profile("## Werkervaring\n37% sneller", "test")
+    assert "37% sneller" in application_plan.person_source(plan)
 
 
 def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):
@@ -687,7 +693,8 @@ def test_line_breaks_in_a_profile_count_once():
 
 def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch):
     job_id = add_job(1)
-    _plan(job_id)
+    monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
+    original = application_plan.make(_manager([RESEARCH, STRATEGY]), dict(store.get_job(job_id)))
     application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
     client.post(f"/jobs/{job_id}/sollicitatie/verhaal/0/verwijderen", data={"plan_key": application_plan.snapshot(job_id)[1], "antwoord_q1": "Dit moet weg", "toelichting": ""})
     assert application_plan.load(job_id)["answers"] == {}
@@ -695,22 +702,23 @@ def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch)
     monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: 1 / 0)
     manager = _manager([STRATEGY])
     plan = application_plan.make(manager, dict(store.get_job(job_id)))
-    assert len(manager.client.calls) == 1 and plan["research"] == RESEARCH
+    assert len(manager.client.calls) == 1 and plan["research"] == original["research"]
     assert application_plan.stories() == []
 
 
-def test_a_new_plan_hears_the_answers_and_keeps_a_reworded_story_line(monkeypatch):
+def test_a_new_plan_keeps_a_reworded_story_line_without_sending_answers(monkeypatch):
     job_id = add_job(1)
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Ja"}, "", remember=False)
     application_plan.add_story("Andere vraag", "Jaarlijks")
     source = application_plan.person_source(application_plan.load(job_id))
-    assert "- Ja" in source and "Welk resultaat?" not in source
+    assert "- Ja" not in source and "Welk resultaat?" not in source
     monkeypatch.setattr(application_plan.employer_research, "gather", lambda job: [])
     reworded = {**STRATEGY, "angles": [{"id": "a", "title": "Anders", "story": "x"}, {"id": "b", "title": "Tempo", "story": "y"}]}
     manager = _manager([RESEARCH, reworded])
     plan = application_plan.make(manager, dict(store.get_job(job_id)))
-    assert "- Ja" in json.dumps(manager.client.calls, ensure_ascii=False)
+    sent = json.dumps(manager.client.calls, ensure_ascii=False)
+    assert "- Ja" not in sent and "Jaarlijks" not in sent
     assert plan["angle"] == "eerder" and plan["strategy"]["angles"][-1]["title"] == "Brug"
 
 
@@ -736,7 +744,8 @@ def test_a_cut_off_answer_is_removed_everywhere():
 def test_a_huge_story_does_not_hide_the_others():
     application_plan.add_story("Kort?", "Blijft zichtbaar")
     application_plan.add_story("Lang?", "y" * 9000)
-    assert "Blijft zichtbaar" in application_plan.person_source()
+    assert application_plan.stories()[0]["answer"] == "Blijft zichtbaar"
+    assert "Blijft zichtbaar" not in application_plan.person_source()
 
 
 def test_after_a_removal_an_old_story_line_is_not_carried_over(monkeypatch):

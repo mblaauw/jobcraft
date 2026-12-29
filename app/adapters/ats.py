@@ -20,16 +20,18 @@ import yaml
 
 from .. import geo, store
 from ..source_http import STOPPING
+from ..store.ingestion import legacy_extraction
 from .common import (
     SHORT_SUMMARY,
     _skip_recent_detail,
     _tally,
     best_description,
+    finish_scan,
     make_job,
     safe_detail_get,
     strip_html,
 )
-from .jsonld import jsonld_jobs, jsonld_location
+from .jsonld import _locs, jsonld_jobs, jsonld_location
 
 EMPLOYERS_FILE = Path(__file__).resolve().parents[2] / "seeds" / "employers.yaml"
 _NETHERLANDS = re.compile(r"\b(?:netherlands|nederland|the hague)\b|, ?NL\b|\bNL-", re.I)
@@ -75,7 +77,9 @@ def _greenhouse(client, employer: dict) -> list[dict]:
                     "url": item.get("absolute_url"),
                     "title": item.get("title"),
                     "location": location,
-                    "description": strip_html(unescape(item.get("content") or "")),
+                    "description": strip_html(
+                        unescape(item.get("content") or ""), legacy=legacy_extraction(item.get("absolute_url"))
+                    ),
                     "posted_at": item.get("first_published") or item.get("updated_at") or "",
                 }
             )
@@ -95,7 +99,8 @@ def _recruitee(client, employer: dict) -> list[dict]:
                     "title": item.get("title"),
                     "location": location,
                     "description": strip_html(
-                        f"{item.get('description') or ''} {item.get('requirements') or ''}"
+                        f"{item.get('description') or ''} {item.get('requirements') or ''}",
+                        legacy=legacy_extraction(item.get("careers_url")),
                     ),
                     "posted_at": item.get("published_at") or item.get("created_at") or "",
                 }
@@ -113,7 +118,8 @@ def _lever(client, employer: dict) -> list[dict]:
         dutch = [place for place in places if place and dutch_office(place)]
         if not dutch and item.get("country") != "NL":
             continue
-        sections = [f"{part.get('text') or ''}\n{strip_html(part.get('content') or '')}" for part in item.get("lists") or []]
+        legacy = legacy_extraction(item.get("hostedUrl"))
+        sections = [f"{part.get('text') or ''}\n{strip_html(part.get('content') or '', legacy=legacy)}" for part in item.get("lists") or []]
         created = item.get("createdAt")
         jobs.append(
             {
@@ -161,13 +167,15 @@ def _personio(client, employer: dict) -> list[dict]:
         offices = [office.strip() for office in offices if office.strip()]
         if not any(dutch_office(office) for office in offices):
             continue
+        url = f"{host}/job/{item.findtext('id')}" if item.findtext("id") else ""
+        legacy = legacy_extraction(url)
         parts = item.findall("jobDescriptions/jobDescription")
         description = "\n\n".join(
-            f"{part.findtext('name') or ''}\n{strip_html(part.findtext('value') or '')}".strip() for part in parts
+            f"{part.findtext('name') or ''}\n{strip_html(part.findtext('value') or '', legacy=legacy)}".strip() for part in parts
         ).strip()
         jobs.append(
             {
-                "url": f"{host}/job/{item.findtext('id')}" if item.findtext("id") else "",
+                "url": url,
                 "title": item.findtext("name"),
                 "location": ", ".join(offices),
                 "description": description,
@@ -183,7 +191,7 @@ def _sitemap_board(client, sitemap: str, job_url: str) -> list[dict]:
     """Boards whose sitemap lists the job pages and whose job pages carry JobPosting JSON-LD."""
     response = client.get(sitemap)
     response.raise_for_status()
-    urls = [url.strip() for url in re.findall(r"<loc>([^<]+)</loc>", response.text)]
+    urls = _locs(response.text, postings=True)
     return [{"url": url, "page": True} for url in dict.fromkeys(urls) if re.search(job_url, url)]
 
 
@@ -211,15 +219,19 @@ SYSTEMS = {
 def _from_page(client, item: dict, entry: dict, budget: list[int]) -> dict | None:
     """A job known only by its URL: title, place and text from the page's JSON-LD."""
     if budget[0] <= 0:
+        entry["capped"] = True
         return None
     budget[0] -= 1
     page = safe_detail_get(client, item["url"], entry)
     time.sleep(0.4)
-    found = jsonld_jobs(page.text) if page is not None and page.status_code < 400 else []
+    if page is None or page.status_code >= 400:
+        return None
+    legacy = legacy_extraction(item["url"])
+    found = jsonld_jobs(page.text, item["url"], legacy=legacy)
     if not found:
         return None
     data = found[0]
-    location, lat, lon = jsonld_location(data)
+    location, lat, lon = jsonld_location(data, legacy=legacy)
     if location and not dutch_office(location):
         return None
     return item | {
@@ -227,7 +239,7 @@ def _from_page(client, item: dict, entry: dict, budget: list[int]) -> dict | Non
         "location": location,
         "lat": lat,
         "lon": lon,
-        "description": best_description(strip_html(data.get("description")), page.text),
+        "description": best_description(strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy),
         "posted_at": str(data.get("datePosted") or ""),
     }
 
@@ -246,7 +258,7 @@ def _details(client, item: dict, entry: dict, summary: dict, budget: list[int]) 
     time.sleep(0.4)
     if page is None or page.status_code >= 400:
         return description
-    return best_description(description, page.text)
+    return best_description(description, page.text, legacy=legacy_extraction(item["url"]))
 
 
 def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
@@ -270,6 +282,8 @@ def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
                 raise
             problems.append(employer["slug"])
             continue
+        if limit_per_source and len(found) > limit_per_source:
+            entry["capped"] = True
         budget = [int(employer.get("detail_cap") or DETAIL_CAP)]
         entry["failure_streak"] = 0  # each board is judged on its own pages
         try:
@@ -311,7 +325,7 @@ def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
         # the other boards' closed vacancies no longer wait for a perfect round to expire.
         if len(problems) > len(employers) // 5:
             raise RuntimeError(entry["reason"])
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry)
 
 
 scan = _scan_ats

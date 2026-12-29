@@ -103,11 +103,10 @@ def test_scheduler_expires_both_log_types_without_writes(monkeypatch, tmp_path):
 def _run_failure(client_, kind, payload=None):
     task_id = tasks.enqueue(kind, owner=tenancy.LEGACY_ID, payload=payload)
     assert tasks.run_one(resolve_owner=runtime._resolve_task_owner)
-    response = client_.get(f"/api/tasks/{task_id}")
-    assert response.status_code == 200
-    data = response.json()
+    data = tasks.get(task_id, owner=tenancy.LEGACY_ID)
     assert data["status"] == "error" and data["error"]
-    assert "private" not in response.text
+    data["result"] = json.loads(data["result_json"] or "{}")
+    assert "private" not in data["error"]
     assert any(item["kind"] == kind and item["n"] == 1 for item in tasks.failure_kinds())
     return data
 
@@ -126,7 +125,7 @@ def test_worker_rechecks_budget_after_enqueue(client, monkeypatch, kind):
         )
     store.record_usage(None, "documents", 8, 2, 0)
     assert tasks.run_one(resolve_owner=runtime._resolve_task_owner)
-    task = client.get(f"/api/tasks/{task_id}").json()
+    task = tasks.get(task_id, owner=tenancy.LEGACY_ID)
     assert task["status"] == "error" and "daglimiet" in task["error"]
     if kind == "consolidate":
         assert store.meta_get("bootstrap_status") == f"error: {task['error']}"
@@ -182,7 +181,7 @@ def test_unavailable_writing_preserves_plan_stories_and_status(client, monkeypat
     detail = soup(client.get(link)).select_one(".job-documents")
     assert "Bekijk je plan" in detail.get_text() and "laat schrijven" not in detail.get_text()
     page = soup(client.get(url))
-    assert ("daglimiet" if limited else "AI is niet ingesteld") in page.get_text()
+    assert ("daglimiet" if limited else "AI is nu niet beschikbaar") in page.get_text()
     assert "Plannen lopen vast" in page.get_text()
     assert not page.select_one("#studio-retry, #studio-write, #plan-form, .plan-redo")
     assert page.select_one("#q-q1[readonly]") and page.select_one(".contact-form")
@@ -400,8 +399,8 @@ def test_long_queue_keeps_real_work_visible_without_republishing_stale_status(cl
     assert insights.status("gap", job["id"])["state"] == "running"
     assert career_position.status() == "running"
     assert len(client.get("/api/werk").json()["running"]) == 2
-    for task in tasks.list_for_owner(owner):
-        assert tasks.cancel(task["id"], owner=owner)
+    while tasks.run_one(resolve_owner=lambda _: None):
+        pass
     assert not job_verdict.state(job)["pending"]
     assert insights.status("gap", job["id"])["state"] == "error"
     assert career_position.status() == "error"
@@ -427,15 +426,10 @@ def test_failed_task_creation_does_not_publish_busy_flags(client, monkeypatch, k
     assert not store.meta_get(insights._status_key("gap", job["id"]))
 
 
-@pytest.mark.parametrize("cancel", [True, False])
-def test_unstarted_document_is_retryable_immediately_after_terminal_state(client, cancel):
+def test_unstarted_document_is_retryable_immediately_after_terminal_state(client):
     job_id = add_job()
     workflows.enqueue_document(job_id, "both")
-    owner = tenancy.user_id()
-    if cancel:
-        assert tasks.cancel(tasks.latest("document", owner=owner)["id"], owner=owner)
-    else:
-        assert tasks.run_one(resolve_owner=lambda _: None)
+    assert tasks.run_one(resolve_owner=lambda _: None)
     assert workflows._doc_status(job_id)["state"] == "error"
     assert not client.get("/api/werk").json()["running"]
 

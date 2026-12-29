@@ -13,6 +13,34 @@ from .jobs import normalize_posted_at
 from .schema import _search_text
 
 
+def parser_cutoff(*, initialize: bool = False) -> int:
+    """The last id on the legacy parser, shared by ingestion and read-only fact extraction."""
+    with connect() as con:
+        row = con.execute("SELECT value FROM meta WHERE key='source_parser_v2_cutoff'").fetchone()
+        if row is None and not initialize:
+            return con.execute("SELECT COALESCE(MAX(id),0) FROM jobs").fetchone()[0]
+        if row is None:
+            # AUTOINCREMENT ids never get reused. Concurrent first scans share one boundary.
+            con.execute(
+                "INSERT OR IGNORE INTO meta(key,value) "
+                "SELECT 'source_parser_v2_cutoff', COALESCE(MAX(id),0) FROM jobs"
+            )
+            row = con.execute("SELECT value FROM meta WHERE key='source_parser_v2_cutoff'").fetchone()
+    return int(row[0])
+
+
+def legacy_extraction(url: str) -> bool:
+    """A rescan alone must never change a paid key. Genuine source edits still flow through."""
+    with connect() as con:
+        job_id, cutoff = con.execute(
+            "SELECT (SELECT id FROM jobs WHERE url=?), "
+            "(SELECT value FROM meta WHERE key='source_parser_v2_cutoff')", (url,)
+        ).fetchone()
+    if cutoff is None:
+        cutoff = parser_cutoff(initialize=True)
+    return job_id is not None and job_id <= int(cutoff)
+
+
 def sitemap_offset(source_id: str, length: int, step: int) -> int:
     """Advance the shared scan even if every attempted page failed or lacked a posting."""
     key = "sitemap_offset:" + hashlib.sha256(source_id.encode()).hexdigest()
@@ -80,12 +108,12 @@ def touch_recent_detail(url: str, max_age_seconds: int = 3 * 86400) -> bool:
 
 
 def read_and_left_out(url: str, max_age_seconds: int = 3 * 86400) -> bool:
-    """A stored vacancy whose page was read lately and not kept: no need to read it again yet."""
+    """A recent read was left out, even if the page never yielded a vacancy."""
     if not fetched_within(url, max_age_seconds):
         return False
     with connect() as con:
         row = con.execute("SELECT last_seen FROM jobs WHERE url=?", (url,)).fetchone()
-    return bool(row) and (row["last_seen"] or "") < _detail_fetched_at(url)
+    return row is None or (row["last_seen"] or "") < _detail_fetched_at(url)
 
 
 def source_urls_seen_longest_ago(source_id: str, limit: int) -> list[str]:

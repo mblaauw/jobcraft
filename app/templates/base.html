@@ -117,6 +117,9 @@
     {% endif %}
   </nav>
   {% endif %}
+  {% if request is defined and request.state.user and request.state.session_expires %}
+  <script defer src="/static/session-expiry.js?v={{ asset_version }}" data-session-expires="{{ request.state.session_expires }}"></script>
+  {% endif %}
   <script src="/static/ui.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
 </body>

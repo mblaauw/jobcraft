@@ -7,7 +7,6 @@ import logging
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (
     HTMLResponse,
     RedirectResponse,
@@ -18,7 +17,6 @@ from .. import (
     cv_ai,
     cv_model,
     document_contact,
-    geo,
     onboarding,
     private_notes,
     profile,
@@ -33,6 +31,7 @@ from .. import (
 from ..ai_budget import budget_reached
 from ..auth import require_user
 from ..runtime import get_manager
+from ..submitted_form import SubmittedForm
 from ..web import templates
 from ..web_helpers import _jobs_return_target, _profile_context
 from ..workspace_edits import editing
@@ -81,14 +80,14 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
             "kept_sections": [
                 item
                 for item in profile.split_sections(current)
-                if item["text"] and profile.is_hidden_heading(item["heading"])
+                if item["text"] and item["private"]
             ],
         }
     if tab == "zoek":
         original = profile.read_preferences()
         shown = rejected_wishes["preferences"] if rejected_wishes else original
         submitted = rejected_wishes["form"] if rejected_wishes else {}
-        sections = [item for item in profile.split_sections(current) if item["heading"] in WISH_HEADINGS]
+        sections = [item for item in profile.split_sections(current) if not item["private"] and item["heading"] in WISH_HEADINGS]
         wishes = {
             "preferences": shown,
             "choices": onboarding.choices_context(shown),
@@ -104,6 +103,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
             saved=saved,
             error=error,
             tab=tab,
+            section_revision=preference_forms.revision,
             **wishes,
             **edits,
             elsewhere=(*cv_model.SECTIONS, *WISH_HEADINGS, onboarding.ROLES_HEADING, *profile.HIDDEN_HEADINGS),
@@ -196,9 +196,9 @@ def profile_save_draft(
 
 
 @router.post("/profile/home")
-async def profile_home(request: Request):
+def profile_home(request: Request, form: SubmittedForm):
     """Still accept travel-only submissions from older tabs."""
-    return await run_in_threadpool(_save_profile_home, await request.form())
+    return _save_profile_home(form)
 
 
 def _save_profile_home(form):
@@ -214,21 +214,21 @@ def _save_profile_home(form):
 
 
 @router.post("/jobs/reisbereik")
-async def jobs_reach_save(request: Request):
+def jobs_reach_save(request: Request, form: SubmittedForm):
     """Keep the reach tried on the vacancy list as your own, then show the list with it."""
-    return await run_in_threadpool(_save_reach, await request.form())
+    return _save_reach(form)
 
 
 def _save_reach(form):
     raw = str(form.get("reis") or "")
-    minutes = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 3 else reach.longest(geo.home()) or 30
+    minutes = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 3 else 0
     picked = {part for value in form.getlist("met") for part in str(value).split(",")}
     modes = [value for value, _, _ in reach.MODES if value in picked]
-    if not modes or not minutes:
-        raise HTTPException(status_code=400, detail="Kies een vervoermiddel en een reistijd boven nul.")
+    if not modes or (not minutes and raw != "0"):
+        raise HTTPException(status_code=400, detail="Kies een vervoermiddel en een geldige reistijd.")
     with editing():
         preferences = profile.read_preferences()
-        preferences["home"] |= reach.budgets(geo.budget(minutes, 180), modes)
+        preferences["home"] |= reach.budgets(minutes, modes)
         profile.write_preferences(preferences)
     _assess_soon("rerank")
     target = urlsplit(_jobs_return_target(str(form.get("next") or "/jobs")))
@@ -237,9 +237,9 @@ def _save_reach(form):
 
 
 @router.post("/profile/zoek")
-async def profile_wishes(request: Request):
+def profile_wishes(request: Request, form: SubmittedForm):
     """Wat ik zoek: the choices that steer matching, saved together and ranked again soon."""
-    return await run_in_threadpool(_save_profile_wishes, request, await request.form())
+    return _save_profile_wishes(request, form)
 
 
 def _save_profile_wishes(request: Request, form):
@@ -247,7 +247,7 @@ def _save_profile_wishes(request: Request, form):
         preferences = profile.read_preferences()
         roles, tracks_changed = preference_forms.apply_choices(preferences, form)
         sections = profile.split_sections(profile.read_profile())
-        editable = [part for part in sections if part["heading"] in WISH_HEADINGS]
+        editable = [part for part in sections if not part["private"] and part["heading"] in WISH_HEADINGS]
         if "original_words" in form and form["original_words"] != preference_forms.revision(editable):
             raise HTTPException(status_code=409, detail="Je eigen woorden zijn intussen gewijzigd. Controleer ze opnieuw.")
         if "place" in form:
@@ -266,7 +266,7 @@ def _save_profile_wishes(request: Request, form):
                 if key in form:
                     text = str(form[key]).replace("\r\n", "\n").strip()
                     if text != part["text"]:
-                        part["text"] = text
+                        part["text"] = profile.section_body(text)
                         changed = True
         profile.write_preferences(preferences)
         if changed:
@@ -289,12 +289,18 @@ def profile_save(request: Request, content: str = Form(...)):
 
 @router.post("/profile/sectie")
 @editing()
-def profile_section(heading: str = Form(...), text: str = Form(""), terug: str = Form("")):
+def profile_section(heading: str = Form(...), text: str = Form(""), terug: str = Form(""), original: str = Form("")):
     """One part of the profile at a time; the rest stays exactly as it was."""
-    known = {item["heading"] for item in profile.split_sections(profile.read_profile())}
-    if heading not in known or not heading:
+    sections = profile.split_sections(profile.read_profile())
+    matches = [item for item in sections if item["heading"] == heading]
+    if not matches or not heading:
         raise HTTPException(status_code=404, detail="unknown section")
-    profile.merge_sections({heading: text.replace("\r\n", "\n").strip()}, note=f"aangepast: {heading}"[:80])
+    if original:
+        matches = [item for item in matches if preference_forms.revision(item) == original]
+    if len(matches) != 1:
+        raise HTTPException(status_code=409, detail="Dit onderdeel is intussen gewijzigd. Open je profiel opnieuw.")
+    matches[0]["text"] = profile.section_body(text.strip())
+    profile.write_profile(profile.join_sections(sections), note=f"aangepast: {heading}"[:80])
     _assess_soon()
     if terug == "zoek":
         return RedirectResponse(url="/profile?tab=zoek&saved=woorden#woorden", status_code=303)

@@ -23,6 +23,7 @@ import httpx
 
 from . import config
 
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 USER_AGENT = "Jobcraft/1.0 (local-first vacancy research)"
 _guard = threading.Lock()
 # Set at shutdown: a running scan stops at its next request instead of holding the data lock.
@@ -44,6 +45,29 @@ def landed_public(response: httpx.Response) -> bool:
         return ipaddress.ip_address(peer[0]).is_global
     except ValueError:
         return False
+
+
+def _bounded_response(response: httpx.Response) -> httpx.Response:
+    """Bound decoded bytes even for chunked, compressed or incorrectly sized responses."""
+    declared = response.headers.get("content-length", "")
+    if declared.isascii() and declared.isdecimal() and (len(declared) > 20 or int(declared) > MAX_RESPONSE_BYTES):
+        raise httpx.HTTPStatusError(
+            "Source response too large", request=response.request, response=response
+        )
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise httpx.HTTPStatusError(
+                "Source response too large", request=response.request, response=response
+            )
+        body.extend(chunk)
+    # The bytes have already been decoded by HTTPX.
+    headers = response.headers.copy()
+    for name in ("content-encoding", "transfer-encoding", "content-length"):
+        headers.pop(name, None)
+    return httpx.Response(
+        response.status_code, headers=headers, content=bytes(body), request=response.request
+    )
 
 
 class PoliteClient:
@@ -95,6 +119,7 @@ class PoliteClient:
             self.client.cookies.clear()
             outgoing = httpx.Headers(headers or {})
             outgoing["User-Agent"] = USER_AGENT
+            outgoing["Accept-Encoding"] = "identity"
             try:
                 # Streamed, so the address is judged while the connection is open and before
                 # a byte of the body is read.
@@ -108,7 +133,7 @@ class PoliteClient:
                         raise httpx.HTTPStatusError(
                             "Source address is not public", request=response.request, response=response
                         )
-                    response.read()
+                    response = _bounded_response(response)
             except httpx.RequestError:
                 if attempt == self.retries:
                     raise
@@ -177,6 +202,8 @@ class PoliteClient:
             return None
 
     def _save(self, key: str, response: httpx.Response) -> None:
+        if len(response.content) > 2 * 1024 * 1024:
+            return
         data = {
             "body": base64.b64encode(response.content).decode(),
             "headers": {

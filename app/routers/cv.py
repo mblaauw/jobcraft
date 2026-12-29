@@ -5,7 +5,6 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
 from .. import application_plan, cv_ai, cv_model, cv_text, cv_uploads, document_contact
@@ -33,7 +32,7 @@ def _cv(base: str = "") -> dict:
     return data
 
 
-async def edit_conflict(request: Request, exc: cv_model.StaleEdit) -> RedirectResponse:
+def edit_conflict(request: Request, exc: cv_model.StaleEdit) -> RedirectResponse:
     return _back(probleem="Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
 
 
@@ -49,7 +48,7 @@ def _anchor(data: dict, target: str) -> str:
 
 
 @router.post("/profile/cv/inlezen")
-async def read_in(
+def read_in(
     request: Request,
     bron: str = Form("tekst"),
     tekst: str = Form(""),
@@ -79,13 +78,13 @@ async def read_in(
                     "problem": "Je profiel is intussen gewijzigd. Controleer de bewaarde tekst opnieuw.",
                 })
             return _back(probleem=cv_ai.request("import"))
-    raw = await bestand.read(cv_text.MAX_BYTES + 1) if bestand and bestand.filename else b""
+    raw = bestand.file.read(cv_text.MAX_BYTES + 1) if bestand and bestand.filename else b""
     if len(raw) > cv_text.MAX_BYTES:
         return _back("inlezen", probleem="Het bestand mag maximaal 5 MB zijn.")
     choice = "bestand" if raw else ("profiel" if bron == "profiel" else "tekst")
     try:
         contact = {}
-        text = await run_in_threadpool(cv_ai.source_text, choice, tekst, raw, bestand.filename if bestand else "", contact=contact)
+        text = cv_ai.source_text(choice, tekst, raw, bestand.filename if bestand else "", contact=contact)
     except ValueError as exc:
         return _back("inlezen", probleem=str(exc))
     return templates.TemplateResponse(

@@ -8,10 +8,12 @@ import time
 from bs4 import BeautifulSoup
 
 from .. import store
+from ..store.ingestion import legacy_extraction
 from .common import (
     _skip_recent_detail,
     _tally,
     best_description,
+    finish_scan,
     make_job,
     page_text,
     safe_detail_get,
@@ -54,7 +56,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         page = safe_detail_get(client, link, entry)
         if page is None or page.status_code >= 400:
             continue
-        items = jsonld_jobs(page.text)
+        legacy = legacy_extraction(link)
+        items = jsonld_jobs(page.text, link, legacy=legacy)
         title = company = location = ""
         if items:
             data = items[0]
@@ -62,13 +65,13 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
             company = jsonld_company(data)
             if company.casefold() == str(source.get("site_name") or "").casefold():
                 company = ""  # The board named itself instead of the employer.
-            location, _lat, _lon = jsonld_location(data)
-            description = best_description(strip_html(data.get("description")), page.text)
+            location, _lat, _lon = jsonld_location(data, legacy=legacy)
+            description = best_description(strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy)
         else:
             soup = BeautifulSoup(page.text, "html.parser")
             heading = soup.find("h1")
             title = heading.get_text(" ", strip=True) if heading else ""
-            description = page_text(page.text)
+            description = page_text(page.text, legacy=legacy)
         if slug_location and not location:
             match = re.search(slug_location, link)
             if match:
@@ -91,7 +94,7 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
         time.sleep(0.4)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(links) > limit or "{page}" in listing)
 
 
 scan = _scan_html_listing

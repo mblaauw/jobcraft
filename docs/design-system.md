@@ -145,3 +145,17 @@ Use a synthetic demo, never real data. Three things need more than the dev serve
   browser. Axe leaves text on the rail gradient and the stamp disc undecided; check
   those against the colour actually behind them. On 2026-11-15 all pages, as a job
   seeker and as an administrator, at 1440 and 375 in both themes, had no violations.
+
+
+## Woordenlijst
+
+| Term | Betekenis |
+| --- | --- |
+| Matchscore | Cijfer dat de volgorde van vacatures bepaalt |
+| Voorlopige matchscore | Cijfer zonder actuele uitgebreide beoordeling |
+| Uitleg | Toelichting bij een vacature waarvoor die beschikbaar is |
+| Interessant / Minder passend | Jouw eigen stem |
+| Afgewezen | De werkgever heeft je sollicitatie afgewezen |
+| Jouw gegevens | Contactgegevens voor een cv of brief |
+| Privacy en accountgegevens | Je gegevens downloaden of je account verwijderen |
+| Alle reistijden | Geen reislimiet |

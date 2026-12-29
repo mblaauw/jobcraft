@@ -6,16 +6,19 @@
 {% set selection = user_sources[s['id']] %}
 {% set mine = selection.selected %}
 {% set status = s["last_status"] %}
+{% set succeeded = status in ('ok', 'partial') %}
 {% set h0 = health.get(s['id']) if health else none %}
-<li class="source-row" data-source-name="{{ s['name'] | lower }}"{% if (status and status != 'ok') or (h0 and (h0.failures or h0.dropped)) %} data-source-trouble{% endif %}>
+<li class="source-row" data-source-name="{{ s['name'] | lower }}"{% if (status and not succeeded) or (h0 and (h0.failures or h0.dropped)) %} data-source-trouble{% endif %}>
   <div>
-    <h3>{% if admin %}<span class="dot {{ 'ok' if status == 'ok' else ('err' if status and status != 'ok' else '') }}" title="{{ 'Laatste ophaalronde gelukt' if status == 'ok' else ('Laatste ophaalronde mislukt' if status else 'Nog niet opgehaald') }}"></span>{% endif %}{{ s["name"] }}</h3>
+    <h3>{% if admin %}<span class="dot {{ 'ok' if succeeded else ('err' if status and not succeeded else '') }}" title="{{ 'Laatste ophaalronde gelukt' if succeeded else ('Laatste ophaalronde mislukt' if status else 'Nog niet opgehaald') }}"></span>{% endif %}{{ s["name"] }}</h3>
     <ul class="meta">
       <li>{{ jobs_by_source.get(s["id"], 0) }} vacatures</li>
       <li>{% if s["last_scan_at"] %}opgehaald {{ ui.nl_date(s["last_scan_at"], time=True) }}{% else %}nog niet opgehaald{% endif %}</li>
       {% set h = health.get(s['id']) if health else none %}
-      {% if admin and status and status != 'ok' %}<li class="warn-text">{% if h and h.failures > 1 %}{{ h.failures }} rondes achter elkaar mislukt{% else %}laatste ronde mislukt{% endif %}</li>{% if h and h.reason %}<li class="subtle source-reason">{{ h.reason }}</li>{% endif %}{% endif %}
-      {% if admin and h and status == 'ok' and not h['items'] %}<li class="warn-text">laatste ronde niets gevonden</li>{% endif %}
+      {% if admin and s['id'] in review_terms %}<li class="warn-text">Controleer de toestemming voor automatisch ophalen</li>{% endif %}
+      {% if admin and status == 'partial' %}<li>Deels opgehaald, oudere vacatures blijven zichtbaar</li>{% endif %}
+      {% if admin and status and not succeeded %}<li class="warn-text">{% if h and h.failures > 1 %}{{ h.failures }} rondes achter elkaar mislukt{% else %}laatste ronde mislukt{% endif %}</li>{% if h and h.reason %}<li class="subtle source-reason">{{ h.reason }}</li>{% endif %}{% endif %}
+      {% if admin and h and succeeded and not h['items'] %}<li class="warn-text">laatste ronde niets gevonden</li>{% endif %}
       {% if admin and h and h.dropped %}<li class="warn-text">veel minder dan normaal</li>{% endif %}
     </ul>
     {% if not admin and selection.reason %}<p class="why">{{ selection.reason }}</p>{% endif %}
@@ -123,7 +126,7 @@
         <thead><tr><th>Bron</th><th>Status</th><th>Items</th><th>Nieuw</th><th>Bijgewerkt</th><th>Reden</th></tr></thead>
         <tbody>
           {% for name, entry in summary.sources.items() %}
-          <tr><td>{{ name }}</td><td>{{ {'ok':'Opgehaald','done':'Klaar','error':'Mislukt','skipped':'Overgeslagen','partial':'Gedeeltelijk opgehaald','running':'Bezig'}.get(entry.status, 'Onbekend') }}</td><td>{{ entry["items"] or 0 }}</td><td>{{ entry.new or 0 }}</td><td>{{ entry.updated or 0 }}</td><td class="subtle">{{ entry.reason or "" }}</td></tr>
+          <tr><td>{{ name }}</td><td>{{ {'ok':'Opgehaald','done':'Klaar','error':'Mislukt','skipped':'Overgeslagen','partial':'Gedeeltelijk opgehaald','running':'Bezig'}.get('partial' if entry.capped and entry.status == 'ok' else entry.status, 'Onbekend') }}</td><td>{{ entry["items"] or 0 }}</td><td>{{ entry.new or 0 }}</td><td>{{ entry.updated or 0 }}</td><td class="subtle">{{ entry.reason or "" }}</td></tr>
           {% endfor %}
         </tbody>
       </table>

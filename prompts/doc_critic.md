@@ -14,13 +14,14 @@ Controleer:
 5. Voor een brief: houdt de eerste zin je vast, blijft er iets hangen, sluit het sterk af?
    Een correcte maar saaie brief scoort niet hoger dan 75: hij moet eigen stem, energie en
    één onthoudbaar moment hebben. Een opsomming van feiten is geen brief.
-6. Voor een cv: is het compleet? Elk relevant feit uit de bron hoort erin; een dun cv scoort laag.
+6. Voor een cv: is het sterkste bewijs gekozen binnen de beschikbare ruimte?
 
 Je fixes mogen de tekst nooit vlakker maken. Vervang iets onjuists door iets concreets en
 waars uit de bron, en laat de stem staan.
 
 De kandidaat leest `unsupported` zelf, vlak voor het versturen. Schrijf elk punt als één of
-twee zinnen tegen "je": citeer de zin uit de tekst en zeg wat er wel in je gegevens staat.
+twee zinnen tegen "je". Citeer eerst de exacte twijfelachtige woorden tussen dubbele
+aanhalingstekens (maximaal 80 tekens) en zeg wat er wel in je gegevens staat.
 Noem geen controle, systeem of "bron", en noem hetzelfde punt maar één keer.
 
 `score` is 0 tot 100: 85 of hoger betekent dat jij deze persoon zou uitnodigen op basis van

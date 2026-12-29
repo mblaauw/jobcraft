@@ -4,7 +4,7 @@ import json
 import sqlite3
 from typing import Any
 
-from . import store, tenancy
+from .. import store, tenancy
 
 AGAIN = "_again"
 
@@ -67,3 +67,22 @@ def enqueue_in(
     if row["owner"] != owner:
         raise ValueError("dedupe key belongs to another owner")
     return int(row["id"])
+
+
+def enqueue_cv(kind: str, pending: dict[str, str], after_import: int | None) -> bool:
+    owner = tenancy.user_id()
+    with store.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        busy = con.execute(
+            "SELECT 1 FROM tasks WHERE owner=? AND kind IN ('cv_import','cv_coach') "
+            "AND status IN ('queued','running') AND id IS NOT ?", (owner, after_import),
+        ).fetchone()
+        if busy:
+            return False
+        enqueue_in(con, f"cv_{kind}", owner=owner, dedupe_key=f"cv:{owner}:{kind}", follow=False)
+        con.executemany(
+            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
+            "ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value",
+            ((owner, key, value) for key, value in pending.items()),
+        )
+    return True

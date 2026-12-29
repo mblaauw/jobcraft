@@ -22,16 +22,16 @@ from . import (
 )
 from .scoring.digests import current_digest
 from .scoring.rules import rule_score
-from .store import job_events, job_state
+from .store import job_state, learning
 from .store.jobs import cached_recommendations
-from .util import now_iso, now_local
+from .store.learning import ANSWERS, MAX_SKIPPED, ROUND_KEY
+from .store.learning import reason_key as _reason_key
+from .store.learning import round_state as _state
+from .util import now_local
 
-ROUND_KEY = "judge_round"
 ROUND_SIZE = 5
 POOL = 300  # the best this many unjudged vacancies within reach
 UNSURE_FROM = 150  # unsure ones only from the top: an answer on a poor match teaches little
-MAX_SKIPPED = 500
-ANSWERS = {"ja": 1, "nee": -1, "twijfel": 0}
 REASONS = {
     "soort": "Ander soort werk",
     "ver": "Te ver weg",
@@ -40,10 +40,6 @@ REASONS = {
     "zwaar": "Te zwaar of ongezond",
     "salaris": "Salaris",
 }
-
-
-def _reason_key(job_id: int) -> str:
-    return f"judgement:{job_id}"
 
 
 def _record(job_id: int) -> dict:
@@ -58,27 +54,12 @@ def reason_of(job_id: int) -> str:
     return str(_record(job_id).get("reason") or "")
 
 
-def _queue_rerank(con) -> None:
-    owner = tenancy.user_id()
-    tasks.enqueue_in(con, "rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
-
-
-def _save_meta(con, key: str, data: dict) -> None:
-    con.execute("INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES(?,?,?)",
-                (tenancy.user_id(), key, json.dumps(data)))
-
-
 def set_reason(job_id: int, reason: str) -> bool:
     """Save a reason, its history and the required pass as one change."""
     if reason not in REASONS:
         return False
-    with store.connect() as con:
-        if not job_state.record_reason(con, job_id, reason):
-            return False
-        state = _state(con)
-        if state.get("last_no") == job_id:
-            _save_meta(con, ROUND_KEY, {**state, "last_no": None})
-        _queue_rerank(con)
+    if not learning.save_reason(job_id, reason):
+        return False
     if not job_state.large_catalogue(store.WEB_WALK_LIMIT):
         _learn_now(job_id)
     return True
@@ -91,11 +72,7 @@ def vote_on(job_id: int, vote: int, *, given: str | None = None, before: dict | 
         return False
     large = job_state.large_catalogue(store.WEB_WALK_LIMIT)
     score = ranking.immediate_score(dict(job, vote=vote)) if large else None
-    with store.connect() as con:
-        job_state.record_vote(con, job_id, vote, rank=score)
-        if given:
-            _save_answer(con, job_id, given, before or {})
-        _queue_rerank(con)
+    learning.save_vote(job_id, vote, rank=score, given=given, before=before)
     if not large:
         _learn_now(job_id)
     return True
@@ -111,20 +88,6 @@ def _learn_now(job_id: int) -> None:
 
 
 # ------------------------------------------------------------------ the daily round
-
-
-def _state(con=None) -> dict:
-    if con is None:
-        raw = store.meta_get(ROUND_KEY)
-    else:
-        row = con.execute("SELECT value FROM user_meta WHERE owner=? AND key=?",
-                          (tenancy.user_id(), ROUND_KEY)).fetchone()
-        raw = row[0] if row else None
-    try:
-        data = json.loads(raw or "{}")
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _disagree(job, digest: str) -> float:
@@ -229,22 +192,4 @@ def answer(job_id: int, given: str) -> None:
     if vote:
         vote_on(job_id, vote, given=given, before=before)
     elif job:
-        with store.connect() as con:
-            con.execute("BEGIN IMMEDIATE")
-            _save_answer(con, job_id, given, before)
-
-
-def _save_answer(con, job_id: int, given: str, before: dict) -> None:
-    state = _state(con)
-    asked = job_id in (state.get("ids") or [])
-    _save_meta(con, _reason_key(job_id), {
-        "answer": given, "asked": asked, "rank_before": None, **before, "at": now_iso(),
-    })
-    job_events._add(con, job_id, "judgement", given, detail={"asked": asked})
-    if not ANSWERS[given]:
-        state["skipped"] = [*(state.get("skipped") or []), job_id][-MAX_SKIPPED:]
-    state["last_no"] = job_id if given == "nee" else None
-    if asked:
-        state["ids"].remove(job_id)
-        state["done"] = int(state.get("done") or 0) + 1
-    _save_meta(con, ROUND_KEY, state)
+        learning.save_skip(job_id, given, before)

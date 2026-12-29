@@ -5,7 +5,13 @@ import json
 import httpx
 import pytest
 
-from app.llm_client import LLMAuthError, LLMError, LLMSchemaError, OpenAICompatClient
+from app.llm_client import (
+    LLMAuthError,
+    LLMError,
+    LLMSchemaError,
+    OpenAICompatClient,
+    PromptTooLarge,
+)
 
 pytestmark = pytest.mark.usefixtures("known_provider_caps")
 
@@ -179,9 +185,9 @@ def test_the_answer_may_only_fill_what_the_prompt_leaves_under_the_ceiling():
 
     client = _client(handler)
     client.complete([{"role": "user", "content": "x" * 4000}])
-    assert 3000 <= seen[0] <= 3096  # ceiling 4096: the prompt's share is taken off
+    assert 2600 <= seen[0] <= 2700  # ceiling 4096: the prompt's share is taken off
     # A prompt that leaves no room is refused unpaid: it would stop the account for the day.
-    with pytest.raises(LLMSchemaError, match="te lang"):  # the kind a match round sets aside for the day
+    with pytest.raises(PromptTooLarge, match="te lang"):
         client.complete([{"role": "user", "content": "x" * 16000}])
     assert len(seen) == 1
 

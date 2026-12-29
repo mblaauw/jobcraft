@@ -106,4 +106,3 @@ templates.env.globals["open_coach_count"] = _open_coach_count
 templates.env.filters["amsterdam"] = _amsterdam
 templates.env.filters["prose"] = profile_view.render
 templates.env.filters["teaser"] = profile_view.teaser
-templates.env.filters["hidden_heading"] = profile.is_hidden_heading

@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import random
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -49,6 +50,38 @@ class LLMAuthError(LLMError):
 
 class LLMRateLimited(LLMError):
     pass
+
+
+class SchemaRefused(LLMError):
+    """The provider explicitly rejected a response format that was sent."""
+
+
+def _rejected_field(response: httpx.Response) -> str:
+    """Only trust a named error field or a direct rejection, never an echoed request."""
+    if response.status_code not in (400, 422):
+        return ""
+    try:
+        data = response.json()
+    except (ValueError, RecursionError):
+        data = {"message": response.text[:256]}
+    error = data.get("error", data) if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return ""
+    if isinstance(error.get("param"), str) and error["param"]:
+        field = error["param"].split(".")[0]
+    else:
+        message = str(error.get("message", "")).casefold().strip().replace("'", "").replace('"', "")
+        key = r"(response_format|json_schema|thinking|reasoning_effort)\b"
+        rejected = r"(?:unsupported|unknown|invalid|not supported|cannot be represented|not allowed)"
+        match = re.match(key + r"[: ]+(?:is )?" + rejected, message) or re.match(
+            rejected + r"(?: parameter| field)?[: ]+" + key, message
+        )
+        field = match[1] if match else ""
+    return "response_format" if field == "json_schema" else field
+
+
+class PromptTooLarge(LLMError):
+    """Local limit, safe to retry after reconfiguration."""
 
 
 class LLMSchemaError(LLMError):
@@ -124,8 +157,7 @@ class OpenAICompatClient:
         # was then thrown away and the account stopped for the day.
         room = ai_budget.answer_room(json.dumps(body, ensure_ascii=False))
         if not room:
-            # This request's own problem, like an unreadable answer: a match round skips it for today.
-            raise LLMSchemaError("De vraag is te lang voor de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
+            raise PromptTooLarge("De vraag is te lang voor de limiet per aanroep (LLM_MAX_CALL_TOKENS).")
         return room
 
     def stream_complete(
@@ -233,7 +265,9 @@ class OpenAICompatClient:
                     raise last_error
                 if response.status_code >= 500:
                     last_error = LLMError(f"LLM-provider HTTP {response.status_code}")
-                elif response.status_code == 400 and extra:
+                elif "response_format" in body and _rejected_field(response) == "response_format":
+                    raise SchemaRefused("De AI-dienst weigert het antwoordformaat.")
+                elif extra and _rejected_field(response) in extra:
                     # A model that does not take this reasoning setting answers without it,
                     # rather than failing someone's verdict or letter over a tuning knob.
                     log.warning("model %s refused reasoning=%s; asking again without it", body["model"], reasoning)

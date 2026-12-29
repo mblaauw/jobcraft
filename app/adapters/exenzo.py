@@ -9,14 +9,23 @@ from __future__ import annotations
 import time
 
 from .. import store
-from .common import SHORT_SUMMARY, _tally, best_description, make_job, safe_detail_get, strip_html
+from ..store.ingestion import legacy_extraction
+from .common import (
+    SHORT_SUMMARY,
+    _tally,
+    best_description,
+    finish_scan,
+    make_job,
+    safe_detail_get,
+    strip_html,
+)
 from .jsonld import jsonld_jobs
 
 DETAIL_DAYS = 14
 
 
 def normalize_exenzo(source: dict, item: dict) -> dict | None:
-    title = strip_html(item.get("title"))
+    title = strip_html(item.get("title"), legacy=True)
     slug = item.get("slug")
     public_site = source.get("public_site", "https://greenjobs.nl").rstrip("/")
     url = f"{public_site}/vacature/{slug}" if slug else ""
@@ -36,7 +45,7 @@ def normalize_exenzo(source: dict, item: dict) -> dict | None:
         company=item.get("organisation_name") or "",
         location=str(location),
         hours=hours,
-        description=strip_html(item.get("description")),
+        description=strip_html(item.get("description"), legacy=legacy_extraction(url)),
         posted_at=str(item.get("created_at") or ""),
         lat=item.get("lat"),
         lon=item.get("lon"),
@@ -49,8 +58,10 @@ def _full_text(client, url: str, entry: dict) -> str | None:
     time.sleep(0.4)
     if page is None or page.status_code >= 400:
         return None
-    found = jsonld_jobs(page.text)
-    text = best_description(strip_html(found[0].get("description")) if found else "", page.text)
+    legacy = legacy_extraction(url)
+    found = jsonld_jobs(page.text, url, legacy=legacy)
+    summary = strip_html(found[0].get("description"), legacy=legacy) if found else ""
+    text = best_description(summary, page.text, legacy=legacy)
     return text if len(text) >= SHORT_SUMMARY else None
 
 
@@ -61,6 +72,7 @@ def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
     max_pages = int(source.get("max_pages", 3))
     limit = limit_per_source or per_page * max_pages
     collected = 0
+    items = []
     budget = int(source.get("detail_cap", 60)) if source.get("enrich_details") else 0
     for page_number in range(1, max_pages + 1):
         params: dict = {"limit": per_page, "page": page_number}
@@ -80,6 +92,8 @@ def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
                 if store.touch_recent_detail(job["url"], DETAIL_DAYS * 86400):
                     _tally(entry, summary, False)  # read in full not long ago; keep that text
                     collected += 1
+                    if collected >= limit:
+                        break
                     continue
                 if budget > 0:
                     budget -= 1
@@ -94,7 +108,7 @@ def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
         if collected >= limit or len(items) < per_page:
             break
         time.sleep(0.5)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=collected >= limit or len(items) >= per_page)
 
 
 

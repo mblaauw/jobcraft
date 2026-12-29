@@ -35,8 +35,19 @@ def get_profile(owner: str | None = None) -> str | None:
 
 
 
-def set_profile(profile_md: str, owner: str | None = None) -> None:
+def profile_updated() -> str | None:
     with connect() as con:
+        row = con.execute("SELECT updated_at FROM profiles WHERE owner=?", (tenancy.user_id(),)).fetchone()
+    return row[0] if row else None
+
+
+def set_profile(profile_md: str, owner: str | None = None, *, archive: str = "", note: str = "") -> None:
+    with connect() as con:
+        if archive:
+            con.execute(
+                "INSERT INTO profile_versions(created_at,path,note,owner) VALUES (?,?,?,?)",
+                (now(), archive, note, owner or tenancy.user_id()),
+            )
         con.execute(
             "INSERT INTO profiles(owner, profile_md, updated_at) VALUES (?,?,?) "
             "ON CONFLICT(owner) DO UPDATE SET profile_md=excluded.profile_md, "
@@ -163,3 +174,19 @@ def active_owners_with_profile() -> list[str]:
         ).fetchall()
     return [row["id"] for row in rows]
 
+
+
+def digest_recipients(today: str) -> list[str]:
+    with connect() as con:
+        owners = con.execute(
+            """SELECT u.id FROM users u JOIN profiles p ON p.owner=u.id
+               JOIN user_meta enabled ON enabled.owner=u.id AND enabled.key='digest_enabled'
+               JOIN user_meta address ON address.owner=u.id AND address.key='digest_email'
+               WHERE u.active=1 AND enabled.value='1' AND address.value<>''
+                 AND NOT EXISTS (SELECT 1 FROM user_meta d WHERE d.owner=u.id
+                                 AND d.key='digest_last_date' AND d.value=?)
+                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.dedupe_key='digest:' || u.id
+                                 AND t.status IN ('queued','running'))""",
+            (today,),
+        ).fetchall()
+    return [row["id"] for row in owners]

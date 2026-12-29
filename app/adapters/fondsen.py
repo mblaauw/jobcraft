@@ -7,7 +7,8 @@ import time
 from bs4 import BeautifulSoup
 
 from .. import store
-from .common import _skip_recent_detail, _tally, make_job, page_text, safe_detail_get
+from ..store.ingestion import legacy_extraction
+from .common import _skip_recent_detail, _tally, finish_scan, make_job, page_text, safe_detail_get
 
 
 def _scan_fondsen(client, source, entry, summary, limit_per_source=None) -> None:
@@ -33,13 +34,13 @@ def _scan_fondsen(client, source, entry, summary, limit_per_source=None) -> None
         page_soup = BeautifulSoup(page.text, "html.parser")
         heading = page_soup.find("h1")
         title = heading.get_text(" ", strip=True) if heading else ""
-        description = page_text(page.text)
+        description = page_text(page.text, legacy=legacy_extraction(link))
         if not title:
             title = description[:80]
         _, created = store.upsert_job(make_job(source["id"], link, title, description=description))
         _tally(entry, summary, created)
         time.sleep(0.4)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(links) > limit)
 
 
 

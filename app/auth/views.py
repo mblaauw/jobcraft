@@ -23,7 +23,6 @@ def _login_response(
     *,
     error: str = "",
     notice: str = "",
-    username: str = "",
     next_url: str = "",
     status_code: int = 200,
     headers: dict | None = None,
@@ -31,7 +30,11 @@ def _login_response(
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"error": error, "notice": notice, "username": username, "next_url": next_url},
+        {
+            "error": error, "notice": notice, "next_url": next_url,
+            "expired": request.query_params.get("expired") == "1",
+            "reset": request.query_params.get("reset") == "1",
+        },
         status_code=status_code,
         headers=headers,
     )
@@ -79,14 +82,31 @@ def _digest_view() -> dict:
     return view
 
 
-def _account_response(request: Request, *, user: dict, error: str = "", status_code: int = 200):
+def _saved_contact() -> dict:
+    from .. import document_contact
+
+    try:
+        return document_contact.for_document()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):  # The sign-in tables can exist before workspace setup.
+            return {}
+        raise
+
+
+def _account_response(
+    request: Request, *, user: dict, error: str = "", status_code: int = 200,
+    contact: dict | None = None, contact_errors: dict | None = None,
+):
+    seeker = profile.seeker(user)
     row = _get_user_by_id(user["id"])
     return templates.TemplateResponse(
         request,
         "account.html",
         {
             "account": _account_view(row) if row is not None else user,
-            "seeker": profile.seeker(user),
+            "seeker": seeker,
+            "contact": contact if contact is not None else (_saved_contact() if seeker else {}),
+            "contact_errors": contact_errors or {},
             "devices": _session_count(user["id"]),
             "error": error,
             "has_cv": config.seed_file(config.seed_files()["cv"]).is_file(),
@@ -107,7 +127,7 @@ ACTIVITY_LABELS = {
     "logout": "Uitgelogd",
     "invite_used": "Account gemaakt via uitnodiging",
     "password_changed": "Wachtwoord gewijzigd",
-    "password_reset": "Wachtwoord opnieuw ingesteld door beheerder",
+    "password_reset": "Herstellink gemaakt door beheerder",
     "deactivated": "Gedeactiveerd door beheerder",
     "activated": "Geactiveerd door beheerder",
     "sessions_revoked": "Overal uitgelogd",
@@ -118,8 +138,8 @@ ACTIVITY_PERIODS = {"dag": 1, "week": 7, "maand": 31}
 CONFIRMATIONS = {
     "reset-password": (
         "Nieuw wachtwoord voor {name}?",
-        "{name} krijgt een eenmalig wachtwoord dat je persoonlijk doorgeeft, en wordt op alle apparaten uitgelogd. Het oude wachtwoord werkt daarna niet meer.",
-        "Ja, nieuw wachtwoord",
+        "{name} wordt op alle apparaten uitgelogd. Het oude wachtwoord en eerdere links werken niet meer. Geef de herstellink persoonlijk door binnen een uur.",
+        "Ja, maak herstellink",
     ),
     "deactivate": (
         "{name} deactiveren?",
@@ -216,9 +236,13 @@ def _users_response(
     new_password: str = "",
     created_username: str = "",
     invite_link: str = "",
+    invite_ref: str = "",
+    reset_link: str = "",
     confirm: dict | None = None,
     status_code: int = 200,
 ):
+    from .invites import pending_invites
+
     rows = _list_users()
     last, failed, agents = store.last_logins(), store.failed_per_user(days=1), _sessions_by_user()
     return templates.TemplateResponse(
@@ -237,6 +261,9 @@ def _users_response(
             "new_password": new_password,
             "created_username": created_username,
             "invite_link": invite_link,
+            "invite_ref": invite_ref,
+            "pending_invites": pending_invites(),
+            "reset_link": reset_link,
         },
         status_code=status_code,
     )

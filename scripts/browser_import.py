@@ -5,8 +5,9 @@ Gebruik:
     uv run --with playwright playwright install chromium      # eenmalig
     uv run --with playwright python scripts/browser_import.py <target> [--limit N]
 
-Schrijft `data/imports/<target>.json` in het formaat dat de `local-json` adapter
-leest:
+Schrijft naar data/imports/<target>.json, of naar APP_DATA_DIR/imports als die
+map is ingesteld. Zet daarna de bijbehorende bron aan en kies "Nu ophalen".
+Het bestand heeft het formaat van de local-json adapter.
 
     {"source": "<target>", "fetched_at": "...", "jobs": [{url, title, company,
       location, hours, description}]}
@@ -20,12 +21,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IMPORT_DIR = ROOT / "data" / "imports"
 
 # Per doel: lijstpagina, selectors en optionele detailstap. Vul selectors aan na
 # een eerste inspectie; de kaarttekst wordt als titel gebruikt tenzij er een
@@ -131,9 +132,11 @@ def main() -> int:
     parser.add_argument("target", choices=sorted(TARGETS))
     parser.add_argument("--limit", type=int, default=25)
     args = parser.parse_args()
-    IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+    data = os.environ.get("APP_DATA_DIR") or ROOT / "data"
+    import_dir = Path(data).expanduser().resolve() / "imports"
+    import_dir.mkdir(parents=True, exist_ok=True)
     payload = scrape(args.target, args.limit)
-    out = IMPORT_DIR / f"{args.target}.json"
+    out = import_dir / f"{args.target}.json"
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     print(f"{len(payload['jobs'])} vacatures geschreven naar {out}")
     return 0

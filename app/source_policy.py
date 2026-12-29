@@ -13,7 +13,7 @@ def seed_metadata() -> dict[str, dict]:
     path = Path(__file__).resolve().parent.parent / "seeds" / "sources.yaml"
     payload = yaml.safe_load(path.read_text()) or {}
     return {
-        item["id"]: {key: item[key] for key in ("scope", "regions") if key in item}
+        item["id"]: {key: item[key] for key in ("scope", "regions", "review_terms") if key in item}
         for item in payload.get("sources", [])
     }
 

@@ -72,6 +72,30 @@
   </section>
   {% endif %}
 
+  {% if seeker %}
+  <section class="setting" id="contact" aria-labelledby="contact-title">
+    <div class="setting-about">
+      <h2 id="contact-title">Contactgegevens</h2>
+      <p>Deze gegevens staan boven aan nieuwe cv’s en brieven. Ze gaan niet naar de AI. Eerdere documenten en je adres voor de dagelijkse mail blijven gelijk.</p>
+    </div>
+    <div class="setting-body">
+      {% if request.query_params.get('contact') and not contact_errors %}<p role="status" class="banner ok">Je contactgegevens zijn opgeslagen.</p>{% endif %}
+      <form method="post" action="/account/contact" class="form-stack account-form">
+        {{ csrf_input(request) }}
+        {% for key, label, kind, autocomplete in [('name','Volledige naam','text','name'), ('email','E-mailadres','email','email'), ('phone','Telefoon','tel','tel'), ('place','Woonplaats','text','address-level2'), ('linkedin','LinkedIn','url','url')] %}
+        <div class="field">
+          <label for="contact-{{ key }}">{{ label }}</label>
+          <input id="contact-{{ key }}" name="{{ key }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" maxlength="160" value="{{ contact.get(key, '') }}"
+            {% if key in contact_errors %}aria-invalid="true" aria-describedby="contact-{{ key }}-error"{% if key == contact_errors | first %} autofocus{% endif %}{% endif %}>
+          {% if key in contact_errors %}<span class="warn-text small" id="contact-{{ key }}-error">{{ contact_errors[key] }}</span>{% endif %}
+        </div>
+        {% endfor %}
+        <div><button class="button" type="submit">Contactgegevens opslaan</button></div>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="setting" aria-labelledby="password-title">
     <div class="setting-about">
       <h2 id="password-title">Wachtwoord wijzigen</h2>
@@ -122,7 +146,7 @@
 
   <section class="setting" aria-labelledby="data-title">
     <div class="setting-about">
-      <h2 id="data-title">Jouw gegevens</h2>
+      <h2 id="data-title">Privacy en accountgegevens</h2>
       <p>Het AI-logboek bewaart gebruiksgegevens {{ ai_days }} {{ 'dag' if ai_days == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Ook je invoer en de antwoorden van de AI worden op de server bewaard. Die kunnen persoonlijke gegevens bevatten.{% else %}Bij nieuwe aanroepen slaan we je invoer en de antwoorden van de AI niet op in dit logboek.{% endif %}</p>
       <p>Om misbruik te herkennen bewaren we {{ login_days }} {{ 'dag' if login_days == 1 else 'dagen' }} het moment, je adres en je browser bij het inloggen.</p>
       <p>We houden {{ activity_days }} {{ 'dag' if activity_days == 1 else 'dagen' }} bij wanneer je welke onderdelen gebruikt. Je export bevat deze gegevens.</p>

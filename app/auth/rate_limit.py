@@ -6,6 +6,8 @@ import time
 
 from fastapi import Request
 
+from ..store.auth_events import failure_tag
+
 _FAILURE_WINDOW_SECONDS = 900.0
 
 
@@ -44,8 +46,7 @@ def _prune_failures(now: float) -> None:
 
 def _failure_key(request: Request, username: str) -> str:
     host = request.client.host if request.client else "?"
-    # Cut to size: the key and the log line must not grow with whatever was posted.
-    return f"{host}|{username.strip().lower()[:64]}"
+    return f"{host}|{failure_tag(username)}"
 
 
 

@@ -25,8 +25,8 @@ log = logging.getLogger("jobcraft")
 
 def _profile_meta() -> dict:
     exists = profile.profile_exists()
-    updated = None
-    if exists:
+    updated = store.profile_updated()
+    if exists and not updated:
         updated = datetime.fromtimestamp(
             config.user_path(profile.PROFILE_FILE).stat().st_mtime, UTC
         ).isoformat()

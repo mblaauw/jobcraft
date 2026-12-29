@@ -1,4 +1,4 @@
-"""The 3-minute start: CV, quick choices, real vacancies, then three real questions."""
+"""Quick start: CV, quick choices, real vacancies, then three real questions."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import logging
 from contextlib import suppress
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import (
@@ -20,6 +19,7 @@ from .. import (
     feedback,
     geo,
     onboarding,
+    paid_work,
     profile,
     ranking,
     store,
@@ -28,7 +28,10 @@ from .. import (
     vacancy_text,
 )
 from ..auth import require_user
+from ..profile_sections import public_answer
 from ..scoring import reasons
+from ..store.swipes import answer_swipe
+from ..submitted_form import SubmittedForm
 from ..util import now_iso
 from ..web import templates
 from ..workspace_edits import editing
@@ -41,6 +44,8 @@ router = APIRouter(dependencies=[Depends(require_user)])
 
 
 def _page(request: Request, name: str, step: int | None, **context) -> HTMLResponse:
+    if step in (3, 4):
+        context["previous_job"] = json.loads(store.meta_get("last_swipe") or "{}").get("job")
     return templates.TemplateResponse(request, name, {"step": step, **context})
 
 
@@ -79,10 +84,10 @@ def _update(form) -> bool:
 
 
 @router.post("/start/cv", response_class=HTMLResponse)
-async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
-    update = _update(await request.form())
+def start_cv_upload(request: Request, form: SubmittedForm, cv: UploadFile = File(...)):
+    update = _update(form)
     step = None if update else 1
-    raw = await cv.read(cv_text.MAX_BYTES + 1)
+    raw = cv.file.read(cv_text.MAX_BYTES + 1)
     if len(raw) > cv_text.MAX_BYTES:
         return _page(request, "start_cv.html", step, update=update, error="Het bestand mag maximaal 5 MB zijn.")
     filename = cv.filename or ""
@@ -93,7 +98,7 @@ async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
         return cv_text.read_cv(text, display_name), cv_text.contact_of(text)
 
     try:
-        found, contact = await run_in_threadpool(read)
+        found, contact = read()
     except ValueError as exc:
         return _page(request, "start_cv.html", step, update=update, error=str(exc))
     token = ""
@@ -117,8 +122,8 @@ async def start_cv_upload(request: Request, cv: UploadFile = File(...)):
 
 
 @router.post("/start/cv/confirm")
-async def start_cv_confirm(request: Request):
-    return await run_in_threadpool(_confirm_cv, request, await request.form())
+def start_cv_confirm(request: Request, form: SubmittedForm):
+    return _confirm_cv(request, form)
 
 
 @editing()
@@ -196,6 +201,7 @@ def start_own_vacancy():
 @router.get("/start/keuzes", response_class=HTMLResponse)
 def start_choices(request: Request):
     preferences = profile.read_preferences()
+    minutes = onboarding.longest_budget(preferences["home"])
     return _page(
         request,
         "start_choices.html",
@@ -204,10 +210,8 @@ def start_choices(request: Request):
         roles=", ".join(track["name"] for track in preferences["tracks"]),
         veto=", ".join(preferences["keywords"]["veto"]),
         hours_choice=onboarding.hours_choice(preferences),
-        travel_choices=onboarding.TRAVEL_CHOICES,
-        travel_current=min(
-            onboarding.TRAVEL_CHOICES, key=lambda value: abs(value - onboarding.longest_budget(preferences["home"]))
-        ),
+        travel_choices=sorted({*onboarding.TRAVEL_CHOICES, minutes}),
+        travel_current=minutes,
         travel_modes=onboarding.TRAVEL_MODES,
         modes_current=onboarding.current_modes(preferences["home"]),
         salary_choices=onboarding.SALARY_CHOICES,
@@ -219,8 +223,7 @@ def start_choices(request: Request):
 
 
 @router.post("/start/keuzes/teller")
-async def start_count(request: Request):
-    form = await request.form()
+def start_count(request: Request, form: SubmittedForm):
     preferences = profile.read_preferences()
     preference_forms.apply_choices(preferences, form)
     if "original_home" in form:
@@ -228,20 +231,19 @@ async def start_count(request: Request):
         if error:
             home = None
     else:
-        home = onboarding.home_from_form(form)
+        home = onboarding.home_from_form(form, preferences["home"])
     if home:
         preferences["home"] = home
-    count = await run_in_threadpool(onboarding.catalogue_count, preferences)
+    count = onboarding.catalogue_count(preferences)
     return {"count": count, "place_known": home is not None}
 
 
 @router.post("/start/keuzes")
-async def start_choices_save(request: Request):
-    form = await request.form()
+def start_choices_save(request: Request, form: SubmittedForm):
     with editing():
         preferences = profile.read_preferences()
         roles, tracks_changed = preference_forms.apply_choices(preferences, form)
-        if home := onboarding.home_from_form(form):
+        if home := onboarding.home_from_form(form, preferences["home"]):
             preferences["home"] = home
         profile.write_preferences(preferences)
         onboarding.save_roles(roles, tracks_changed, "snelle start")
@@ -249,9 +251,10 @@ async def start_choices_save(request: Request):
         _assess_soon("match" if tracks_changed else "rerank")
         return RedirectResponse(url="/jobs", status_code=303)
     # The picks need ranks now; the full pass waits for the swipe votes (below).
-    await run_in_threadpool(ranking.rerank_all, limit=store.WEB_WALK_LIMIT)
-    store.meta_set("start_swipe", json.dumps(await run_in_threadpool(onboarding.pick_swipes)))
+    ranking.rerank_all(limit=store.WEB_WALK_LIMIT)
+    store.meta_set("start_swipe", json.dumps(onboarding.pick_swipes()))
     store.meta_set("start_swipe_done", "0")
+    store.meta_set("last_swipe", "")
     return RedirectResponse(url="/start/vacatures", status_code=303)
 
 
@@ -300,15 +303,9 @@ def start_swipe_stop():
 @router.post("/start/vacatures/{job_id}")
 def start_swipe_answer(job_id: int, answer: str = Form(...)):
     queue = onboarding.swipe_queue()
-    if job_id in queue:
-        if answer in ("ja", "nee"):
-            store.set_job_vote(job_id, 1 if answer == "ja" else -1)
-        queue.remove(job_id)
-        store.meta_set("start_swipe", json.dumps(queue))
-        store.meta_set("start_swipe_done", str(int(store.meta_get("start_swipe_done") or 0) + 1))
-        if not queue:  # Learn from all answers at once instead of after every tap.
-            feedback.rebuild()
-            _rerank_in_worker()
+    if answer_swipe(job_id, answer, queue) and (answer == "undo" or len(queue) == 1):
+        feedback.rebuild()
+        _rerank_in_worker()
     return RedirectResponse(url="/start/vacatures", status_code=303)
 
 
@@ -319,6 +316,7 @@ def start_swipe_answer(job_id: int, answer: str = Form(...)):
 def start_questions(request: Request):
     exchanges = onboarding.exchanges_saved()
     pending = next((item for item in exchanges if item["answer"] is None), None)
+    status = (tasks.latest("question", owner=tenancy.user_id()) or {}).get("status")
     return _page(
         request,
         "start_questions.html",
@@ -326,44 +324,48 @@ def start_questions(request: Request):
         pending=pending,
         number=len(exchanges),
         total=onboarding.MAX_QUESTIONS,
-        unavailable=request.query_params.get("niet") == "1",
+        waiting=status in ("queued", "running"),
+        unavailable=status == "error",
     )
 
 
 @router.post("/start/vragen/volgende")
+@editing()
 def start_questions_next():
     exchanges = onboarding.exchanges_saved()
     if len(exchanges) >= onboarding.MAX_QUESTIONS or any(item["answer"] is None for item in exchanges):
         return RedirectResponse(url="/start/vragen", status_code=303)
-    if not onboarding.ask_next(exchanges):
-        return RedirectResponse(url="/start/vragen?niet=1", status_code=303)
+    paid_work.enqueue_question()
     return RedirectResponse(url="/start/vragen", status_code=303)
 
 
 @router.post("/start/vragen/antwoord")
-def start_questions_answer(answer: str = Form(...)):
+@editing()
+def start_questions_answer(answer: str = Form(...), question_id: str = Form("")):
     exchanges = onboarding.exchanges_saved()
     pending = next((item for item in exchanges if item["answer"] is None), None)
-    text = " ".join(answer.split())[:2000]
-    if pending is None or not text:
+    text = public_answer(answer)
+    if pending is None or not answer.strip() or question_id != pending.get("id", "legacy"):
         return RedirectResponse(url="/start/vragen", status_code=303)
     pending["answer"] = text
     store.meta_set("start_questions", json.dumps(exchanges, ensure_ascii=False))
-    profile.append_answer(pending["question"], text)
+    profile.append_answer(public_answer(pending["question"]), text)
     if len(exchanges) >= onboarding.MAX_QUESTIONS:
         return _finish()
-    if not onboarding.ask_next(exchanges):
-        return _finish()
+    paid_work.enqueue_question()
     return RedirectResponse(url="/start/vragen", status_code=303)
 
 
+@editing()
 def _finish(assess: bool = True) -> RedirectResponse:
+    store.meta_set("last_swipe", "")
+    store.meta_set("question_request", "")
     answered = [item for item in onboarding.exchanges_saved() if item["answer"]]
     if answered:
         profile.merge_sections(
             {
                 onboarding.ANSWERS_HEADING: "\n\n".join(
-                    f"**{item['question']}**\n{item['answer']}" for item in answered
+                    f"**{public_answer(item['question'])}**\n{public_answer(item['answer'])}" for item in answered
                 )
             }
         )

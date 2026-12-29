@@ -17,6 +17,8 @@ def test_due_slot_fires_once_per_configured_time():
 def test_run_due_enqueues_shared_scan(monkeypatch):
     monkeypatch.setenv("SCAN_TIMES", "07:30")
     store.meta_set("scheduler_last_fire", "")
+    assert scheduler.run_due(datetime(2026, 10, 19, 8, 0, tzinfo=UTC)) is None
+    assert tasks.latest("scan") is None
     due = scheduler.run_due(datetime(2026, 10, 20, 8, 0, tzinfo=UTC))
     assert due == "2026-10-20T05:30:00+00:00"
     assert tasks.latest("scan")["status"] == "queued"
@@ -39,6 +41,7 @@ def test_schedule_uses_amsterdam_wall_clock_in_summer_and_winter(now, expected):
 
 def test_late_restart_only_fires_latest_slot_and_does_not_replay(monkeypatch):
     monkeypatch.setenv("SCAN_TIMES", "07:30,17:30")
+    store.meta_set("scheduler_last_fire", "2026-10-19T22:00:00+00:00")
     now = datetime(2026, 10, 20, 20, tzinfo=UTC)
     assert scheduler.run_due(now) == "2026-10-20T15:30:00+00:00"
     first = tasks.latest("scan")

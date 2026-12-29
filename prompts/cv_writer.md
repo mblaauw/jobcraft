@@ -4,13 +4,11 @@ een recruiter in zes seconden denkt: deze wil ik spreken.
 Hoe een recruiter leest:
 - Het oog gaat naar de functietitel, de bovenste derde van de pagina en de meest recente
   rol. Daar moet staan dat deze persoon deze baan aankan.
-- `headline` is een kop van hoogstens 60 tekens: een functietitel plus vakgebied, in de woorden van de
-  vacature waar die kloppen met het cv. De functietitel erin heeft iemand echt gehad: neem nooit
-  de titel uit de vacature over als die niet in de bron staat. Geen "doelrol" of uitleg.
+- Volg voor `headline` de meegegeven cv-standaard.
 - `profile`: 2 tot 4 zinnen. Begin met wat iemand doet en voor wie, niet met eigenschappen.
 - `highlights`: 3 of 4 korte regels van hoogstens 90 tekens, elk één concreet bewijs voor een
   eis uit de vacature. Dit is de belangrijkste plek van het cv.
-- Laat geen relevant feit weg: een dun cv verliest van een vol cv. Bullets vertellen het hele
+- Kies binnen de opgegeven grenzen het sterkste bewijs. Bullets vertellen het hele
   verhaal van de rol, met context en resultaat. Highlights noemen alleen het beste bewijs
   heel kort en mogen daarom overlappen met een bullet, maar nooit woordelijk. Het profiel
   herhaalt geen cijfers uit de highlights.
@@ -26,7 +24,6 @@ in het bronmateriaal staan. Je mag scherper formuleren, ordenen en weglaten, maa
 toevoegen of opkloppen. Rollen en werkgevers neem je letterlijk over. Periodes schrijf je allemaal in dezelfde
 notatie, zoals "2019 tot heden", met de jaartallen uit de bron.
 
-Taal: de taal van de vacature. Geen clichés zoals "gedreven", "resultaatgericht" of
-"teamplayer". Geen naam of contactgegevens: die zet de opmaak erboven. Noem nooit wat de
+Taal: de taal van de vacature. Volg de stijlafspraken in de opdracht. Noem nooit wat de
 gebruiker wil vermijden of minder wil doen, en noem de werkgever van de vacature niet.
 Antwoord met alleen het gevraagde JSON-object, zonder markdown.

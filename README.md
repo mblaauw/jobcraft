@@ -15,6 +15,11 @@ The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own
 | PDF conversion | LibreOffice, bundled with the image |
 | Optional email | Configured SMTP server |
 
+Without provider keys, search, filters, saving, the board and voting work locally.
+New accounts see all travel distances until they choose a limit. A match score
+orders vacancies. Detailed AI explanations appear only for selected jobs. A vote
+never buys one. Check Vacancies for updates unless you configured email delivery.
+
 ## Quick start
 
 Install Python 3.12+ and `uv`. Use a new directory for the first run. Provider keys are optional.
@@ -26,7 +31,7 @@ uv sync
 test -e .env.local || cp .env.example .env.local
 # edit .env.local: APP_USER and a unique APP_PASSWORD. Leave unused provider keys empty.
 set -a; source .env.local; set +a
-uv run uvicorn app.main:app --reload --port 8080
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8080 --no-access-log
 ```
 
 Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
@@ -127,7 +132,7 @@ data/
   profile/               legacy profile, preferences, answer log, history
   users/<id>/            per-account profile, jobs, templates and seed files
   templates/             CV template + identity derived from the account's CV
-  sources.yaml           shared source configuration
+  sources.yaml           first-run import for the shared source configuration
 seed/                    optional local bootstrap material (never committed)
 .runtime/                local runtime logs and one-time account bootstrap
 ```
@@ -135,14 +140,18 @@ seed/                    optional local bootstrap material (never committed)
 Never commit `data/`, `seed/`, `.runtime/` or environment files. The repository
 also ignores databases, generated documents and common secret files.
 
-Matching can send the public profile excerpt, search preferences, approximate
-travel information and vacancy details to configured providers. Writing can also
-send employer research, answers, saved stories and existing draft text. Keep
-sensitive notes under `Privé` or `Open vragen`. When editing a single section,
-pasted headings stay inside it. In the full Markdown editor, a new top-level
-section can make subsequent text public. Check older profiles and documents
-separately. The private sections are excluded from
-the public excerpt. Review the text shown before you send a CV. Automatic
+Matching can send a public profile excerpt, search preferences, approximate travel
+information and vacancy details. Document writing can send public facts, employer
+research and vacancy text. Free-form Studio notes, personal stories and plan answers
+stay local. Quick-start answers become profile material used in matching and follow-up
+questions. Enter only information you want to share with those providers.
+
+Keep private text under `Privé`, `Persoonsgegevens` or `Open vragen`. Private labels
+also cover compounds like `Privéadres`. A workplace such as `Privékliniek` remains
+visible. Unrecognised sibling headings stay private until a recognised public section,
+such as `Werkervaring`, resumes. See `app/profile_sections.py` for the full list.
+SQLite holds the current profile. The Markdown file is a local export and a fallback
+for older workspaces without a database profile. Review the text shown before you send a CV. Automatic
 redaction can miss identifiers in prose. Provider retention is separate from
 the local log. An original Word layout retains its original work history. Review that content before sending.
 
@@ -163,14 +172,24 @@ personal data. A clean copy retains private profiles and historical documents.
 Before upgrading, follow the [backup and restore drill](docs/backup-restore.md)
 and open restored documents from both account layouts in a disposable copy.
 
+### Optional offline retention
+
+Stop the web process and worker, make a private backup and run
+`uv run python scripts/retention.py` to preview counts. Add `--apply` to
+delete unreferenced expired public jobs last seen over 180 days ago and usage
+records over 365 days old. Unconfirmed charges remain. Pending tasks block deletion. This changes historical totals. Retention is manual.
+Account removal requests a WAL checkpoint after deletion. Other readers can delay
+truncation. Existing backups and exports need their own retention policy.
+
 ## Accounts
 
 - New accounts start empty: no profile, preferences, votes, matches or documents.
 - A new account can upload its own base CV (PDF or Word) through **Account**.
-- Administrators manage accounts and shared sources; admin status does **not**
-  grant access to another account's private content. One exception to know: an
-  administrator who resets a password is shown the new one, and could sign in with it
-  until the member changes it. The reset is recorded in the sign-in activity.
+- Administrators manage accounts and shared sources. They can revoke invitations
+  and issue a one-time reset link valid for one hour. This invalidates the old password
+  and sessions immediately. Share the link privately. Anyone holding it can set a password.
+- Account includes contact editing and self-deletion for eligible members. Sessions
+  expire after 14 days. Copy unsaved work before signing in again.
 - There is no public registration and no workspace-reset endpoint.
 
 ## Matching
@@ -199,7 +218,15 @@ the application board work without either provider.
 | `AI_DAILY_TOKEN_LIMIT` | LLM input and output combined. Default 500,000. Zero disables this daily token check. |
 | `SYSTEMONE_DAILY_LIMIT` | System One attempts. Default 80. Zero stops them. |
 | `LLM_MAX_CALL_USD`, `SYSTEMONE_MAX_CALL_USD` | Guaranteed maximum billed USD per HTTP attempt for each provider, including fees. Use zero only for guaranteed free service. |
-| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. The largest requests (employer research, a full CV) are about 7,000 tokens before the answer; under roughly 12,000 they are refused or reported as cut off. |
+| `LLM_MAX_CALL_TOKENS` | Positive provider-enforced maximum for input, output and reasoning tokens **combined** per attempt. |
+
+Jobcraft estimates the prompt as one token per three UTF-8 bytes rounded up,
+plus 64 tokens for framing, and requires at least 256 tokens for output.
+For 27,500 bytes allow at least 9,487 tokens in total. Non-ASCII text and schemas
+can increase this requirement. Raising the ceiling allows an immediate retry of
+a local size refusal. An unreadable paid answer is set aside until the next day.
+Unconfirmed charges, including HTTP 429 responses, keep their reservations.
+Quick-start questions and old-format rewrites run in the worker.
 
 Use upstream limits that cover every model available to administrators. The LLM
 client also sends the token ceiling as an output bound. This alone cannot bound
@@ -248,7 +275,12 @@ uv run python scripts/matching_quality.py --user name  # another account
 
 ## Sources
 
-Sources are configuration, not code. Active adapters and examples live in
+The first startup waits for a scheduled scan. The default `SCAN_TIMES=07:30,17:30`
+uses Amsterdam time. An empty value disables the default schedule. Saved admin settings
+take precedence. A partial scan leaves older jobs visible. The four administrator
+review flags leave the current source choices unchanged.
+
+Active adapters and examples live in
 `seeds/sources.yaml`. A new installation copies them to `data/sources.yaml` and from
 there into the database once; after that the database counts and edits to the data
 file are not read. To change a source on an existing installation, edit the seed and
@@ -269,6 +301,10 @@ Remove running header and footer text, private notes and unanswered questions.
 The layout keeps the rest of the original work history. Only confirmed contact
 fields populate the generated contact block. Check older versions separately.
 Automated name and number checks are heuristics. Verify every claim before use.
+
+Employer research is reused for matching vacancy inputs. Rebuilding an older plan
+without a research fingerprint can refresh it once. AI rewrites require a current
+public profile and eligible document version. Manual edits remain available.
 
 The studio at `/jobs/<id>/sollicitatie` works in stages: read the vacancy and public
 employer pages (`app/employer_research.py`), make a plan with the person's evidence and
@@ -305,17 +341,15 @@ installation assigns the new read-only seed directory to the app UID.
 Environment files are excluded. The remote `.env.local` is required
 and stays `0600`. A failed image build aborts before the container is recreated.
 
-Before the site is reachable by others, set in the remote `.env.local`:
-`APP_PASSWORD` (an empty one becomes the known local default unless
-`APP_COOKIE_SECURE=1`), and `APP_COOKIE_SECURE=1` when it is served over HTTPS
-(secure cookies and HSTS). `deploy/compose.vps.yml` sets `FORWARDED_ALLOW_IPS: "*"`:
-the sign-in rate limit then trusts whatever address the proxy forwards, so the proxy
-must overwrite `X-Forwarded-For` with the real client address (in nginx:
-`proxy_set_header X-Forwarded-For $remote_addr;`).
-
-For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
-`deploy/compose.vps.yml`. Set `VPS_HOST` (and optionally `VPS_DIR`,
-`PROXY_NETWORK`) rather than hardcoding host details.
+Use a dedicated HTTPS origin. Set a unique `APP_PASSWORD` in the remote
+`.env.local` before first startup. Set `PROXY_NETWORK` and `JOBCRAFT_PROXY_IP`
+in the remote Compose project's `.env` file for interpolation. Use the proxy
+container's fixed IP on that network. The VPS overlay enables secure cookies
+and pins forwarded-header trust to that address. Update existing proxies manually
+to overwrite `X-Forwarded-For` with `$remote_addr` and disable access logging for
+sensitive URLs as shown in `deploy/nginx.conf.example`. A path prefix on another
+application's origin shares its trust boundary. Set `VPS_HOST` and optionally
+`VPS_DIR` when invoking the deployment script.
 
 ## Local AI demo
 

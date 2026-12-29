@@ -8,9 +8,12 @@ stream or crash never frees money whose disposition is unknown.
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from threading import Lock
 
 from . import store, tenancy
 from .config import env
@@ -68,13 +71,39 @@ def _maximum(jev: bool) -> Limits:
     return Limits(money, tokens, int(jev))
 
 
+class RoundCost:
+    def __init__(self):
+        self.lock = Lock()
+        self.money = 0
+
+
+_round: ContextVar[RoundCost | None] = ContextVar("match_round", default=None)
+
+
+@contextmanager
+def round_cost():
+    """Follow reservations in just this round, including captured worker contexts."""
+    total = RoundCost()
+    token = _round.set(total)
+    try:
+        yield total
+    finally:
+        _round.reset(token)
+
+
+def _track(amount: int) -> None:
+    if total := _round.get():
+        with total.lock:
+            total.money += amount
+
+
 def answer_room(request: str) -> int:
     """Tokens left for the answer: the ceiling per call covers the prompt as well.
 
     Zero when the prompt leaves no room worth paying for: that call would be paid, thrown
     away and stop the account for the day."""
-    # shortcut: four characters a token is a guess, use the provider's tokenizer if the margin gets tight
-    room = _maximum(False).tokens - len(request) // 4
+    # Estimate one token per three UTF-8 bytes, rounded up, plus framing overhead.
+    room = _maximum(False).tokens - (len(request.encode()) + 2) // 3 - 64
     return room if room >= 256 else 0
 
 
@@ -86,23 +115,15 @@ def configured(jev: bool = False) -> bool:
         return False
 
 
-def _today(con, owner: str, day: str) -> Limits:
+def _today(ledger: store.usage.Ledger, day: str) -> Limits:
     money = tokens = decisions = 0
-    for row in con.execute(
-        "SELECT kind, cost_usd, input_tokens, output_tokens FROM usage_log WHERE owner=? AND created_at>=?",
-        (owner, day),
-    ):
+    for row in ledger.attempts(day):
         money += _money(row["cost_usd"])
         if row["kind"] == "systemone":
             decisions += 1
         else:
             tokens += _count(row["input_tokens"]) + _count(row["output_tokens"])
     return Limits(money, tokens, decisions)
-
-
-def _blocked(con, owner: str, day: str) -> bool:
-    return bool(con.execute("SELECT 1 FROM user_meta WHERE owner=? AND key='ai_ceiling_breach' AND value>=?",
-                            (owner, day)).fetchone())
 
 
 def display_limits() -> Limits:
@@ -119,10 +140,10 @@ def budget_reached(*, jev: bool = False) -> bool:
         cap = limits()
         owner = tenancy.user_id()
         day = datetime.now(UTC).date().isoformat()
-        with store.connect() as con:
-            if _blocked(con, owner, day):
+        with store.usage.ledger(owner) as ledger:
+            if ledger.blocked(day):
                 return True
-            used = _today(con, owner, day)
+            used = _today(ledger, day)
         if jev:
             if env("SYSTEMONE_MAX_CALL_USD") is None:
                 return used.money >= cap.money
@@ -194,19 +215,12 @@ class Reservation:
         charged = price if confirmed else max(price or 0, self.maximum.money)
         breach = charged > self.maximum.money or (not self.maximum.decisions and before + after > self.maximum.tokens)
         uncertain = not confirmed or (not self.maximum.decisions and not counted)
-        with store.connect() as con:
-            result = con.execute(
-                "UPDATE usage_log SET session_id=?,input_tokens=?,output_tokens=?,cost_usd=? "
-                "WHERE owner=? AND session_id=?",
-                ("unconfirmed" if uncertain else None, before, after, charged / DENOMINATOR, self.owner, self.receipt),
-            )
-            if result.rowcount != 1:
-                raise BudgetExceeded("Deze reservering is al verwerkt of verwijderd.")
-            if breach:
-                con.execute(
-                    "INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES(?,'ai_ceiling_breach',?)",
-                    (self.owner, datetime.now(UTC).date().isoformat()),
-                )
+        if not store.usage.settle(
+            self.owner, self.receipt, before, after, charged / DENOMINATOR,
+            uncertain=uncertain, breach_day=datetime.now(UTC).date().isoformat() if breach else None,
+        ):
+            raise BudgetExceeded("Deze reservering is al verwerkt of verwijderd.")
+        _track(charged - self.maximum.money)
         if breach:
             raise BudgetExceeded("De AI-dienst heeft een maximum overschreden. Verder gebruik is geblokkeerd.")
         return Booked(input_tokens=before, output_tokens=after, cost_usd=charged / DENOMINATOR)
@@ -221,20 +235,16 @@ def reserve(agent: str, *, jev: bool = False) -> Reservation:
         "career_coach": "insight", "admin-test": "admin-test",
     }.get(agent, "documents")
     receipt = "reserved:" + uuid.uuid4().hex
-    with store.connect() as con:
-        con.execute("BEGIN IMMEDIATE")
+    with store.usage.ledger(owner, writing=True) as ledger:
         now = datetime.now(UTC)
         day = now.date().isoformat()
-        spent = _today(con, owner, day)
-        if (_blocked(con, owner, day) or spent.money + maximum.money > cap.money
+        spent = _today(ledger, day)
+        if (ledger.blocked(day) or spent.money + maximum.money > cap.money
                 or (jev and spent.decisions >= cap.decisions)
                 or (not jev and cap.tokens and spent.tokens + maximum.tokens > cap.tokens)):
             raise BudgetExceeded(STOP)
-        con.execute(
-            "INSERT INTO usage_log(owner,session_id,agent,kind,created_at,cost_usd,input_tokens,output_tokens)"
-            " VALUES(?,?,?,?,?,?,?,0)",
-            (owner, receipt, agent, kind, now.isoformat(), maximum.money / DENOMINATOR, maximum.tokens),
-        )
+        ledger.reserve(receipt, agent, kind, now.isoformat(), maximum.money / DENOMINATOR, maximum.tokens)
+    _track(maximum.money)
     return Reservation(owner, receipt, maximum)
 
 
@@ -243,3 +253,5 @@ def record_result(usage: dict, kind: str, agent: str) -> None:
     if not isinstance(usage, Booked):
         store.record_usage(None, kind, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
                            float(usage.get("cost_usd") or 0), agent=agent)
+        if _round.get():
+            _track(_money(usage.get("cost_usd") or 0))

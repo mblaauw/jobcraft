@@ -18,11 +18,11 @@
   </div>
   {% from "_choices.html" import radios, checks %}
 
-  {% set travel_options = [] %}{% for minutes in travel_choices %}{% set _ = travel_options.append((minutes, minutes ~ ' min')) %}{% endfor %}
+  {% set travel_options = [] %}{% for minutes in travel_choices %}{% set _ = travel_options.append((minutes, minutes ~ ' min' if minutes else 'Alle reistijden')) %}{% endfor %}
   <p class="small muted">We verbergen vacatures die aantoonbaar buiten je uren of onder je minimumsalaris vallen. Onbekende waarden blijven meedoen. Bij Vacatures kun je ruimer zoeken.</p>
   {{ radios('Uren per week', 'hours', [('any','Maakt niet uit'),('tot24','Tot 24'),('24-32','24 tot 32'),('32-40','32 tot 40')], hours_choice) }}
   <details class="disclosure" id="start-travel">
-    <summary><span>Reistijd en vervoer · <span id="travel-summary">{{ travel_current }} min</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
+    <summary><span>Reistijd en vervoer · <span id="travel-summary">{{ travel_current ~ ' min' if travel_current else 'Alle reistijden' }}</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <div class="form-stack">
       {{ checks('Hoe reis je naar je werk?', 'vervoer', travel_modes, modes_current) }}
       {{ radios('Maximale reistijd, enkele reis', 'minutes', travel_options, travel_current) }}

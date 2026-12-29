@@ -224,3 +224,55 @@ def test_a_page_served_from_inside_the_network_is_refused(tmp_path, monkeypatch)
     client, _ = transport(handler, tmp_path)
     with pytest.raises(httpx.HTTPStatusError, match="not public"):
         client.get("https://example.test/job")
+
+
+def test_scan_size_limit_aborts_chunked_stream_without_retry_or_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.source_http.MAX_RESPONSE_BYTES", 8)
+    calls = []
+
+    def oversized():
+        yield b"12345678"
+        yield b"9"
+        pytest.fail("continued to consume oversized body")
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        calls.append(request)
+        return httpx.Response(200, content=oversized())
+
+    client, _ = transport(handler, tmp_path)
+    with pytest.raises(httpx.HTTPStatusError, match="too large"):
+        client.get("https://example.test/huge")
+    assert len(calls) == 1
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_scan_size_limit_counts_decompressed_bytes(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.source_http.MAX_RESPONSE_BYTES", 64)
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"x" * 100))
+
+    client, _ = transport(handler, tmp_path)
+    with pytest.raises(httpx.HTTPStatusError, match="too large"):
+        client.post_json("https://example.test/search", {})
+
+
+def test_oversized_content_length_is_rejected_before_streaming(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.source_http.MAX_RESPONSE_BYTES", 8)
+
+    def should_not_read():
+        pytest.fail("read oversized response")
+        yield b""
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"Content-Length": "9"}, content=should_not_read())
+
+    client, _ = transport(handler, tmp_path)
+    with pytest.raises(httpx.HTTPStatusError, match="too large"):
+        client.get("https://example.test/huge")

@@ -24,9 +24,7 @@ Grenzen:
 - Beloof niets dat niet in de bron staat, ook niet in de afsluiting: geen casus, project of
   voorbeeld dat je niet kent. Een eigen inzicht mag, maar laat het klinken als een mening.
 - Noem niet wat de gebruiker wil vermijden of minder wil doen.
-- Verboden: "hierbij solliciteer ik", "met veel interesse", "gedreven", "passie", "uitdaging",
-  "teamplayer", "ik ben ervan overtuigd", "graag kom ik", "niet alleen ... maar ook",
-  "in een wereld waarin", "naadloos", "dynamisch", en gedachtestreepjes.
+- Volg de stijlafspraken en de lijst met verboden clichés in de opdracht.
 - Korte zinnen, afwisselend ritme, natuurlijk geschreven taal. Aanspreekvorm en taal zoals
   aangegeven. Geen naam, adres, datum, onderwerpregel of groet in de alinea's.
 

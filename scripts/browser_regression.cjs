@@ -192,7 +192,7 @@ async function checkDrawer(page, visit) {
   await page.route(second, async route => {
     const response = await route.fetch();
     const html = await response.text();
-    const state = ++polls === 1 ? "running" : "error";
+    const state = ++polls < 3 ? "running" : "error";
     await route.fulfill({response,body:html.replace(/data-document-state="[^"]*"/, 'data-document-state="'+state+'"')});
   });
   await page.click("#job-2 h3 a");
@@ -200,9 +200,18 @@ async function checkDrawer(page, visit) {
   await page.evaluate(() => Object.defineProperty(document,"hidden",{configurable:true,value:true}));
   await page.waitForTimeout(4250);
   assert.equal(polls, 1);
-  await page.evaluate(() => { delete document.hidden; });
-  await page.locator('#job-drawer [data-document-state="error"]').waitFor({timeout:8000});
-  assert.equal(polls, 2);
+  await page.evaluate(() => {
+    delete document.hidden;
+    const draft = document.createElement("textarea");
+    draft.id = "drawer-draft";
+    document.querySelector("#job-drawer [data-job-detail]").prepend(draft);
+    draft.value = "Bewaar mij";
+    draft.focus();
+  });
+  await page.locator('#job-drawer [data-document-state="error"]').waitFor({timeout:15000});
+  assert.equal(polls, 3);
+  assert.equal(await page.inputValue("#drawer-draft"), "Bewaar mij");
+  assert(await page.locator("#drawer-draft").evaluate(el => el === document.activeElement));
   await page.keyboard.press("Escape");
   await page.unroute(second);
 }
@@ -278,6 +287,33 @@ async function check(browser, baseURL, password) {
   await page.locator("#probe[role=status]").waitFor();
   assert.equal(await page.inputValue("#typing"), "Eigen tekst");
   await page.unroute(waitingURL);
+  await visit("/profile?tab=cv");
+  const warnings = [];
+  const decline = d => { warnings.push(d.message()); return d.dismiss(); };
+  page.on("dialog", decline);
+  await page.evaluate(() => {
+    const parent = document.querySelector("[data-guard-typed]");
+    const first = document.createElement("form");
+    const second = document.createElement("form");
+    first.innerHTML = '<input type="checkbox"><select><option>A</option><option>B</option></select>';
+    parent.append(first, second);
+    second.onsubmit = () => false;
+    first.elements[0].checked = true;
+    second.requestSubmit();
+    first.reset();
+    first.elements[1].selectedIndex = 1;
+    second.requestSubmit();
+  });
+  page.off("dialog", decline);
+  assert.equal(warnings.length, 2);
+  assert(await page.evaluate(() => {
+    if (!window.jobcraftSessionExpired()) return false; // only the select was edited
+    document.querySelectorAll("form").forEach(f => f.reset());
+    const draft = document.createElement("textarea");
+    document.body.append(draft);
+    draft.value = "Nog niet opgeslagen";
+    return window.jobcraftSessionExpired() && draft.value === "Nog niet opgeslagen";
+  }));
   await checkDrawer(page, visit);
   await visit("/jobs?status=new");
   await page.locator(".keys-card summary").click();
@@ -324,7 +360,14 @@ async function check(browser, baseURL, password) {
   await page.click('#detail-vote-up[value="clear"]');
   await page.locator('#job-drawer [data-job-vote="0"]').waitFor();
   assert.equal(await page.locator("#" + votedId + " .vote-impact").count(), 0);
+  // The vote reached the server but the browser lost the response.
+  await page.route("**/vote", async route => {
+    await route.fetch();
+    await route.abort();
+  }, {times: 1});
   await page.click("#detail-vote-down");
+  await page.getByRole("button", {name: "Details opnieuw laden"}).click();
+  await page.locator('#job-drawer [data-job-vote="-1"]').waitFor();
   await page.locator("#" + votedId + " .vote-impact").filter({hasText:"hoogstens 10"}).waitFor();
   const newScore = await page.locator("#detail-stamp .vacancy-score").textContent();
   assert.equal(await page.locator("#" + votedId + " .vacancy-score").textContent(), newScore);
@@ -337,6 +380,10 @@ async function check(browser, baseURL, password) {
   await page.reload();
   assert.equal(await page.locator('.vote-choice[value="clear"]').count(), 0);
 
+  for (const width of [320, 901, 940, 980]) {
+    await page.setViewportSize({width, height: 768});
+    for (const tab of ["brief", "cv", "plan"]) await visit("/jobs/7/sollicitatie?tab=" + tab);
+  }
   for (const [width, height] of [[375, 700], [390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ["light", "dark"]) {
@@ -360,11 +407,8 @@ async function check(browser, baseURL, password) {
       assert.match(await pay.locator("summary").innerText(), /6000/);
       await page.locator("#start-other summary").press("Enter");
       await page.locator('input[name="salary"]').last().evaluate(el => el.scrollIntoView({block: "center"}));
-      if (width < 900) {
-        const counter = await page.locator(".start-count").boundingBox();
-        const header = await page.locator(".topbar").boundingBox();
-        assert(counter.y >= header.y + header.height, "counter behind header");
-      }
+      assert.equal(await page.locator(".start-count").evaluate(el => getComputedStyle(el).position), "static");
+      await visit("/jobs/7/sollicitatie?tab=brief");
       await visit("/sollicitaties");
       await page.click('[href="#fase-rejected"]');
       await page.locator("#fase-rejected h3").first().waitFor();

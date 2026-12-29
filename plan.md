@@ -1,5 +1,38 @@
 # Jobcraft implementation plan
 
+## December 28 follow-up · #167
+
+Starting at `6ea3325` on `fix/december-28-followup`. #162 remains deferred.
+Work in priority order, checking #181 for prior fixes.
+
+1. Account isolation and deployment (#168–169), document privacy and grounding (#170–171), reservation and worker behavior (#172).
+2. Matching and source reliability (#173–174), data integrity and retention (#176).
+3. First use and accessibility (#175, #179), maintenance and operator guidance (#177–178).
+
+Use synthetic fixtures and mocked providers. No live cleanup, paid comparisons or deployment.
+Acceptance includes regression tests, frozen diff review, full checks, browser and container smoke tests.
+
+### Implementation and verification checkpoint
+
+The #167 inventory overlaps earlier items that landed in #181. This follow-up
+keeps the existing self-delete, contact confirmation, back-off and task recovery.
+#162 remains an owner decision. No live data or service configuration changes.
+
+| Issues | Implementation and decisions |
+| --- | --- |
+| #168–169 | Pin proxy trust, isolate conversion, protect sign-in logs, add reset links, invitation withdrawal, contact editing and expiry warnings. Profile-owning admins land on Today. |
+| #170–171 | Check applicant claims against public evidence. Keep additional doubts as local warnings to avoid further paid retries. Mark external data in prompts and keep private sections, notes, plan answers and stories local. No paid comparison. |
+| #172 | Worker queue for questions and legacy rewrites, prompt margin, local size refusal retry and round accounting. Retain unverified charges and require both words when employer identity is uncertain. |
+| #173 | Owner chose new vacancies only for each of D18, D19, D38, D40, D14 and F20. No backfill. Each change updates 0 stored vacancies and adds $0 of reassessment at rollout. Future source edits still follow normal matching. |
+| #174 | Bound fetches, preserve partial scans, repair local imports and wait for scheduled collection. Keep Meesterbaan, EURES, Omring and Radboudumc configured as before with review flags. No private DNS exception. |
+| #175 | All travel times until chosen. Voting stays free. Explain which jobs receive AI explanations and when email is available. |
+| #176 | Database-authoritative profiles, atomic counters, shared visibility, secure deletion and off-loop endpoints. All SQLite connections now open inside the store, including worker, account and learning transactions. Editable profile roles keep provenance, generated CV roles retain the immutable version format. Preview retention by default. Explicit offline opt-in covers expired unreferenced public jobs after 180 days and settled usage after 365 days. |
+| #177–178 | Update operator guidance and archive past proposals. Pin Python image and uv, declare embedding dependencies, retire unused task endpoints and rename regression suites. |
+| #179 | Preserve active forms during polling, guard changed controls, add back links and single-swipe undo, clarify terms and test narrow and intermediate Studio layouts. |
+
+Verification uses the frozen tree, independent review, Ruff, JavaScript syntax,
+pytest, browser regression, disposable container smoke and a synthetic matching check.
+
 ## December 5 issue backlog
 
 Baseline `d2db719`. The current delivery covers #139–143, #145–161 and #163–164.
@@ -236,29 +269,29 @@ feedback rebuild and the queued full pass. Do not extrapolate to production.
 
 | Priority and location | Observed failure | Implemented correction and check |
 | --- | --- | --- |
-| P0 · `app/ranking.py:175`, `app/store/job_walk.py:81` | Full copies of all vacancy texts, then another copy for routing | Sort IDs, stream score inputs from a consistent snapshot, batch route bodies and shared facts, keep only the best paid candidates. `test_ranking_reaudit.py` checks traced allocations, snapshot, calibration, order and limits. |
+| P0 · `app/ranking.py:175`, `app/store/job_walk.py:81` | Full copies of all vacancy texts, then another copy for routing | Sort IDs, stream score inputs from a consistent snapshot, batch route bodies and shared facts, keep only the best paid candidates. `test_ranking_consistency.py` checks traced allocations, snapshot, calibration, order and limits. |
 | P0 · `app/profile_sections.py:37`, `app/application_plan.py:211` | Pasted headings escaped private sections. Generated questions established experience never claimed. | Keep headings nested in section edits and use answer text alone as evidence. Test private POSTs, outbound inputs, current and remembered answers for letters and CVs. |
 | P0 · `app/feedback.py:226`, `app/job_index.py:151`, `app/vacancy_reader.py:66` | Private text influenced public statistics or another account's cached reading. | Stream public-only statistics and index inputs, retire earlier cache keys, isolate private readings by workspace and employer. Verify deletion and counts across accounts. |
 | P0 · `app/account_data.py:95`, `app/auth/security.py:213` | Live requests or workers could recreate an erased workspace. | Coordinate deletion across processes, recheck sessions and active task owners, and return 409 while busy. Exercise paused workers, stale sessions and late scan dispatch. |
-| P1 · `app/store/recovery.py:9` | Restart incorrectly marked queued work interrupted, permitting duplicate generation. | Keep pending work by owner, job and task kind. Repair abandoned status separately. See `test_lifecycle_reaudit.py` and `test_scan_tasks.py`. |
-| P1 · `app/profile_drafts.py:16` | A stale tab could accept an unseen proposal, overwrite preferences or consume newer answers. | Check proposal and source revisions under the edit lock, capture the answer boundary, retain invalid editor input. See `test_profile_reaudit.py`. |
-| P1 · `app/job_import.py:142` | Fragment links and boilerplate could merge distinct applications. Reimport could reset progress. | Preserve source links and original stages, disambiguate pasted jobs and refuse cross-owner updates. See `test_import_and_evidence_reaudit.py`. |
+| P1 · `app/store/recovery.py:9` | Restart incorrectly marked queued work interrupted, permitting duplicate generation. | Keep pending work by owner, job and task kind. Repair abandoned status separately. See `test_account_and_worker_races.py` and `test_scan_tasks.py`. |
+| P1 · `app/profile_drafts.py:16` | A stale tab could accept an unseen proposal, overwrite preferences or consume newer answers. | Check proposal and source revisions under the edit lock, capture the answer boundary, retain invalid editor input. See `test_profile_revision_safety.py`. |
+| P1 · `app/job_import.py:142` | Fragment links and boilerplate could merge distinct applications. Reimport could reset progress. | Preserve source links and original stages, disambiguate pasted jobs and refuse cross-owner updates. See `test_import_and_evidence.py`. |
 | P1 · `app/static/ui.js:135`, `app/templates/_studio_document.html:91` | A delayed assessment could replace another job's score. Applying a style could discard edits. | Verify attached job identity and require explicit confirmation before dropping unsaved edits. Chromium exercises cancellation and successful updates. |
-| P1 · `app/insights.py:98`, `app/static/job-drawer.js:149` | Comparisons remained current after profile edits. Drawer progress could stall. | Fingerprint the actual public prompt, offer an explicit refresh and monitor the active drawer. See `test_interface_reaudit.py` and the browser suite. |
+| P1 · `app/insights.py:98`, `app/static/job-drawer.js:149` | Comparisons remained current after profile edits. Drawer progress could stall. | Fingerprint the actual public prompt, offer an explicit refresh and monitor the active drawer. See `test_form_navigation.py` and the browser suite. |
 | P2 · `app/taste.py`, `app/matching.py:114` | Tied vectors received different scores. Stale wishes affected ranking and memory rose with labels. Offline matching ranked twice. | Average ties, skip stale wish vectors, bound vector batches and skip redundant work. Test score parity, vote changes and offline route publication. |
 | P2 · `app/digest.py:26` | Older listings could crowd all new arrivals out of the email. | Filter before the result limit and test fifty higher-ranked older jobs. |
 
 ### Review corrections and additional regression gates
 
-- `app/task_submission.py` publishes initial status and queued work atomically.
-  `test_lifecycle_reaudit.py` restarts recovery at the enqueue boundary and forces
+- `app/store/task_submission.py` publishes initial status and queued work atomically.
+  `test_account_and_worker_races.py` restarts recovery at the enqueue boundary and forces
   a status failure to verify rollback. It also deletes an account during password
   verification and checks that login creates neither a session nor activity.
 - `app/vacancy_reader.py` deduplicates syndicated copies by owner, cache location
   and employer-specific content. Private sources and their local link identifiers
-  stay out of `app/matching.py` prompts. See `test_import_and_evidence_reaudit.py`.
+  stay out of `app/matching.py` prompts. See `test_import_and_evidence.py`.
 - `app/profile_sections.py` uses the same visibility rules for public output
-  and local preservation. `test_profile_reaudit.py` covers nested and flattened
+  and local preservation. `test_profile_revision_safety.py` covers nested and flattened
   notes through proposal creation and acceptance.
 
 ### Upgrade considerations
@@ -337,13 +370,13 @@ back a database or regenerate old documents implicitly.
 
 | Priority | Coverage | Failure that blocks acceptance |
 | --- | --- | --- |
-| P0.1–2, P0.4–5 | `tests/test_audit_documents.py`, `tests/test_audit_studio.py`, `test_cv.py`, `test_studio.py` | Private marker in DOCX or provider request, stale edit overwrites, collision, unsupported evidence reused |
-| P0.3 | `tests/test_audit_recovery.py`, `test_backup.py` | Missing, changed or misowned output verifies, or either restored layout cannot open |
-| P1.1 | `tests/test_audit_eligibility.py` | Count writes preferences, known conflicts leak into pools, unknown data or distinct postings disappear |
-| P1.2 | `tests/test_audit_freshness.py`, `test_audit_feedback.py` | Stale score shown as current, extra calls from votes, unrelated negative training or invalid denominator |
-| P1.3 | `tests/test_audit_board.py`, `test_today.py` | Missing interview, wrong urgency, dead target or task cannot be completed |
-| P1.4 and P2 | `tests/test_audit_ui.py`, `scripts/browser_regression.cjs` | Wrong focused job, dead return link, hidden controls or false claim of AI availability |
-| P1.5 | `tests/test_audit_operations.py`, `test_auth_events.py` | False success, unbound owner, dormant log retention, deletion residue or web-only readiness |
+| P0.1–2, P0.4–5 | `tests/test_document_privacy.py`, `tests/test_studio_privacy.py`, `test_cv.py`, `test_studio.py` | Private marker in DOCX or provider request, stale edit overwrites, collision, unsupported evidence reused |
+| P0.3 | `tests/test_backup_integrity.py`, `test_backup.py` | Missing, changed or misowned output verifies, or either restored layout cannot open |
+| P1.1 | `tests/test_matching_eligibility.py` | Count writes preferences, known conflicts leak into pools, unknown data or distinct postings disappear |
+| P1.2 | `tests/test_assessment_freshness.py`, `test_vote_learning.py` | Stale score shown as current, extra calls from votes, unrelated negative training or invalid denominator |
+| P1.3 | `tests/test_application_deadlines.py`, `test_today.py` | Missing interview, wrong urgency, dead target or task cannot be completed |
+| P1.4 and P2 | `tests/test_seeker_guidance.py`, `scripts/browser_regression.cjs` | Wrong focused job, dead return link, hidden controls or false claim of AI availability |
+| P1.5 | `tests/test_worker_failures.py`, `test_auth_events.py` | False success, unbound owner, dormant log retention, deletion residue or web-only readiness |
 
 ### Follow-up implementation and regression gates
 
@@ -609,9 +642,9 @@ proof and owner-only gates remain open.
 
 | ID | Code / tests | Remaining |
 | --- | --- | --- |
-| B1 | Eligible-before-batch and shared exclusion in `matching.match_jobs`, `ranking.excluded_from_matching`; starvation regression in `test_phase1.py` | None identified |
+| B1 | Eligible-before-batch and shared exclusion in `matching.match_jobs`, `ranking.excluded_from_matching`; starvation regression in `test_match_rounds.py` | None identified |
 | B2 | Ingest/date normalization, fallback ordering and data fix in `sources.py`, `store.py`; date regressions | Data fix still outside numbered migrations (P3.3) |
-| B3 | Raw verdict storage, blend and recovery regression in `test_phase1.py` | Recovery outside numbered migrations; malformed rows are skipped |
+| B3 | Raw verdict storage, blend and recovery regression in `test_match_rounds.py` | Recovery outside numbered migrations; malformed rows are skipped |
 | B4 | Public account context in per-request system message; legacy digest test remains | Obsolete compatibility facade still present (P2.6) |
 | B5 | Stale filters plus saved/failed-scan exceptions in `store.py`; regression | Full UI/filter acceptance not independently exercised |
 | B6 | Per-owner/job/kind locks in `docs.py`; concurrency regression | Template creation is shared per owner and not yet versioned |

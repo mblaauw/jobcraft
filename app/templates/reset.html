@@ -1,0 +1,27 @@
+{% extends "invite.html" %}
+{% block title %}Nieuw wachtwoord{% endblock %}
+{% block form %}
+<section class="auth-card" aria-labelledby="reset-title">
+  <h1 id="reset-title">Nieuw wachtwoord</h1>
+  {% if usable %}
+  <p>Kies zelf je wachtwoord. Na het opslaan kun je ermee inloggen.</p>
+  {% if error %}<p class="banner warn" role="alert" id="reset-error">{{ error }}</p>{% endif %}
+  <form method="post" class="form-stack auth-form"{% if error %} aria-describedby="reset-error"{% endif %}>
+    {{ csrf_input(request) }}
+    <div class="field">
+      <label for="new-password">Nieuw wachtwoord</label>
+      <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="{{ min_length }}" aria-describedby="password-help" required autofocus>
+      <span class="hint" id="password-help">Minstens {{ min_length }} tekens.</span>
+    </div>
+    <div class="field">
+      <label for="confirm-password">Herhaal nieuw wachtwoord</label>
+      <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="{{ min_length }}" required>
+    </div>
+    <button class="button primary block" type="submit">Wachtwoord opslaan</button>
+  </form>
+  {% else %}
+  <p>Deze herstellink is verlopen of al gebruikt. Vraag de beheerder om een nieuwe link.</p>
+  <a class="button" href="/login">Naar inloggen</a>
+  {% endif %}
+</section>
+{% endblock %}

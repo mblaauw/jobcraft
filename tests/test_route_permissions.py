@@ -24,6 +24,8 @@ PUBLIC = {
     ("GET", "/healthz"),
     ("GET", "/uitnodiging/{token}"),
     ("POST", "/uitnodiging/{token}"),
+    ("GET", "/wachtwoord-herstellen/{token}"),
+    ("POST", "/wachtwoord-herstellen/{token}"),
 }
 ADMIN = {
     ("GET", "/admin"),
@@ -37,6 +39,7 @@ ADMIN = {
     ("GET", "/users/gebruik"),
     ("POST", "/users"),
     ("POST", "/users/uitnodiging"),
+    ("POST", "/users/uitnodiging/intrekken"),
     ("POST", "/users/{user_id}/deactivate"),
     ("POST", "/users/{user_id}/activate"),
     ("POST", "/users/{user_id}/reset-password"),
@@ -65,6 +68,7 @@ USER = {
     ("GET", "/jobs/{job_id}/documents/{document_id}/verschil"),
     ("GET", "/account"),
     ("POST", "/account/password"),
+    ("POST", "/account/contact"),
     ("GET", "/"),
     ("GET", "/sources"),
     ("POST", "/sources/{source_id}/preference"),
@@ -131,10 +135,8 @@ USER = {
     ("POST", "/profile/contact-apart"),
     ("POST", "/profile/onderdelen-terug"),
     ("POST", "/profile/restore/{version_id}"),
-    ("GET", "/api/tasks"),
     ("GET", "/api/beoordeling"),
     ("POST", "/jobs/{job_id}/documents/{document_id}/verwijderen"),
-    ("GET", "/api/tasks/{task_id}"),
 }
 
 

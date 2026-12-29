@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from . import store, tenancy
+from . import store
 from .util import now_iso
 from .workspace_edits import editing
 
@@ -41,10 +41,7 @@ def remove_story(index: int, expected: str = "") -> bool:
         gone = kept.pop(index)
         changes = {STORIES: json.dumps(kept, ensure_ascii=False), REMOVED_AT: now_iso()}
         changes.update(_forget_answer(gone.get("question"), str(gone.get("answer")).strip()))
-        with store.connect() as con:
-            con.executemany("INSERT INTO user_meta(owner, key, value) VALUES(?, ?, ?) "
-                            "ON CONFLICT(owner, key) DO UPDATE SET value=excluded.value",
-                            [(tenancy.user_id(), key, value) for key, value in changes.items()])
+        store.save_personal_settings(changes)
         return True
     return False
 
@@ -74,13 +71,31 @@ def _forget_answer(question: str, answer: str) -> dict[str, str]:
     return changes
 
 
-def _story_lines() -> list[str]:
-    """The newest whole stories that fit, oldest first."""
-    lines, size = [], 0
-    for item in reversed(stories()):
-        line = f"- {item['answer']}"[:2000]  # one long one must not crowd out the rest
-        size += len(line) + 1
-        if size > 5000:
-            break
-        lines.append(line)
-    return lines[::-1]
+def _carry_choices(earlier: dict, plan: dict) -> None:
+    """A new plan may ask other things. What was answered becomes a story, so it is kept and shown;
+    an answer or a chosen story line returns to the plan where the new one has the same wording."""
+    before = earlier.get("strategy", {})
+    asked = {item["id"]: item["question"] for item in before.get("questions", [])}
+    new_ids = {item["question"]: item["id"] for item in plan["strategy"].get("questions", [])}
+    for key, value in (earlier.get("answers") or {}).items():
+        if question := asked.get(key):
+            add_story(question, value)
+            if question in new_ids:
+                plan["answers"][new_ids[question]] = value
+    chosen = next((item for item in before.get("angles", []) if item["id"] == earlier.get("angle")), None)
+    # Only a line someone picked themselves; the old recommendation gives way to the new one.
+    if not chosen or chosen["id"] == before.get("recommended_angle"):
+        return
+    angles = plan["strategy"]["angles"]
+    same = next((item for item in angles if item["title"] == chosen["title"]), None)
+    if not same:  # worded differently now: the line they picked stays on offer, and chosen
+        # Older strategies may have been written from notes or now private profile facts.
+        if earlier.get("profile_key") != plan["profile_key"]:
+            return
+        # unless a story was removed since it was written: its wording may rest on that story.
+        removed = store.meta_get(REMOVED_AT)
+        if removed and removed >= str(earlier.get("created_at") or ""):
+            return
+        same = {**chosen, "id": "eerder"}
+        angles.append(same)
+    plan["angle"] = same["id"]

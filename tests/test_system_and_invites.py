@@ -11,7 +11,7 @@ from app import auth, config, document_edits, profile, runtime, sources, store, 
 from app.auth import invites
 from app.main import app
 from tests.test_jobs_page import add_job, soup
-from tests.test_phases_3_5 import _letter
+from tests.test_sources_and_applications import _letter
 
 
 def _anonymous_form(path):
@@ -183,7 +183,12 @@ def test_rewrite_makes_a_new_version_from_the_document_only(client, monkeypatch)
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "doc_error" not in response.headers["location"]
+    assert not prompts and "rewrite=" in response.headers["location"]
+    duplicate = client.post(f"/jobs/{job_id}/documents/{document['id']}/herschrijven",
+                            data={"style": "korter"}, follow_redirects=False)
+    assert duplicate.headers["location"] == response.headers["location"]
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert len(prompts) == 1
     assert sorted(item["version"] for item in store.list_documents(job_id)) == [1, 2]
     assert "Eerste alinea." in prompts[0]
     newest = next(item for item in store.list_documents(job_id) if item["version"] == 2)
@@ -204,7 +209,9 @@ def test_a_bad_rewrite_keeps_the_document_and_explains(client, monkeypatch):
         data={"style": "formeler"},
         follow_redirects=False,
     )
-    assert "doc_error" in response.headers["location"]
+    assert "rewrite=" in response.headers["location"]
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert "Herschrijven is niet gelukt" in client.get(response.headers["location"]).text
     assert len(store.list_documents(job_id)) == 1
 
 
@@ -219,7 +226,9 @@ def test_rewrite_without_ai_changes_nothing(client, monkeypatch):
         data={"style": "korter"},
         follow_redirects=False,
     )
-    assert "doc_error" in response.headers["location"]
+    assert "rewrite=" in response.headers["location"]
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert "Herschrijven is niet gelukt" in client.get(response.headers["location"]).text
     assert len(store.list_documents(job_id)) == 1
 
 

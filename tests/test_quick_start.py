@@ -6,7 +6,7 @@ import json
 import pytest
 from docx import Document
 
-from app import cv_text, onboarding, profile, runtime, store, tenancy
+from app import cv_text, onboarding, profile, runtime, store, tasks, tenancy
 from app.routers import start as start_routes
 from app.scoring import digests, wishes
 from tests.test_jobs_page import soup
@@ -328,6 +328,11 @@ class FakeManager:
         return f"Vraag {len(self.prompts)}?", {"input_tokens": 5, "output_tokens": 2, "cost_usd": 0.001}
 
 
+def _answer(flow, text):
+    token = soup(flow.get("/start/vragen")).select_one("input[name=question_id]")["value"]
+    return {"answer": text, "question_id": token}
+
+
 def _begin_questions(flow):
     with store.connect() as con:
         owner = con.execute("SELECT id FROM users WHERE username='test'").fetchone()["id"]
@@ -336,6 +341,10 @@ def _begin_questions(flow):
             {"Over mij": "Rustig.", "Privé": "GEHEIM_MEDISCH", "Open vragen": "GEHEIM_OPEN"}
         )
     flow.post("/start/vragen/volgende")
+    flow.post("/start/vragen/volgende")
+    assert "De volgende vraag wordt gemaakt" in flow.get("/start/vragen").text
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert not tasks.waiting("question", owner, f"question:{owner}")
     return owner
 
 
@@ -344,11 +353,13 @@ def test_exactly_three_questions_then_it_stops_by_itself(flow, monkeypatch):
     monkeypatch.setattr(runtime, "manager", manager)
     owner = _begin_questions(flow)
     assert "Vraag 1 van 3" in soup(flow.get("/start/vragen")).get_text()
-    flow.post("/start/vragen/antwoord", data={"answer": "Antwoord een"})
+    flow.post("/start/vragen/antwoord", data=_answer(flow, "Antwoord een"))
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
     assert "Vraag 2 van 3" in soup(flow.get("/start/vragen")).get_text()
-    flow.post("/start/vragen/antwoord", data={"answer": "Antwoord twee"})
+    flow.post("/start/vragen/antwoord", data=_answer(flow, "Antwoord twee"))
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
     response = flow.post(
-        "/start/vragen/antwoord", data={"answer": "Antwoord drie"}, follow_redirects=False
+        "/start/vragen/antwoord", data=_answer(flow, "Antwoord drie"), follow_redirects=False
     )
     assert response.headers["location"] == "/jobs?welkom=1"
     assert len(manager.prompts) == 3
@@ -373,11 +384,11 @@ def test_questions_only_see_public_profile_text(flow, monkeypatch):
 def test_ai_failure_never_blocks_the_start(flow, monkeypatch):
     monkeypatch.setattr(runtime, "manager", FakeManager(fail_at=2))
     _begin_questions(flow)
-    response = flow.post("/start/vragen/antwoord", data={"answer": "Een"}, follow_redirects=False)
-    assert response.headers["location"] == "/jobs?welkom=1"
-    monkeypatch.setattr(runtime, "manager", None)
-    response = flow.post("/start/vragen/volgende", follow_redirects=False)
-    assert response.headers["location"] == "/start/vragen?niet=1"
+    response = flow.post("/start/vragen/antwoord", data=_answer(flow, "Een"), follow_redirects=False)
+    assert response.headers["location"] == "/start/vragen"
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert "nu niet beschikbaar" in flow.get("/start/vragen").text
+    assert flow.post("/start/klaar", follow_redirects=False).headers["location"] == "/jobs?welkom=1"
 
 
 def test_no_ai_call_once_the_budget_is_spent(flow, monkeypatch):
@@ -385,6 +396,7 @@ def test_no_ai_call_once_the_budget_is_spent(flow, monkeypatch):
     monkeypatch.setattr(runtime, "manager", manager)
     monkeypatch.setattr(onboarding, "_budget_reached", lambda: True)
     flow.post("/start/vragen/volgende")
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
     assert not manager.prompts
 
 
@@ -521,3 +533,110 @@ def test_a_short_swipe_round_says_why(flow):
     assert "Vacature 1 van 1." in page and "We halen nog vacatures op" in page
     store.meta_set("scan_status", "done")
     assert "Meer vacatures binnen je keuzes zijn er nu niet" in flow.get("/start/vacatures").text
+
+
+def test_skipping_queued_questions_prevents_a_paid_call(flow, monkeypatch):
+    manager = FakeManager()
+    monkeypatch.setattr(runtime, "manager", manager)
+    flow.post("/start/vragen/volgende")
+    flow.post("/start/klaar")
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert not manager.prompts
+
+
+def test_new_account_has_no_travel_limit_until_chosen(flow):
+    page = soup(flow.get("/start/keuzes"))
+    assert page.select_one("input[name=minutes][checked]")["value"] == "0"
+    home = onboarding.proposed_home("Amsterdam", 0, ["ov"])
+    from app import geo
+
+    far = {"transit_min": 180, "ebike_min": 300}
+    assert not geo.too_far(geo.judge(far, home))
+    assert geo.too_far_sql(home) == ("0", [])
+    assert geo.too_far(geo.judge(far, onboarding.proposed_home("Amsterdam", 30, ["ov"])))
+
+
+def test_last_swipe_undo_respects_later_votes_and_previous_steps(flow):
+    _add_jobs()
+    _choices(flow)
+    with store.connect() as con:
+        owner = con.execute("SELECT id FROM users WHERE username='test'").fetchone()["id"]
+    with tenancy.scope({"id": owner}):
+        first, second, *_ = onboarding.swipe_queue()
+        url = f"/start/vacatures/{first}"
+        flow.post(url, data={"answer": "ja"})
+        page = soup(flow.get("/start/vacatures"))
+        assert page.select_one(".start-steps a[href='/start/keuzes']")
+        assert page.select_one("button[value=undo]")
+        flow.post(f"/start/vacatures/{second}", data={"answer": "undo"})
+        assert store.get_job(first)["vote"] == 1
+        flow.post(url, data={"answer": "undo"})
+        assert onboarding.swipe_queue()[0] == first
+        assert store.get_job(first)["vote"] == 0
+        flow.post(url, data={"answer": "ja"})
+        store.set_job_vote(first, -1)
+        flow.post(url, data={"answer": "undo"})
+        assert store.get_job(first)["vote"] == -1
+
+
+def test_short_travel_limit_cannot_be_rounded_down_to_unlimited(flow):
+    from starlette.datastructures import QueryParams
+
+    from app import reach
+
+    home = onboarding.proposed_home("Amsterdam", 5, ["ov"])
+    profile.write_preferences({"home": home})
+    assert reach.from_query(QueryParams(), home)["minutes"] > 0
+    assert reach.from_query(QueryParams("reis=0"), home)["settings"]["unlimited"]
+    page = soup(flow.get("/start/keuzes"))
+    assert page.select_one("input[name=minutes][checked]")["value"] == "5"
+
+
+@pytest.mark.parametrize("heading", [
+    "Privé", "Persoonlijke gegevens", "Geboorteplaats", "Postcode", "**Privé**", "_Open vragen_", "__Persoonsgegevens__",
+])
+def test_stale_answers_do_not_pay_for_another_question_or_disclose_private_text(flow, monkeypatch, heading):
+    manager = FakeManager()
+    monkeypatch.setattr(runtime, "manager", manager)
+    owner = _begin_questions(flow)
+    first = _answer(flow, f"Belangrijk\n## {heading}\nGEHEIM")
+    flow.post("/start/vragen/antwoord", data=first)
+    assert tasks.run_one(resolve_owner=lambda uid: {"id": uid})
+    assert "Belangrijk" in manager.prompts[-1] and "GEHEIM" not in manager.prompts[-1]
+    flow.post("/start/vragen/antwoord", data=first)
+    assert "Vraag 2 van 3" in soup(flow.get("/start/vragen")).get_text()
+    assert not tasks.waiting("question", owner, f"question:{owner}")
+    flow.post("/start/klaar")
+    with tenancy.scope({"id": owner}):
+        assert "Belangrijk" in profile.read_public_excerpt()
+        assert "GEHEIM" not in profile.read_public_excerpt()
+        assert "GEHEIM" not in profile.read_answer_log()
+        assert "GEHEIM" not in profile.build_consolidation_prompt()
+        flat = f"Belangrijk ## {heading} GEHEIM"
+        assert "GEHEIM" not in profile.public_excerpt(f"## Tijd\n**Antwoord:** {flat}")
+        assert "GEHEIM" not in profile.public_excerpt(f"## Uit het gesprek\n**Vraag?**\nBelangrijk {heading} GEHEIM")
+        assert "GEHEIM" not in onboarding.question_prompt([{"question": "Wat?", "answer": flat}])
+        assert "GEHEIM" not in onboarding.question_prompt([{"question": "Wat?", "answer": first["answer"]}])
+
+
+@pytest.mark.parametrize("modes", [["fiets", "ov"], ["ov"]])
+def test_quick_start_preserves_individual_limits_during_preview_and_save(flow, monkeypatch, modes):
+    home = onboarding.proposed_home("Amsterdam", 5, ["fiets", "ov"])
+    home["transit_minutes"] = 240
+    profile.write_preferences({"home": home})
+    shown = []
+    monkeypatch.setattr(onboarding, "catalogue_count", lambda prefs: shown.append(prefs["home"]) or 1)
+    form = {"place": "Amsterdam", "minutes": "240", "vervoer": modes}
+    expected = home if "fiets" in modes else home | {"bike_minutes": 0, "bike_kind": "ebike"}
+    flow.post("/start/keuzes/teller", data=form)
+    assert shown[-1] == expected
+    flow.post("/start/keuzes", data=form, follow_redirects=False)
+    assert profile.read_preferences()["home"] == expected
+
+
+def test_new_public_sections_precede_trailing_private_parent():
+    profile.write_profile("# Privé\nA\n## Onbekend\nGEHEIM", "test")
+    profile.merge_sections({"Gewenste functies": "Planner", "Aanvullend": "Buiten"})
+    public = profile.read_public_excerpt()
+    assert "Planner" in public and "Buiten" in public and "GEHEIM" not in public
+    assert "# Privé\nA" in profile.read_profile()

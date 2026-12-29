@@ -12,7 +12,7 @@ def test_without_ai_a_person_can_add_shortlist_apply_and_close(client, monkeypat
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     profile.write_profile("## Over mij\nPlanner", "offline")
     page = client.get("/jobs?welkom=1").text
-    assert "AI is niet ingesteld" in page and "vanzelf aangevuld" not in page
+    assert "AI is nu niet beschikbaar" in page and "vanzelf aangevuld" not in page
     assert "Alle uitgebreide beoordelingen zijn bij" not in page
     response = client.post("/jobs/toevoegen", data={"title": "Eigen baan", "description": "Plannen en organiseren."},
                            follow_redirects=False)
@@ -24,7 +24,7 @@ def test_without_ai_a_person_can_add_shortlist_apply_and_close(client, monkeypat
     page = soup(client.get(link))
     assert page.select_one("#detail-ignore").text.strip() == "Verberg vacature"
     assert page.select_one("#detail-jump")["href"] == "#detail-text-title"
-    assert "AI is niet ingesteld" in page.select_one("#detail-assessment").text
+    assert "AI is nu niet beschikbaar" in page.select_one("#detail-assessment").text
     studio = client.get(link + "/sollicitatie").text
     assert "Zelf je sollicitatie voorbereiden" in studio and "studio-make-plan" not in studio
     client.post(link + "/sollicitatie/plan")

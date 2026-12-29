@@ -2,23 +2,22 @@
 # through a shared Docker network. Set PROXY_NETWORK to that network's name.
 services:
   app:
-    environment:
-      # Only the proxy reaches this container, so its X-Forwarded-For is the visitor's
-      # address: the sign-in log and the login rate limit see people, not the proxy.
-      FORWARDED_ALLOW_IPS: "*"
+    environment: &hosted
+      # Use the proxy container's fixed address on this network, never a subnet.
+      FORWARDED_ALLOW_IPS: "${JOBCRAFT_PROXY_IP:?Set JOBCRAFT_PROXY_IP to the proxy address}"
+      APP_COOKIE_SECURE: "1"
     networks:
       default: {}
       proxy:
         aliases:
           - jobcraft
 
-  # This host has 11 GB and few other tenants. A scan over ~19k vacancies with the
-  # embedding child (1.8 GB) started beside it was killed at the shared-host 3 GB on
-  # 2026-11-06, which to the app looks like a restart and loses the hours it ran.
   worker:
     mem_limit: 5120m
+    # Either process can initialize accounts on first startup.
+    environment: *hosted
 
 networks:
   proxy:
     external: true
-    name: ${PROXY_NETWORK:-azuracast_default}
+    name: "${PROXY_NETWORK:?Set PROXY_NETWORK to the shared network name}"

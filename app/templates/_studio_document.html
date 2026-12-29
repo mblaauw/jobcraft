@@ -58,6 +58,9 @@
   </div>
 
   <aside class="desk-rail" aria-label="Acties voor dit document">
+    {% if not is_cv and (meta.pages or 0) > 1 %}
+    <p class="banner warn" role="status">{{ ui.icon('triangle-alert') }}<span>Je brief telt {{ meta.pages }} pagina’s. Kort hem bij Tekst aanpassen in tot één pagina.</span></p>
+    {% endif %}
     <div class="rail-get">
       {% if row['pdf_path'] %}<a class="button primary" id="studio-pdf" href="/jobs/{{ job['id'] }}/documents/{{ row['id'] }}/pdf">{{ ui.icon('file-text') }}Download PDF</a>{% endif %}
       <a class="button{% if not row['pdf_path'] %} primary{% endif %}" id="studio-docx" href="/jobs/{{ job['id'] }}/documents/{{ row['id'] }}/docx">Word</a>
@@ -115,7 +118,7 @@
       {% if review.strongest %}<p class="small"><strong>Al sterk:</strong> {{ review.strongest }}</p>{% endif %}
       {% if review.score < 85 %}
       <details><summary class="small">Hoe het beter kan</summary><ul class="small">{% for item in review.fixes or [] %}<li>{{ item }}</li>{% endfor %}</ul>
-      <p class="small">Het meeste winst zit meestal in jouw details: <a href="{{ studio_url }}?tab=plan">beantwoord de vragen in het plan</a> en schrijf opnieuw.</p></details>
+      <p class="small">Voeg concrete voorbeelden toe aan het openbare deel van <a href="/profile">je profiel</a> en schrijf opnieuw.</p></details>
       {% endif %}
     </section>
     {% endif %}
@@ -125,7 +128,7 @@
     {% endif %}
     {% if meta.design == 'eigen' %}<p class="small">Je Word-sjabloon behoudt de oorspronkelijke werkervaring. Tekst aanpassen of herschrijven gebruikt de standaardopmaak om alle wijzigingen te tonen.</p>{% endif %}
     {% if old_story %}
-    <p class="small">Deze versie kan een verwijderd verhaal bevatten. Schrijf vanuit <a href="{{ studio_url }}?tab=plan">je plan</a> een nieuwe tekst om de toon te veranderen.</p>
+    <p class="small">Deze versie kan privégegevens of een verwijderd verhaal bevatten. Je kunt de tekst zelf aanpassen. Schrijf vanuit <a href="{{ studio_url }}?tab=plan">je plan</a> een nieuwe tekst om de toon met AI te veranderen.</p>
     {% elif ai_available() and not ai_limited %}
     <section aria-labelledby="tone-title">
       <h2 id="tone-title">Toon</h2>

@@ -17,9 +17,12 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt
 
 from . import (
+    application_plan,
     config,
+    document_content,
     docx_safety,
     llm_schemas,
+    profile,
     standards,
     tenancy,
 )
@@ -163,17 +166,22 @@ def parse_letter(text: str) -> list[str]:
 # ---------------------------------------------------------------- prompts
 
 
+def _sources(job, profile_md: str) -> str:
+    public = profile.public_excerpt(profile_md, 7000)
+    return application_plan.source_block(
+        f"## Profiel\n{application_plan.public_facts(public)}\n\n"
+        f"## Vacature\n{job['title']} bij {job['company'] or 'onbekende organisatie'}\n"
+        f"{job['description'][:7000]}"
+    )
+
+
 def cv_prompt(job, profile_md: str, strong_count: int = 5) -> str:
     standards_text = standards.standards_block(("cv-brief-standaarden", "vacature-analyse"))
     extra = f"\n\n{standards_text}" if standards_text else ""
     return (
         "Pas het cv van de gebruiker licht aan voor deze vacature. Gebruik alleen feiten uit het profiel.\n"
         "Verzin geen ervaring, opleiding of vaardigheden.\n\n"
-        "## Profiel\n"
-        f"{profile_md[:7000]}\n\n"
-        "## Vacature\n"
-        f"{job['title']} bij {job['company'] or 'onbekende organisatie'}\n"
-        f"{job['description'][:7000]}"
+        f"{_sources(job, profile_md)}{document_content.STYLE_RULE}"
         f"{extra}\n\n"
         'Geef alleen JSON: {"profile": "<profielparagraaf van 3-4 zinnen, max 600 tekens>", '
         f'"strong_points": ["<exact {strong_count} korte punten, elk max 60 tekens>"]}}.'
@@ -189,11 +197,7 @@ def letter_prompt(job, profile_md: str) -> str:
         "en zonder clichés. Gebruik alleen feiten uit het profiel; verzin niets. "
         "Verwijs naar de vacature en waarom deze persoon daar past. Geen adressen, geen "
         "datum, geen ondertekening in de tekst.\n\n"
-        "## Profiel\n"
-        f"{profile_md[:7000]}\n\n"
-        "## Vacature\n"
-        f"{job['title']} bij {job['company'] or 'onbekende organisatie'}\n"
-        f"{job['description'][:7000]}"
+        f"{_sources(job, profile_md)}{document_content.STYLE_RULE}"
         f"{extra}\n\n"
         'Geef alleen JSON: {"paragraphs": ["<alinea>", "..."]}.'
     )

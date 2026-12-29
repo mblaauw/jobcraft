@@ -111,10 +111,18 @@
     const form = event.target;
     const area = form.closest("[data-guard-typed]");
     if (!area) return;
-    const typed = (other) => [...other.querySelectorAll("textarea, input[type=text], input:not([type])")]
-      .some((field) => field.value !== field.defaultValue);
+    const typed = (other) => [...other.elements].some((field) => {
+      if (field.disabled || field.matches("button, [type=hidden], [type=submit]")) return false;
+      if (field.matches("input[type=checkbox], input[type=radio]")) return field.checked !== field.defaultChecked;
+      if (field.matches("select")) {
+        const options = [...field.options];
+        const fallback = !field.multiple && !options.some(o => o.defaultSelected);
+        return options.some((o, i) => o.selected !== (o.defaultSelected || (fallback && i === 0)));
+      }
+      return field.matches("textarea,input") && field.value !== field.defaultValue;
+    });
     const lost = [...area.querySelectorAll("form")].some((other) => other !== form && typed(other));
-    if (lost && !window.confirm("Je hebt in een ander deel van deze pagina iets getypt dat nog niet is opgeslagen. Dat gaat verloren. Wil je toch doorgaan?")) {
+    if (lost && !window.confirm("Je hebt in een ander deel van deze pagina iets gewijzigd dat nog niet is opgeslagen. Dat gaat verloren. Wil je toch doorgaan?")) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -165,7 +173,7 @@
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     const response = await fetch(url, { ...options, signal });
     if (response.status === 401 || (response.redirected && new URL(response.url).pathname.endsWith("/login"))) {
-      location.assign(appRoot + "login?next=" + encodeURIComponent(location.pathname + location.search));
+      if (!window.jobcraftSessionExpired?.()) location.assign(appRoot + "login?next=" + encodeURIComponent(location.pathname + location.search));
       throw new Error("signed out");
     }
     return response;

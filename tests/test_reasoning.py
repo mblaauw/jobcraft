@@ -62,12 +62,12 @@ def test_a_refusal_for_another_reason_still_fails_and_blames_nothing():
 
     def handler(request: httpx.Request):
         bodies.append(json.loads(request.read()))
-        return httpx.Response(400, json={"error": {"message": "bad schema"}})
+        return httpx.Response(400, json={"error": {"message": "bad schema", "request": bodies[-1]}})
 
     llm_client = _client(handler)
     with pytest.raises(LLMError):
         llm_client.complete([{"role": "user", "content": "Hoi"}], reasoning="low")
-    assert len(bodies) == 2 and not llm_client._refused  # the setting was not the cause
+    assert len(bodies) == 1 and not llm_client._refused  # the setting was not the cause
 
 
 def test_retired_chat_is_not_a_model_choice():

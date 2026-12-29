@@ -14,7 +14,7 @@
   {% if sections %}
   <div class="profile-read">
     {% for section in sections %}
-      {% set private = section.heading | hidden_heading %}
+      {% set private = section.private %}
       <details class="profile-card{% if private %} private{% endif %}">
         <summary>
           <span class="profile-card-head">
@@ -30,6 +30,7 @@
           <summary>{{ ui.icon('pencil') }}Pas dit stuk aan</summary>
           <form method="post" action="/profile/sectie" data-pending-form>
             {% include '_csrf.html' %}
+            <input type="hidden" name="original" value="{{ section_revision(section) }}">
             <input type="hidden" name="heading" value="{{ section.heading }}">
             <label class="visually-hidden" for="section-{{ loop.index }}">{{ section.heading }}</label>
             <textarea id="section-{{ loop.index }}" class="prose-edit" name="text" data-autogrow spellcheck="true">{{ section.text }}</textarea>

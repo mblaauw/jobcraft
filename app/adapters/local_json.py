@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 
 from .. import config, store
-from .common import _tally, make_job
+from ..store.ingestion import parser_cutoff
+from .common import _tally, finish_scan, make_job
 
 
 def _scan_local_json(client, source, entry, summary, limit_per_source=None) -> None:
@@ -20,6 +21,7 @@ def _scan_local_json(client, source, entry, summary, limit_per_source=None) -> N
     if not isinstance(items, list):
         raise ValueError('importbestand moet een lijst of {"jobs": [...]} zijn')
     limit = limit_per_source or int(source.get("per_page", 100))
+    parser_cutoff(initialize=True)
     for item in items[:limit]:
         if not isinstance(item, dict):
             continue
@@ -41,7 +43,7 @@ def _scan_local_json(client, source, entry, summary, limit_per_source=None) -> N
         )
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(items) > limit)
 
 
 

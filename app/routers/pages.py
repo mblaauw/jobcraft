@@ -96,7 +96,7 @@ def _last_scan(sources: list) -> str | None:
     except ValueError:
         health = {}
     moments = [item["last_ok"] for item in health.values() if item.get("last_ok")]
-    moments += [row["last_scan_at"] for row in sources if row["last_scan_at"] and row["last_status"] == "ok"]
+    moments += [row["last_scan_at"] for row in sources if row["last_scan_at"] and row["last_status"] in ("ok", "partial")]
     return max(moments, default=None)
 
 

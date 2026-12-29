@@ -5,12 +5,14 @@ from .accounts import (  # noqa: F401
     active_owners_with_profile,
     add_profile_version,
     append_answer,
+    digest_recipients,
     get_feedback_profile,
     get_interview_state,
     get_preferences,
     get_profile,
     list_answers,
     list_profile_versions,
+    profile_updated,
     set_feedback_profile,
     set_interview_state,
     set_preferences,
@@ -34,6 +36,7 @@ from .documents import (  # noqa: F401
     document_kinds,
     get_document,
     list_documents,
+    reserve_version,
 )
 from .ingestion import (  # noqa: F401
     fetched_within,
@@ -98,6 +101,8 @@ from .meta import (  # noqa: F401
     meta_get,
     meta_like,
     meta_set,
+    save_personal_settings,
+    save_question,
     save_token_df,
 )
 from .reach import reach_counts as reach_counts

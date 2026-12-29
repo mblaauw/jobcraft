@@ -52,6 +52,14 @@ HOURS = re.compile(
     rf"minimaal\s+({_HOUR_VALUE})\s*uur\s+(?:en|tot)\s+maximaal\s+|"
     rf"({_HOUR_VALUE})\s*(?:-|–|tot|to|à)\s*)?({_HOUR_VALUE})\s*(?:uur|uren|hours)\b", re.I
 )
+# New source rows can carry a normalized range, so old rows and their indexed
+# filters do not need a rewrite when we learn additional ways to state a week.
+_SOURCE_HOURS = re.compile(
+    rf"\b(?:(?:tussen|between)\s+({_HOUR_VALUE})\s*(?:uur\s+)?(?:en|and)\s+|"
+    rf"minimaal\s+({_HOUR_VALUE})\s*uur\s+(?:en|tot)\s+maximaal\s+|"
+    rf"({_HOUR_VALUE})\s*(?:uur\s*)?(?:[-–—\u2011\u2212]|tot(?: en met)?|to|à|t/m)\s*)?"
+    rf"({_HOUR_VALUE})\s*(?:uur|uren|hours|hrs?|[uh])\b", re.I
+)
 _WEEK_AFTER = re.compile(r"\s*(?:per\s+(?:werk)?week|p\.?\s?/?\s?w\b|/\s*week|in de week|per wk)", re.I)
 _CLOCK_BEFORE = re.compile(r"\b(?:werktijden|openingstijden|om)\s*:?\s*$", re.I)
 _CLOCK_RANGE = re.compile(r"\b(?:van|tussen|from|between)\s+$", re.I)
@@ -115,14 +123,14 @@ def _hours(match: re.Match) -> list[float]:
     return [float(number.replace(",", ".")) for number in match.groups() if number]
 
 
-def working_hours(text: str) -> re.Match | None:
+def working_hours(text: str, *, extended: bool = False) -> re.Match | None:
     """The hours of the job itself: the first figure said to be per week, else the first that
     can be. Not "binnen 24 uur reactie", "24 uur per dag bereikbaar" or "bij 36 uur"."""
     lower = text.lower()
-    if "uur" not in lower and "uren" not in lower and "hours" not in lower:
+    if not extended and "uur" not in lower and "uren" not in lower and "hours" not in lower:
         return None
     possible = None
-    for match in HOURS.finditer(text):
+    for match in (_SOURCE_HOURS if extended else HOURS).finditer(text):
         after = text[match.end() : match.end() + 24]
         before = text[max(0, match.start() - 48) : match.start()]
         highest = max(_hours(match))
@@ -133,6 +141,8 @@ def working_hours(text: str) -> re.Match | None:
         weekly = bool(_WEEK_AFTER.match(after)) or "werkweek" in before.lower()
         contract = re.search(r"\b(?:contract|arbeidsovereenkomst|aanstelling|dienstverband|werkweek)\s*(?:van|voor)?\s*$", before, re.I)
         clock = match[1] or _CLOCK_BEFORE.search(before) or (match[3] and _CLOCK_RANGE.search(before))
+        if extended and match.group()[-1].lower() in ("u", "h"):
+            clock = True  # A bare "om 17u" is a time of day.
         if not weekly and not contract and highest <= 24 and clock:
             continue  # "Werktijden van 9 tot 17 uur" says nothing about weekly hours.
         if not weekly and re.search(r"\.\d{2}\b", match.group()):  # 09.30 uur
@@ -145,9 +155,9 @@ def working_hours(text: str) -> re.Match | None:
     return possible
 
 
-def hours_range(text: str) -> tuple[float, float] | None:
+def hours_range(text: str, *, extended: bool = False) -> tuple[float, float] | None:
     """(fewest, most) hours a week the vacancy offers."""
-    match = working_hours(text)
+    match = working_hours(text, extended=extended)
     if not match:
         return None
     numbers = sorted(_hours(match))

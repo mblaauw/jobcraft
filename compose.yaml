@@ -2,8 +2,7 @@ services:
   app:
     build: .
     image: jobcraft:local
-    # 18080 is deliberately outside AzuraCast's stream range (8000-8500) and bound
-    # to loopback only: docker-published ports bypass UFW on the shared VPS.
+    # Keep the HTTP endpoint on loopback. Use the hosted overlay behind HTTPS.
     # Set JOBCRAFT_PORT in a .env file next to this one when that port is taken.
     ports:
       - "127.0.0.1:${JOBCRAFT_PORT:-18080}:8080"
@@ -18,7 +17,6 @@ services:
       - ./data:/data
       - ./seed:/seed:ro
     restart: unless-stopped
-    # Keep the co-hosted radio station safe from runaway LibreOffice/LLM work.
     mem_limit: 768m
     cpus: 0.75
     logging:

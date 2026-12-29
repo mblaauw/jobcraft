@@ -48,7 +48,7 @@ def test_without_ai_nothing_is_asked_and_the_page_says_so(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     job_id = add_job("Planner")
     page = client.get(f"/jobs/{job_id}").text
-    assert "AI is niet ingesteld" in page and "Dat gebeurt vanzelf" not in page
+    assert "AI is nu niet beschikbaar" in page and "Dat gebeurt vanzelf" not in page
     assert tasks.claim_next() is None
 
 

@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from fastapi import Request
 from fastapi.responses import Response
 
-from .. import config, store
+from .. import config
+from ..store import _auth
 from ..util import now_iso
 from .constants import COOKIE_NAME, LAST_SEEN_REFRESH_SECONDS
 from .timestamps import _expired, _iso, _parse_ts
@@ -20,102 +21,64 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-
 def _create_session(
-    user_id: str | None, ttl: int, user_agent: str | None = None
-) -> tuple[str, str]:
+    user_id: str | None, ttl: int, user_agent: str | None = None, *,
+    expected_hash: str | None = None, transaction=None,
+) -> tuple[str, str] | None:
     """Return ``(raw_token, csrf_token)``; only the SHA256 digest is stored."""
     token = secrets.token_urlsafe(32)
     csrf_token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
-    with store.connect() as con:
+    # Serialize the password recheck with publication so that a later reset
+    # always revokes the session. Invitation sign-up supplies its own transaction.
+    with _auth.transaction(transaction, immediate=expected_hash is not None) as con:
+        if expected_hash is not None and not _auth.active_password_matches(con, user_id, expected_hash):
+            return None
         if user_id is None:
-            # Every visit of the sign-in page starts one; they are worth nothing once ended.
-            con.execute("DELETE FROM auth_sessions WHERE user_id IS NULL AND expires_at<=?", (_iso(now),))
-        con.execute(
-            "INSERT INTO auth_sessions"
-            " (token_hash, user_id, csrf_token, created_at, last_seen_at, expires_at, revoked,"
-            " user_agent) VALUES (?,?,?,?,?,?,0,?)",
-            (
-                _hash_token(token),
-                user_id,
-                csrf_token,
-                _iso(now),
-                _iso(now),
-                _iso(now + timedelta(seconds=ttl)),
-                (user_agent or "")[:200],
-            ),
+            _auth.delete_expired_anonymous(con, _iso(now))
+        _auth.insert_session(
+            con, _hash_token(token), user_id, csrf_token, _iso(now),
+            _iso(now + timedelta(seconds=ttl)), (user_agent or "")[:200],
         )
     return token, csrf_token
 
 
-
 def _session_row(token_hash: str):
-    with store.connect() as con:
-        return con.execute(
-            "SELECT * FROM auth_sessions WHERE token_hash=?", (token_hash,)
-        ).fetchone()
-
+    return _auth.session(token_hash)
 
 
 def _touch_session(token_hash: str, last_seen: str) -> None:
     parsed = _parse_ts(last_seen)
     if parsed and (datetime.now(UTC) - parsed).total_seconds() < LAST_SEEN_REFRESH_SECONDS:
         return
-    # Best effort, and never a wait: this runs on the event loop for every request, and while
-    # the worker holds the write lock (a re-rank, a scan) a five-second wait here would stall
-    # every page of every user. A missed touch is made at the next request.
+    # Best effort. Avoid tying up request threads during a re-rank or scan.
     try:
-        with store.connect() as con:
-            con.execute("PRAGMA busy_timeout=50")
-            con.execute(
-                "UPDATE auth_sessions SET last_seen_at=? WHERE token_hash=?", (now_iso(), token_hash)
-            )
+        _auth.touch_session(token_hash, now_iso())
     except sqlite3.OperationalError:
         return
 
 
-
 def _revoke_session(token_hash: str) -> None:
-    with store.connect() as con:
-        con.execute("UPDATE auth_sessions SET revoked=1 WHERE token_hash=?", (token_hash,))
-
+    _auth.revoke_session(token_hash)
 
 
 def _delete_session(token_hash: str) -> None:
-    with store.connect() as con:
-        con.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash,))
-
+    _auth.delete_session(token_hash)
 
 
 def _revoke_sessions_for(user_id: str) -> int:
-    with store.connect() as con:
-        cursor = con.execute(
-            "UPDATE auth_sessions SET revoked=1 WHERE user_id=? AND revoked=0", (user_id,)
-        )
-    return cursor.rowcount or 0
-
+    with _auth.transaction() as con:
+        return _auth.revoke_sessions(con, user_id)
 
 
 def _revoke_other_sessions(user_id: str, keep_token_hash: str | None) -> int:
-    with store.connect() as con:
-        cursor = con.execute(
-            "UPDATE auth_sessions SET revoked=1"
-            " WHERE user_id=? AND revoked=0 AND token_hash IS NOT ?",
-            (user_id, keep_token_hash or ""),
-        )
-    return cursor.rowcount or 0
-
+    with _auth.transaction() as con:
+        return _auth.revoke_sessions(con, user_id, keep_token_hash or "")
 
 
 def _rotate_csrf(token_hash: str) -> str | None:
     csrf_token = secrets.token_urlsafe(32)
-    with store.connect() as con:
-        cursor = con.execute(
-            "UPDATE auth_sessions SET csrf_token=? WHERE token_hash=?", (csrf_token, token_hash)
-        )
-    return csrf_token if cursor.rowcount else None
-
+    return csrf_token if _auth.set_csrf(token_hash, csrf_token) else None
 
 
 def _session_for_request(request: Request) -> tuple[dict | None, dict | None, bool]:
@@ -141,8 +104,6 @@ def _session_for_request(request: Request) -> tuple[dict | None, dict | None, bo
     return dict(row), _public_user(user), False
 
 
-
-
 def _set_session_cookie(response: Response, token: str, max_age: int) -> None:
     response.set_cookie(
         COOKIE_NAME,
@@ -155,9 +116,7 @@ def _set_session_cookie(response: Response, token: str, max_age: int) -> None:
     )
 
 
-
 def _clear_session_cookie(response: Response) -> None:
     response.delete_cookie(
         COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=config.cookie_secure()
     )
-

@@ -73,7 +73,7 @@ def test_an_ai_question_cannot_supply_a_number_or_employer(remembered):
     else:
         plan["answers"]["q1"] = "Nee"
     source = application_plan.person_source(plan)
-    assert "Nee" in source and "25" not in source and "Zephyron" not in source
+    assert "Nee" not in source and "25" not in source and "Zephyron" not in source
     assert "Zephyron" not in application_plan.writing_brief(plan)
     claim = "Ik gaf bij Zephyron leiding aan 25 mensen."
     for kind, content in (("resume", {"profile": claim}), ("motivatie", {"paragraphs": [claim]})):

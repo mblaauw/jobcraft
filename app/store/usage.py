@@ -1,6 +1,10 @@
 """SQLite usage operations."""
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from .. import tenancy
@@ -117,3 +121,56 @@ def usage_overview(days: int = 14) -> dict:
             (start,),
         ).fetchall()
     return {"days": [dict(row) for row in by_day], "kinds": [dict(row) for row in by_kind]}
+
+
+@dataclass(frozen=True)
+class Ledger:
+    """One account and transaction. Pricing policy stays in ai_budget."""
+
+    con: sqlite3.Connection
+    owner: str
+
+    def blocked(self, day: str) -> bool:
+        return bool(self.con.execute(
+            "SELECT 1 FROM user_meta WHERE owner=? AND key='ai_ceiling_breach' AND value>=?",
+            (self.owner, day),
+        ).fetchone())
+
+    def attempts(self, day: str) -> sqlite3.Cursor:
+        return self.con.execute(
+            "SELECT kind,cost_usd,input_tokens,output_tokens FROM usage_log WHERE owner=? AND created_at>=?",
+            (self.owner, day),
+        )
+
+    def reserve(self, receipt: str, agent: str, kind: str, at: str, dollars: float, tokens: int) -> None:
+        self.con.execute(
+            "INSERT INTO usage_log(owner,session_id,agent,kind,created_at,cost_usd,input_tokens,output_tokens)"
+            " VALUES(?,?,?,?,?,?,?,0)",
+            (self.owner, receipt, agent, kind, at, dollars, tokens),
+        )
+
+
+@contextmanager
+def ledger(owner: str, *, writing: bool = False) -> Iterator[Ledger]:
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
+        yield Ledger(con, owner)
+
+
+def settle(owner: str, receipt: str, before: int, after: int, dollars: float, *,
+           uncertain: bool, breach_day: str | None) -> bool:
+    with connect() as con:
+        result = con.execute(
+            "UPDATE usage_log SET session_id=?,input_tokens=?,output_tokens=?,cost_usd=? "
+            "WHERE owner=? AND session_id=?",
+            ("unconfirmed" if uncertain else None, before, after, dollars, owner, receipt),
+        )
+        if result.rowcount != 1:
+            con.rollback()
+            return False
+        if breach_day:
+            con.execute(
+                "INSERT OR REPLACE INTO user_meta(owner,key,value) VALUES(?,'ai_ceiling_breach',?)",
+                (owner, breach_day),
+            )
+        return True

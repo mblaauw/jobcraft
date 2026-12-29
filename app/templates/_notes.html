@@ -23,7 +23,9 @@
       <summary>{{ ui.icon('pencil') }}Pas dit stuk aan</summary>
       <form method="post" action="/profile/sectie" data-pending-form>
         {% include '_csrf.html' %}
-        <input type="hidden" name="heading" value="{{ section.heading }}"><input type="hidden" name="terug" value="notities">
+        <input type="hidden" name="original" value="{{ section_revision(section) }}">
+        <input type="hidden" name="heading" value="{{ section.heading }}">
+        <input type="hidden" name="terug" value="notities">
         <label class="visually-hidden" for="kept-{{ loop.index }}">{{ section.heading }}</label>
         <textarea id="kept-{{ loop.index }}" class="prose-edit" name="text" data-autogrow spellcheck="true">{{ section.text }}</textarea>
         <div class="btn-row"><button class="button primary small" type="submit">Opslaan</button></div>

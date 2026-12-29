@@ -144,7 +144,8 @@ def set_job_vote(job_id: int, vote: int) -> None:
 
 
 def record_vote(con: sqlite3.Connection, job_id: int, vote: int, *, rank: float | None = None) -> None:
-    con.execute("BEGIN IMMEDIATE")
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
     if not con.execute(f"SELECT 1 FROM jobs WHERE id=? AND {VISIBLE_SOURCE}", (job_id, import_source())).fetchone():
         raise ValueError("unavailable vacancy")
     fields = {"vote": vote}

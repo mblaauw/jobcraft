@@ -21,7 +21,8 @@ import httpx
 
 from .. import store
 from ..source_http import STOPPING
-from .common import _tally, make_job, safe_detail_get, strip_html
+from ..store.ingestion import legacy_extraction
+from .common import _tally, finish_scan, make_job, safe_detail_get, strip_html
 
 API = "https://europa.eu/eures/api/jv-searchengine/public"
 PORTAL = "https://europa.eu/eures/portal/jv-se/jv-details/{id}?lang=nl"
@@ -55,7 +56,7 @@ def search_body(source: dict, page: int) -> dict:
     }
 
 
-def posting(detail: dict) -> dict | None:
+def posting(detail: dict, *, legacy: bool = False) -> dict | None:
     """Title, text, town, hours and the employer's own page from a detail answer."""
     profiles = detail.get("jvProfiles") or {}
     profile = profiles.get("nl") or next(iter(profiles.values()), None)
@@ -77,7 +78,7 @@ def posting(detail: dict) -> dict | None:
     created = detail.get("creationDate")
     return {
         "title": profile["title"].strip(),
-        "description": strip_html(profile.get("description") or ""),
+        "description": strip_html(profile.get("description") or "", legacy=legacy),
         "location": ", ".join(dict.fromkeys(town for town in towns if town)),
         "hours": " · ".join(SCHEDULES[code] for code in profile.get("positionScheduleCodes") or [] if code in SCHEDULES),
         "posted_at": time.strftime("%Y-%m-%d", time.gmtime(created / 1000)) if isinstance(created, int) else "",
@@ -99,6 +100,7 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
             if page == 1 or STOPPING.is_set():
                 raise
             # Half an hour of paging is not thrown away over one late page: read what was found.
+            entry["capped"] = True
             entry["reason"] = f"Zoeken stopte op pagina {page} van {last_page}"
             break
         items = response.json().get("jvs") or []
@@ -122,6 +124,8 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
                     entry["too_old"] = entry.get("too_old", 0) + 1
                 continue
             fresh.setdefault(item["id"], created)
+    else:
+        entry["capped"] = True
     # Newest first; whatever is left over waits for a later round.
     for job_id in sorted(fresh, key=fresh.get, reverse=True)[:budget]:
         url = PORTAL.format(id=job_id)
@@ -129,7 +133,7 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
         if answer is None or answer.status_code >= 400:
             continue
         store.record_detail_fetch(url)  # later rounds look the vacancy up by its portal URL
-        found = posting(answer.json())
+        found = posting(answer.json(), legacy=legacy_extraction(url))
         if found is None or (found["own_page"] and store.known_job_urls([found["own_page"]])):
             continue  # not in the Netherlands, or another source has its own page already
         job = make_job(
@@ -143,7 +147,7 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
         )
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)
-    store.update_source_status(source["id"], "ok")
+    finish_scan(source, entry, capped=len(fresh) > budget)
 
 
 scan = _scan_eures

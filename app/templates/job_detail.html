@@ -76,6 +76,10 @@
 {% if done in ('down', 'ignored') %}{{ judge.reasons(job, next_url) }}{% endif %}
 
 {% if request.query_params.get('verwijderd') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Het document is verwijderd.</span></p>{% endif %}
+{% if rewrite in ("queued", "running") %}
+<p role="status" data-auto-refresh="4000">Je tekst wordt herschreven.</p>
+{% elif rewrite == "done" %}<p role="status">Nieuwe versie opgeslagen.</p>
+{% elif rewrite %}<p role="alert">Herschrijven is niet gelukt. Je document is niet veranderd.</p>{% endif %}
 {% if doc_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Document maken is niet gelukt: {{ doc_error }}</span></div>{% endif %}
 {% if running %}
 {% elif doc_status and doc_status.state == "error" %}
@@ -93,7 +97,7 @@
       {% if not characters %}Geen vacaturetekst beschikbaar.
       {% else %}{{ 'Zelf toegevoegd' if (job.source_id or '').startswith('import:') else 'Opgehaald' }} · {{ characters }} {{ 'teken' if characters == 1 else 'tekens' }}.
       {% if characters < 500 %}De tekst is kort en kan onvolledig zijn.{% endif %}{% endif %}
-      {% if missing_fields %}Niet herkend: {{ missing_fields|join(', ') }}.{% endif %}
+      {% if missing_fields %}Controleer in de vacature of er informatie staat over {{ missing_fields|join(', ') }}.{% endif %}
       {% if original and characters < 500 %}Controleer de gegevens op {{ original.host }}.{% endif %}
     </p>
     {{ vacancy_ui.body(job, vacancy) }}
@@ -114,7 +118,7 @@
     <p class="small muted">{% if 'resume' in kinds and 'motivatie' in kinds %}Je cv en brief staan klaar{% elif 'resume' in kinds %}Je cv staat klaar{% else %}Je brief staat klaar{% endif %}. Open je sollicitatie om te bekijken, aan te passen of te downloaden.</p>
     <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab={{ 'cv' if 'resume' in kinds else 'brief' }}">{{ ui.icon('file-text') }}Open je sollicitatie</a>
     {% elif not can_write %}
-    <p class="small muted">{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is niet ingesteld. Je kunt je sollicitatie zelf voorbereiden.{% endif %}</p>
+    <p class="small muted">{% if ai_limited %}Je daglimiet voor AI is bereikt. Morgen kun je weer laten schrijven.{% else %}AI is nu niet beschikbaar. Je kunt je sollicitatie zelf voorbereiden.{% endif %}</p>
     <a id="detail-apply" class="button primary block" href="{{ studio_url }}?tab=plan">{{ ui.icon('file-text') }}{{ 'Bekijk je plan' if has_plan else 'Zelf je sollicitatie voorbereiden' }}</a>
     {% elif has_plan %}
     <p class="small muted">Je plan staat klaar. Kies je verhaal, dan schrijven we je cv en brief. Dat duurt een tot twee minuten en gaat door als je verder klikt.</p>

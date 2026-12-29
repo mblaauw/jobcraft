@@ -542,7 +542,8 @@ def test_admin_can_reset_a_password_once(env):
     assert login(env.client, "admin", env.password("admin")).status_code == 303
     member_id = user_id(env, "test-user")
     member = env.other_client()
-    assert login(member, "test-user", env.password("test-user")).status_code == 303
+    old_password = env.password("test-user")
+    assert login(member, "test-user", old_password).status_code == 303
 
     token = csrf_of(env.client.get("/users").text)
     confirm = env.client.post(f"/users/{member_id}/reset-password", data={"_csrf": token})
@@ -552,11 +553,22 @@ def test_admin_can_reset_a_password_once(env):
         f"/users/{member_id}/reset-password", data={"_csrf": token, "bevestig": "1"}, follow_redirects=False
     )
     assert reset.status_code == 200
-    new_password = one_time_password(reset.text)
-    assert new_password != env.password("test-user")
+    link = BeautifulSoup(reset.text, "html.parser").select_one("#reset-value pre").get_text()
+    assert "/wachtwoord-herstellen/" in link and "Eenmalig wachtwoord" not in reset.text
+    assert link not in env.client.get("/users").text
     assert member.get("/", follow_redirects=False).status_code == 303
-    assert login(env.other_client(), "test-user", new_password).status_code == 303
-    assert login(env.other_client(), "test-user", env.password("test-user")).status_code == 401
+    assert login(env.other_client(), "test-user", old_password).status_code == 401
+    page = member.get(link)
+    assert page.headers["cache-control"] == "no-store" and page.headers["referrer-policy"] == "no-referrer"
+    chosen = "self-chosen-password"
+    data = {"new_password": chosen, "confirm_password": chosen}
+    assert member.post(link, data=data).status_code == 403
+    data["_csrf"] = csrf_of(page.text)
+    assert member.post(link, data={**data, "confirm_password": "different"}).status_code == 400
+    assert member.post(link, data=data, follow_redirects=False).status_code == 303
+    assert member.post(link, data=data).status_code == 404
+    assert member.get(link).status_code == 404
+    assert login(env.other_client(), "test-user", chosen).status_code == 303
 
 
 def test_concurrent_admin_deactivation_cannot_remove_every_admin(env):

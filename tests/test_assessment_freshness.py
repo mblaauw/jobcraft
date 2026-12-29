@@ -150,7 +150,7 @@ def test_grade_probability_is_separate_from_routing_confidence(client, monkeypat
     key = systemone.signals_key(store.get_job(job_id), "")
     store.update_job_signals(job_id, 80, json.dumps(signals), key, signals["confidence"])
     page = client.get(f"/jobs/{job_id}").text
-    assert "Gewicht voor dit oordeel: 50%" in page and "95% zeker" not in page
+    assert "Gewicht voor dit oordeel" not in page and "95% zeker" not in page
     assert systemone.signals_from_answers({"fit": {"score": 3}, "category": {"confidence": 1}})["escalate"]
 
 
@@ -232,3 +232,12 @@ def test_vote_cannot_certify_stale_signal_penalty_on_another_vacancy(monkeypatch
     assert fresh > penalized
     ranking.after_vote(chosen)
     assert ranking.for_display(store.get_job(old))["rank_score"] == fresh
+
+
+def test_vacancy_does_not_expose_internal_scoring_diagnostics(client):
+    job_id = add_job()
+    signals = {"category": "internal_category", "fit": 75, "confidence": 0.9}
+    store.update_job_signals(job_id, 80, json.dumps(signals), systemone.signals_key(store.get_job(job_id), ""), 0.9)
+    page = client.get(f"/jobs/{job_id}").text
+    for term in ("Technische details", "Gewicht voor de positieve", "internal_category", "Rangschikking"):
+        assert term not in page

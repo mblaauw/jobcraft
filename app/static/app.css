@@ -369,7 +369,7 @@ select.input, .field select, .jobs-filters select {
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field label { font-size: var(--fs-sm); font-weight: 640; }
 .field .hint { font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.45; }
-::placeholder { color: var(--ink-3); opacity: .8; }
+::placeholder { color: var(--ink-2); opacity: 1; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-5); }
 .form-grid .span-2 { grid-column: 1 / -1; }
 .form-stack { display: grid; gap: var(--sp-4); max-width: 440px; }
@@ -1190,6 +1190,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
 /* A page with a single question or task gets a narrow column in the middle of the canvas. */
 .main.is-focused { max-width: calc(720px + 2 * var(--sp-8)); }
 .start-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 14px; padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-3); }
+.start-steps a { display: inline-flex; align-items: center; min-height: 44px; gap: var(--sp-2); }
 .start-steps li { display: flex; align-items: center; gap: var(--sp-2); }
 .start-steps li + li::before { content: ""; width: 20px; height: 1px; background: var(--line-strong); }
 .start-steps span { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line-strong); font-weight: 700; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
@@ -1203,7 +1204,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
 .start-overview li { counter-increment: start; position: relative; padding-left: var(--sp-8); line-height: 1.5; }
 .start-overview li::before { content: counter(start); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--lime-soft); color: var(--ink); font-size: var(--fs-xs); font-weight: 720; }
 /* Right-aligned: the choices wrap from the left, so the live count does not cover them while scrolling. */
-.start-count { position: sticky; top: 8px; z-index: 2; display: flex; align-items: baseline; gap: 6px; width: fit-content; margin: 0 0 var(--sp-4) auto; padding: 6px 14px; border-radius: var(--r-pill); background: var(--band); color: var(--on-forest); font-size: var(--fs-sm); box-shadow: var(--shadow); }
+.start-count { display: flex; align-items: baseline; gap: 6px; width: fit-content; margin: 0 0 var(--sp-4) auto; padding: 6px 14px; border-radius: var(--r-pill); background: var(--band); color: var(--on-forest); font-size: var(--fs-sm); box-shadow: var(--shadow); }
 .start-count strong { font-size: 1.15em; font-weight: 740; color: var(--lime); font-variant-numeric: tabular-nums; }
 .swipe-card { padding: var(--sp-6); }
 .swipe-card h2 { margin: 0 0 4px; font-size: var(--fs-xl); letter-spacing: -0.02em; }
@@ -1239,7 +1240,6 @@ details.stage > summary:hover h2 { color: var(--moss); }
   .shell { grid-template-columns: minmax(0, 1fr); background: none; align-content: start; }
   .rail { display: none; }
   :root { --topbar-height: 52px; }
-  .start-count { top: calc(var(--topbar-height) + var(--sp-2)); }
   #detail-text-title, #vijf, [id^="fase-"], .app-row { scroll-margin-top: calc(var(--topbar-height) + var(--sp-3)); }
   .topbar {
     position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
@@ -1381,7 +1381,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
   .pipeline-step:nth-child(n + 4) { grid-column: span 3; border-top: 1px solid var(--line); }
   .pipeline-step:nth-child(4) { border-left: 0; }
   .reach-ticks .is-minor { display: none; }
-  .start-steps li:not(.is-current) { font-size: 0; gap: 0; }
+  .start-steps li:not(.is-current) { font-size: var(--fs-2xs); gap: 2px; }
   .start-steps li:not(.is-current) span { font-size: var(--fs-2xs); }
   .week-numbers dd { font-size: var(--fs-lg); }
 }

@@ -27,6 +27,7 @@ from . import (
 )
 from .ai_budget import budget_reached
 from .runtime import get_manager
+from .store.task_submission import enqueue_cv
 from .util import now_iso
 from .workspace_edits import editing
 
@@ -99,7 +100,6 @@ def request(kind: str, text: str = "", source: str = "", contact: dict | None = 
         return "De AI-dienst is nu niet beschikbaar. Probeer het later opnieuw."
     if budget_reached():
         return "Je daglimiet voor AI is bereikt. Morgen kan het weer."
-    owner = tenancy.user_id()
     pending = {STATUS_KEY: json.dumps({"state": "running", "kind": kind, "updated_at": now_iso()})}
     if kind == "import":
         base = cv_model.profile_digest()
@@ -108,20 +108,8 @@ def request(kind: str, text: str = "", source: str = "", contact: dict | None = 
         if not waiting or (waiting.get("base") and waiting["base"] != base):
             return "Je cv is intussen gewijzigd. Lees het opnieuw in."
         pending[TEXT_KEY] = json.dumps({**waiting, "attempt": secrets.token_hex(16)}, ensure_ascii=False)
-    with store.connect() as con:
-        con.execute("BEGIN IMMEDIATE")
-        busy = con.execute(
-            "SELECT 1 FROM tasks WHERE owner=? AND kind IN ('cv_import','cv_coach') "
-            "AND status IN ('queued','running') AND id IS NOT ?", (owner, after_import),
-        ).fetchone()
-        if busy:
-            return "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw."
-        tasks.enqueue_in(con, f"cv_{kind}", owner=owner, dedupe_key=f"cv:{owner}:{kind}", follow=False)
-        con.executemany(
-            "INSERT INTO user_meta(owner,key,value) VALUES(?,?,?) "
-            "ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value",
-            ((owner, key, value) for key, value in pending.items()),
-        )
+    if not enqueue_cv(kind, pending, after_import):
+        return "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw."
     return ""
 
 
@@ -150,7 +138,8 @@ def source_text(choice: str, pasted: str = "", raw: bytes = b"", filename: str =
 def read(mgr, text: str) -> dict:
     return application_plan.call_json(
         mgr,
-        "## Tekst\n" + text + "\n\nZet dit om naar het cv-formaat. Geef JSON met: summary (de profieltekst bovenaan, "
+        application_plan.source_block("## Tekst\n" + text)
+        + "Zet dit om naar het cv-formaat. Geef JSON met: summary (de profieltekst bovenaan, "
         "letterlijk), roles (elk {title, organisation, place, period, points}; period zoals 'jun 2024 – heden'; "
         "points zijn de losse punten, letterlijk), education (elk {title, school, period}), skills, languages "
         "(zoals 'Engels — vloeiend'), extras (rijbewijs, certificaten, systemen), interests.",
@@ -199,8 +188,7 @@ def _other_sources() -> str:
         )
         if item["heading"] and item["heading"] not in cv_model.SECTIONS and item["text"]
     ]
-    answers = [f"- {story['question']}: {story['answer']}" for story in application_plan.stories()]
-    return cv_text.strip_contact("\n\n".join(rest + (["## Eerdere antwoorden\n" + "\n".join(answers)] if answers else [])))
+    return application_plan.public_facts("\n\n".join(rest))
 
 
 def _targets(data: dict) -> set[str]:
@@ -216,8 +204,10 @@ def coach(mgr, data: dict) -> list[dict]:
     other = _other_sources()
     result = application_plan.call_json(
         mgr,
-        f"## Cv (met id's)\n{_compact(data)}\n\n## Wat we verder over deze persoon weten\n{other or '(niets)'}\n\n"
-        "Geef JSON met notes: hoogstens 12, de belangrijkste eerst. Elk {target, kind, text, suggestion}. "
+        application_plan.source_block(
+            f"## Cv (met id's)\n{_compact(data)}\n\n## Wat we verder over deze persoon weten\n{other or '(niets)'}"
+        )
+        + "Geef JSON met notes: hoogstens 12, de belangrijkste eerst. Elk {target, kind, text, suggestion}. "
         "target is precies één id uit het cv. kind is vraag, klopt_niet, sterker of niet_claimen.",
         agent="cv_coach",
         model=CoachNotes,
@@ -234,7 +224,9 @@ def coach(mgr, data: dict) -> list[dict]:
             found = cv_model.find_point(data, note["target"])
             if not found or not note["suggestion"].strip():
                 continue
-            if document_content.unsupported_facts([note["suggestion"]], sources):
+            # A coach rewrites bullets starting with an action verb. The stronger check
+            # for standalone qualifications is advisory on the final document only.
+            if document_content.unsupported_facts([note["suggestion"]], sources, include_first=False):
                 continue  # a rewrite may not add numbers or names nobody gave us
         notes.append({**note, "id": cv_model.new_id("n"), "state": "open"})
     return notes[:MAX_NOTES]

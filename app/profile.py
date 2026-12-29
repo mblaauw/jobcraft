@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -22,6 +23,7 @@ from .preference_models import (  # noqa: F401
     public_preferences,
 )
 from .profile_sections import (
+    ANSWERS_HEADING,
     is_hidden_heading,
     join_sections,
     partition_body,
@@ -40,7 +42,6 @@ INTERVIEW_PLAN_FILE = config.PROFILE_DIR / "interview-plan.md"
 HISTORY_DIR = config.PROFILE_DIR / "history"
 DRAFTS_DIR = config.PROFILE_DIR / "drafts"
 
-ANSWERS_HEADING = "Uit het gesprek"
 HIDDEN_HEADINGS = ("Open vragen", "Privé")
 CONSOLIDATION_COST_NOTE = "~$0.005–0.018 · 20–90 s"
 
@@ -87,7 +88,7 @@ def needs_start() -> bool:
 
 
 def profile_exists() -> bool:
-    return config.user_path(PROFILE_FILE).exists()
+    return store.profile_updated() is not None or config.user_path(PROFILE_FILE).exists()
 
 
 def read_profile() -> str:
@@ -115,6 +116,8 @@ def read_preferences() -> dict:
     if data is None:
         path = config.user_path(PREFERENCES_FILE)
         data = json.loads(path.read_text()) if path.exists() else {}
+        if not data:
+            data = {"home": {"unlimited": True, "bike_minutes": 0, "transit_minutes": 0}}
     return _validate_preferences(data).model_dump()
 
 
@@ -147,15 +150,28 @@ def write_profile(markdown: str, note: str) -> Path:
     ensure_dirs()
     path = config.user_path(PROFILE_FILE)
     previous = read_profile()
+    archive = None
     if previous:
         digest = hashlib.sha256(previous.encode()).hexdigest()[:10]
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         archive = config.user_path(HISTORY_DIR) / f"{stamp}-{digest}-{uuid4().hex}.md"
         with archive.open("x") as output:
             output.write(previous)
-        store.add_profile_version(archive.relative_to(config.profile_dir().parent).as_posix(), note)
-    path.write_text(markdown.rstrip() + "\n")
-    store.set_profile(markdown.rstrip() + "\n")
+    text = markdown.rstrip() + "\n"
+    try:
+        store.set_profile(text, archive=archive.relative_to(config.profile_dir().parent).as_posix() if archive else "", note=note)
+    except Exception:
+        if archive:
+            archive.unlink(missing_ok=True)
+        raise
+    # SQLite is authoritative. A failed local export cannot undo a committed edit.
+    temp = path.with_suffix(f".{uuid4().hex}.tmp")
+    try:
+        temp.write_text(text)
+        temp.replace(path)
+    except OSError:
+        logging.getLogger(__name__).warning("Profiel opgeslagen, lokale kopie niet bijgewerkt.")
+        temp.unlink(missing_ok=True)
     return path
 
 
@@ -164,13 +180,20 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
     """Replace or add named profile sections, leaving every other section as it is."""
     sections = split_sections(read_profile())
     for heading, text in updates.items():
-        if is_hidden_heading(heading) or heading == ANSWERS_HEADING:
-            text = section_body(text)
-        existing = next((item for item in sections if item["heading"] == heading), None)
+        text = section_body(text)
+        private = is_hidden_heading(heading)
+        existing = next((item for item in sections if item["heading"] == heading and item["private"] == private), None)
         if existing:
-            existing["text"] = text
+            # Generated updates replace only the public portion of a mixed section.
+            hidden = "" if private else partition_body(existing["text"])[1]
+            existing["text"] = "\n\n".join(filter(None, (text, hidden)))
         else:
-            sections.append({"heading": heading, "text": text})
+            at = len(sections)
+            if not private:
+                # A trailing level-one private block also covers level-two headings.
+                while at and sections[at - 1].get("private"):
+                    at -= 1
+            sections.insert(at, {"heading": heading, "text": text, "private": private})
     write_profile(join_sections(sections), note=note)
 
 
@@ -286,7 +309,9 @@ def save_draft(
         ]
     sections = split_sections(profile_md)
     for local in split_sections(read_profile()):
-        if not is_hidden_heading(local["heading"]):
+        if local["private"] and not is_hidden_heading(local["heading"]):
+            local = {"heading": "Privé", "text": f"### {local['heading']}\n{local['text']}"}
+        elif not local["private"]:
             _, private = partition_body(local["text"])
             if not private:
                 continue

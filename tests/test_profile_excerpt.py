@@ -69,3 +69,15 @@ def test_document_excerpt_keeps_small_sections_next_to_a_long_one():
     text = public_excerpt(markdown, 6000, fill=True)
     assert "Lang stuk tekst." in text and "Mbo 4." in text and "Excel." in text
     assert "afgekapt" in text and len(text) < 6200
+
+
+def test_personal_details_and_unknown_siblings_are_private_but_clinic_is_work():
+    for marker in ("## ", "### ", ""):
+        text = public_excerpt(
+            "## Werkervaring\nPrivékliniek Utrecht\nVerpleegkundige\n"
+            f"{marker}Persoonsgegevens\nVoorbeeldstraat 8\n1234 AB\n01-01-1980\n"
+            f"{marker}Schulden\nGeheim\n## Opleiding\nHBO\n"
+        )
+        assert "Verpleegkundige" in text and "Privékliniek" in text and "HBO" in text
+        assert not any(word in text for word in ("Voorbeeldstraat", "1234", "1980", "Geheim", "Schulden"))
+    assert not public_excerpt("## Privéadres\nWeg 12\n## Schulden\nGeheim")

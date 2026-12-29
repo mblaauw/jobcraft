@@ -41,7 +41,8 @@ _PHONE = re.compile(r"(?<![\w-])(?:\+|00)?\d(?:[\s().-]*\d){8,13}(?!\w)")
 _POSTCODE = re.compile(r"\b\d{4}\s?[A-Z]{2}\b(?:\s+[A-Z][\w'-]+)?")
 _STREET = re.compile(r"\b[\w'-]*(?:straat|laan|weg|plein|gracht|kade|singel|dijk|hof|steeg)\s+\d+\w*\b", re.I)
 _IDENTITY_LINE = re.compile(
-    r"^\s*(?:geboortedatum|geboren|geboorteplaats|date of birth|bsn|burgerservicenummer|"
+    r"^[ \t#*•\-]*(?:(?:naam|voornaam|achternaam|name)(?=[ \t]*:)|"
+    r"geboortedatum|geboren|geboorteplaats|date of birth|bsn|burgerservicenummer|"
     r"nationaliteit|nationality|burgerlijke staat|marital status|geslacht|gender|adres|address|"
     r"telefoon|phone|e-?mail|woonplaats)\b.*$",
     re.I | re.M,
@@ -213,6 +214,15 @@ def strip_contact(text: str) -> str:
     text = _PAY_OR_PHONE.sub(_unless_period_or_pay, text)
     text = _CONTACT_LABEL.sub("", "\n".join(re.sub(r"[ \t]{2,}", " ", line).rstrip(" |,·•") for line in text.splitlines()))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def header_names(text: str) -> list[str]:
+    """Identify a pasted CV title without treating an employer in the body as a name."""
+    header = text.partition("\n## ")[0]
+    if not re.match(r"^#?\s*(?:cv|profiel|curriculum vitae|resume)\s+", header, re.I) and not _EMAIL.search(header):
+        return []
+    name = contact_of(header.split("\n", 1)[0]).get("name")
+    return [name] if name else []
 
 
 def redact(text: str, names: list[str] | None = None) -> str:

@@ -1,7 +1,7 @@
 # Jobcraft — app image
 # Python + LibreOffice (docx→pdf); LLM calls go directly to an OpenAI-compatible API.
 # Vacancy similarity runs on the CPU with a small static model baked into the image.
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir uv \
+RUN pip install --no-cache-dir uv==0.13.14 \
     && useradd --uid 1000 --create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
@@ -44,4 +44,4 @@ ENV APP_DATA_DIR=/data \
 
 EXPOSE 8080
 ENTRYPOINT ["jobcraft-entrypoint"]
-CMD ["uv", "run", "--no-dev", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uv", "run", "--no-dev", "uvicorn", "app.main:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8080"]

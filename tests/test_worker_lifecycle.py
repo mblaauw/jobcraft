@@ -244,23 +244,12 @@ def test_lifespan_initializes_client_before_workers_and_closes_it_last(monkeypat
         pass
 
 
-def test_running_task_cannot_be_cancelled_to_bypass_owner_concurrency():
-    running = tasks.enqueue("document", owner="a")
-    tasks.claim_next()
-    waiting = tasks.enqueue("match", owner="a")
-    assert tasks.cancel(running, owner="a") is False
-    assert tasks.claim_next() is None
-    assert tasks.cancel(waiting, owner="a") is True
-    assert tasks.get(waiting, owner="a")["status"] == "cancelled"
-    tasks.finish(running)
-    assert tasks.get(running, owner="a")["status"] == "done"
-
-
 def test_terminal_states_cannot_be_overwritten_by_late_callbacks():
     task_id = tasks.enqueue("scan", owner=None)
-    assert tasks.cancel(task_id, owner=None)
+    assert tasks.claim_next()["id"] == task_id
+    tasks.fail(task_id, "early failure")
     tasks.finish(task_id)
     tasks.fail(task_id, "late error")
     tasks.heartbeat(task_id)
-    assert tasks.get(task_id)["status"] == "cancelled"
-    assert tasks.get(task_id)["heartbeat_at"] is None
+    assert tasks.get(task_id)["status"] == "error"
+    assert tasks.get(task_id)["error"] == "early failure"

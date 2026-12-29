@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one check entry point: the gates CI runs, in CI's order, on this checkout.
+# Local quality gates. CI also runs scripts/browser_regression.cjs separately.
 # Prints the revision first so an evidence block can quote exactly what passed.
 # Extra arguments go to pytest (for example `scripts/check.sh -k matching`).
 # CI sets UV_RUN_FLAGS=--no-sync after `uv sync --locked`; locally uv syncs itself.

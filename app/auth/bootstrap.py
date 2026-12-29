@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import threading
 import uuid
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from pathlib import Path
 
-from .. import config, store
+from .. import config
 from ..config import env
+from ..store import _auth
 from .constants import (
     AUTH_SCHEMA,
     BOOTSTRAP_ACCOUNTS,
@@ -24,10 +27,38 @@ from .constants import (
     ROLE_USER,
     log,
 )
+from .credentials import verify_password
 from .timestamps import _iso
 from .users import _get_user_by_id, _get_user_by_username, _insert_user
 
 _bootstrap_credentials_lock = threading.Lock()
+
+
+def _without_request_target(record: logging.LogRecord) -> bool:
+    """Keep local uvicorn status lines without links, query strings or form input."""
+    if not isinstance(record.args, tuple) or len(record.args) != 5:
+        return False
+    address, method, _, version, status = record.args
+    record.args = address, method, "[private]", version, status
+    return True
+
+
+def _check_deployment() -> None:
+    logging.getLogger("uvicorn.access").addFilter(_without_request_target)
+    if not config.cookie_secure():
+        if not config.APP_PASSWORD or config.APP_PASSWORD in (DEFAULT_PASSWORD, "replace-me"):
+            log.warning("APP_PASSWORD uses the public local default. Bind to loopback only. "
+                        "Set APP_COOKIE_SECURE=1 and a private password before exposing this server.")
+        return
+    proxy = env("FORWARDED_ALLOW_IPS")
+    if proxy:
+        try:
+            if ip_address(proxy).is_unspecified:
+                raise ValueError
+        except ValueError:
+            raise RuntimeError("FORWARDED_ALLOW_IPS must be one specific proxy IP address.") from None
+    if config.APP_PASSWORD in (DEFAULT_PASSWORD, "replace-me"):
+        raise RuntimeError("Replace the local default APP_PASSWORD before hosting Jobcraft.")
 
 
 def _test_account_wanted() -> bool:
@@ -70,13 +101,21 @@ def _write_bootstrap_accounts(accounts: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def clear_bootstrap_password(user_id: str) -> None:
+    """After first use or replacement, even a renamed account needs no handover."""
+    with _bootstrap_credentials_lock:
+        accounts = _read_bootstrap_accounts()
+        changed = False
+        for entry in accounts.values():
+            if isinstance(entry, dict) and entry.get("id") == user_id and entry.get("password"):
+                entry["password"] = None
+                changed = True
+        if changed:
+            _write_bootstrap_accounts(accounts)
+
+
 def _ensure_schema() -> None:
-    with store.connect() as con:
-        con.executescript(AUTH_SCHEMA)
-        con.execute(
-            "DELETE FROM auth_sessions WHERE expires_at <= ?",
-            (_iso(datetime.now(UTC) - timedelta(days=7)),),
-        )
+    _auth.ensure_schema(AUTH_SCHEMA, _iso(datetime.now(UTC) - timedelta(days=7)))
 
 
 def _legacy_password(accounts: dict, username: str) -> str:
@@ -101,6 +140,7 @@ def init_auth() -> None:
     credential. Newly generated passwords are stored once in
     ``RUNTIME_DIR/bootstrap-accounts.json`` (mode 0600) and never logged.
     """
+    _check_deployment()
     legacy_username = (getattr(config, "APP_USER", "") or "").strip() or DEFAULT_USERNAME
     if legacy_username.casefold() in {name.casefold() for name, *_ in BOOTSTRAP_ACCOUNTS}:
         raise RuntimeError(
@@ -110,8 +150,9 @@ def init_auth() -> None:
     accounts = _read_bootstrap_accounts()
     changed = False
 
-    legacy_username = (getattr(config, "APP_USER", "") or "").strip() or DEFAULT_USERNAME
     legacy = _get_user_by_id(LEGACY_USER_ID)
+    if legacy and config.cookie_secure() and any(verify_password(pw, legacy["password_hash"]) for pw in (DEFAULT_PASSWORD, "replace-me")):
+        raise RuntimeError("Change the existing owner's local default password on loopback before hosting Jobcraft.")
     if legacy is None:
         _insert_user(
             LEGACY_USER_ID,
@@ -125,10 +166,7 @@ def init_auth() -> None:
     elif legacy["username"] != legacy_username:
         # APP_USER moved: keep the login working without touching the password or role.
         if _get_user_by_username(legacy_username) is None:
-            with store.connect() as con:
-                con.execute(
-                    "UPDATE users SET username=? WHERE id=?", (legacy_username, LEGACY_USER_ID)
-                )
+            _auth.rename_user(LEGACY_USER_ID, legacy_username)
             log.info("auth bootstrap: local username now %r", legacy_username)
 
     for username, role, display_name in BOOTSTRAP_ACCOUNTS:

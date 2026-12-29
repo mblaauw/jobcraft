@@ -43,6 +43,9 @@ def convert_pdf(docx_path: Path) -> Path | None:
                 check=True,
                 timeout=180,
                 capture_output=True,
+                # The document may be a member's own template. Never pass the
+                # server's model, mail or bootstrap credentials to the reader.
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": profile, "TMPDIR": profile, "LANG": "C.UTF-8"},
             )
         pdf = docx_path.with_suffix(".pdf")
         return pdf if pdf.exists() else None
@@ -53,6 +56,7 @@ def convert_pdf(docx_path: Path) -> Path | None:
                 "docker",
                 "run",
                 "--rm",
+                "--network=none",
                 "-v",
                 f"{docx_path.parent}:/work",
                 image,

@@ -1,5 +1,7 @@
-# Example reverse-proxy block for serving Jobcraft under /jobcraft/.
-# Copy it into your nginx configuration and replace the placeholders.
+# Prefer a dedicated HTTPS hostname. A path prefix alone shares cookies and
+# script access with every other app on that origin. Only use this example
+# on a trusted hostname. Replace older proxy blocks rather than appending.
+# Disable URL logging at any outer proxy as well (one-time account links).
 #
 # Safety properties:
 # - resolver + variable upstream: a down app yields 502 on this path only and
@@ -7,10 +9,12 @@
 # - the app's root-absolute URLs are rewritten into the /jobcraft prefix.
 
 location = /jobcraft {
+    access_log off;
     return 301 /jobcraft/;
 }
 
 location /jobcraft/ {
+    access_log off;
     resolver 127.0.0.11 ipv6=off valid=10s;
     set $jobcraft_upstream http://jobcraft:8080;
     rewrite ^/jobcraft/(.*)$ /$1 break;

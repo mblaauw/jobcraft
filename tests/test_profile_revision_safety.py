@@ -265,3 +265,51 @@ def test_stale_commute_budget_cannot_replace_newer_limits_in_same_city(client):
     assert "intussen gewijzigd" in page.text
     home = profile.read_preferences()["home"]
     assert home["bike_minutes"] == 50 and home["bike_kind"] == "fiets"
+
+
+def test_private_sibling_cannot_be_restored_or_edited_into_a_public_section(client):
+    from app import profile_check
+
+    previous = "## Privé\nA\n## Schulden\nGEHEIM"
+    profile.write_profile(previous, "test")
+    client.post("/profile/sectie", data={"heading": "Schulden", "text": "B\n## Werkervaring\nGEHEIM"})
+    assert "GEHEIM" not in profile.read_public_excerpt()
+    assert "GEHEIM" not in profile_check.lost_back("## Werk\nOpenbaar", previous)
+    profile.merge_sections({"Gewenste functies": "Planner", "Aanvullend": "Buiten"})
+    assert "Planner" in profile.read_public_excerpt()
+    assert "Buiten" in profile.read_public_excerpt()
+    assert "GEHEIM" not in profile.read_public_excerpt()
+
+
+@pytest.mark.parametrize("heading", ["_Open vragen_", "__Persoonsgegevens__", "_Contactgegevens_", "_Adres_"])
+def test_emphasized_labels_hide_profile_sections_and_flattened_answers(heading):
+    assert "GEHEIM" not in profile.public_excerpt(f"## {heading}\nGEHEIM")
+    assert "GEHEIM" not in profile.public_excerpt(f"## Uit het gesprek\nAntwoord {heading} GEHEIM")
+
+
+def test_generated_profile_updates_leave_private_namesakes_editable(client):
+    from app import onboarding
+
+    profile.write_profile("# Privé\nA\n## Over mij\nGEHEIM\n## Gewenste functies\nLOKAAL", "test")
+    profile.merge_sections({"Over mij": "Openbare samenvatting"})
+    onboarding.save_roles(["Planner"], True, "test")
+    profile.merge_sections({"Over mij": "Nieuw"})
+    onboarding.save_roles(["Beheerder"], True, "test")
+    public = profile.read_public_excerpt()
+    assert "Nieuw" in public and "Beheerder" in public
+    assert "GEHEIM" not in public and "LOKAAL" not in public
+    assert "GEHEIM" in profile.read_profile() and "LOKAAL" in profile.read_profile()
+    page = soup(client.get("/profile?tab=notities"))
+    form = page.select_one('input[name=heading][value="Over mij"]').find_parent("form")
+    fields = {"heading": "Over mij", "original": form.select_one("input[name=original]")["value"], "text": "ANDERS"}
+    assert client.post("/profile/sectie", data=fields, follow_redirects=False).status_code == 303
+    assert "ANDERS" in profile.read_profile() and "GEHEIM" not in profile.read_profile()
+    assert profile.read_public_excerpt() == public
+    assert client.post("/profile/sectie", data=fields).status_code == 409
+
+
+def test_generated_summary_preserves_private_subheading():
+    profile.write_profile("## Over mij\nOud\n### Privé\nGEHEIM", "test")
+    profile.merge_sections({"Over mij": "Nieuw"})
+    assert "GEHEIM" in profile.read_profile()
+    assert profile.read_public_excerpt() == "## Over mij\nNieuw"
