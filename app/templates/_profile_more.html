@@ -1,6 +1,6 @@
 {# Meer over jou: the public profile text that is neither CV nor wishes, with its warnings. #}
 {% set sections = (profile_sections or []) | selectattr('text') | rejectattr('heading', 'in', elsewhere or []) | list %}
-{% if sections or profile_warnings %}
+{% if sections or profile_warnings or unread %}
 <section class="section profile-more" id="overzicht" aria-labelledby="overzicht-title">
   <div class="panel-head"><h2 id="overzicht-title">Meer over jou</h2>{% if bootstrapped_at %}<span class="small subtle">Laatst bijgewerkt {{ ui.nl_date(bootstrapped_at) }}</span>{% endif %}</div>
   <p class="small muted">Wat Jobcraft verder over je weet, uit je gesprekken en eerdere teksten. De AI leest dit net als je cv. Klopt iets niet, pas dat stuk dan aan.</p>
@@ -10,6 +10,14 @@
     <div class="profile-warning">{{ ui.icon('triangle-alert') }}<div><p><strong>{{ item.title }}.</strong> {{ item.detail }}</p>{% if item.action %}<form method="post" action="{{ item.action }}" data-pending-form>{% include '_csrf.html' %}<button class="button small" type="submit">{{ item.label }}</button></form>{% endif %}</div></div>
     {% endfor %}
   </div>
+  {% endif %}
+  {% if unread %}
+  <details class="cv-note" data-unread>
+    <summary><span><strong>AI leest {{ unread | length }} {{ 'deel' if unread | length == 1 else 'delen' }} van je profiel niet helemaal.</strong> Bekijk waar het stopt.</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
+    <p>Jobcraft ziet op deze plekken een woord voor privégegevens, zoals privé, adres of postcode, en houdt de tekst vanaf daar apart, tot een volgend kopje dat het herkent.</p>
+    <ul>{% for item in unread %}<li><strong>{{ item.heading }}</strong>: {% if item.whole %}het hele stuk, door ‘{{ item.line | truncate(120) }}’ in een eerder stuk{% else %}vanaf ‘{{ item.line | truncate(120) }}’{% endif %}</li>{% endfor %}</ul>
+    <p>Gaat het gewoon over werk? Schrijf het dan anders. Daarna zie je hier of het lezen verderop opnieuw stopt. Staat het woord in Werkervaring, dan ontbreken in Mijn cv ook de rest van die functie en de functies eronder. De tekst zelf vind je bij <a href="/profile?tab=notities#bewerken">je hele profiel in één keer bewerken</a>.</p>
+  </details>
   {% endif %}
   {% if sections %}
   <div class="profile-read">

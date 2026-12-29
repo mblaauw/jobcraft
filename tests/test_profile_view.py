@@ -140,3 +140,39 @@ def test_the_one_click_fixes_save_a_new_version(client, monkeypatch):
     assert "## Kern\nFeit." in text and "Nog te bevestigen" not in text and "+351" not in text
     assert "### 4. Nog te bevestigen" in private_notes.load()["text"]
     assert "Nog te bevestigen" in client.get("/profile?tab=notities").text
+
+
+def test_the_page_names_what_keeps_profile_text_from_ai(client):
+    from bs4 import BeautifulSoup
+
+    from app import cv_model, profile
+    from app.profile_sections import unread
+
+    text = ("## Kern\nPlanner.\n- Privéklanten geadviseerd\n- Tien jaar\n\n## Werkervaring\n### 2019 — Adviseur privébankieren | ING\n- Sponsors\n\n"
+            "## Werkvoorkeuren\nPostcode Loterij leek me leuk\n\n## Nevenactiviteiten\nBestuurslid.\n\n## Privé\nEigen notitie.\n\n## Schulden\nGeen.\n")
+    assert unread(text) == [
+        {"heading": "Kern", "whole": False, "line": "Privéklanten geadviseerd"},
+        {"heading": "Werkervaring", "whole": False, "line": "privébankieren | ING"},  # a job line is cut at the word itself
+        {"heading": "Werkvoorkeuren", "whole": False, "line": "Postcode Loterij leek me leuk"},
+        {"heading": "Nevenactiviteiten", "whole": True, "line": "Postcode Loterij leek me leuk"},
+    ]  # Privé and what sits under it are private by their own heading: nothing to explain
+    assert [item["heading"] for item in unread("Intro\n# Werk\nPostcode Loterij\n## Privé\nx\n## Kern\nfeit")] == ["Werk", "Kern"]
+    assert unread("## Kern\nPlanner.\n\n## Privé\nAdres: Dorpsstraat 1") == []
+
+    roles = [{"title": "Teamleider", "organisation": "Bol", "place": "", "period": "2022", "points": ["Team van acht"]},
+             {"title": "Accountmanager", "organisation": "Postcode Loterij", "place": "Delft", "period": "2019", "points": ["Sponsors"]}]
+    cv_model.save(cv_model.from_read({"summary": "Planner.", "roles": roles}), "test")
+    profile.write_profile(profile.read_profile() + "\n## Kern\nPostcode Loterij, accountmanager\n\n## Nevenactiviteiten\nBestuurslid.\n", "test")
+    shown = profile.read_public_excerpt()
+    assert "Postcode" not in shown and "Bestuurslid" not in shown  # nothing more is read than before
+    page = BeautifulSoup(client.get("/profile?tab=cv").text, "html.parser").select_one("[data-unread]")
+    assert [item.get_text().translate({0x2018: "'", 0x2019: "'"}) for item in page.select("li")] == [
+        "Werkervaring: vanaf '2019 — Accountmanager | Postcode Loterij, Delft'", "Kern: vanaf 'Postcode Loterij, accountmanager'",
+        "Nevenactiviteiten: het hele stuk, door 'Postcode Loterij, accountmanager' in een eerder stuk",
+    ]
+    assert page.select_one("a")["href"] == "/profile?tab=notities#bewerken"
+    assert page.name == "details" and not page.has_attr("open")  # the lines themselves stay behind one click
+    rewritten = profile.read_profile().replace("Postcode Loterij, accountmanager", "Accountmanager bij een loterij").replace("| Postcode Loterij", "| Loterij")
+    profile.write_profile(rewritten, "test")
+    assert "Accountmanager bij een loterij" in profile.read_public_excerpt() and "Bestuurslid" in profile.read_public_excerpt()
+    assert not BeautifulSoup(client.get("/profile?tab=cv").text, "html.parser").select_one("[data-unread]")
