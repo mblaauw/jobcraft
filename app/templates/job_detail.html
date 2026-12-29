@@ -39,10 +39,10 @@
     {% include '_csrf.html' %}
     <input type="hidden" name="next" value="{{ next_url }}">
     {% if status == 'new' %}
-    <button id="detail-save" class="button primary small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button>
+    <button id="detail-save" class="button small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button>
     <button id="detail-ignore" class="button small" type="submit" name="status" value="ignored">{{ ui.icon('eye-off') }}Verberg vacature</button>
     {% elif status == 'saved' %}
-    <span class="status-now">{{ ui.icon('bookmark-check') }}<span>Bewaard. <a href="/sollicitaties">Staat bij Sollicitaties</a></span></span>
+    <span class="status-now" role="status">{{ ui.icon('bookmark-check') }}<span>Bewaard. Je vindt hem bij Sollicitaties. <a href="/sollicitaties">Bekijk overzicht</a></span></span>
     <button id="detail-applied" class="button small" type="submit" name="status" value="applied">{{ ui.icon('send') }}Ik heb gereageerd</button>
     <button id="detail-unsave" class="button quiet small" type="submit" name="status" value="new">Toch niet bewaren</button>
     {% elif status == 'ignored' %}
@@ -57,8 +57,8 @@
     <input type="hidden" name="next" value="{{ next_url }}">
     <span class="label" id="detail-vote-label">Past dit bij je?</span>
     {% set up = job['vote'] and job['vote'] > 0 %}{% set down = job['vote'] and job['vote'] < 0 %}
-    <button id="detail-vote-up" class="icon-button vote up" type="submit" name="vote" value="{{ 'clear' if up else 'up' }}" aria-pressed="{{ 'true' if up else 'false' }}" title="Ja, dit past" aria-label="{{ 'Wis: dit past' if up else 'Ja, dit past' }}">{{ ui.icon('thumbs-up') }}</button>
-    <button id="detail-vote-down" class="icon-button is-down vote down" type="submit" name="vote" value="{{ 'clear' if down else 'down' }}" aria-pressed="{{ 'true' if down else 'false' }}" title="Nee, dit past niet" aria-label="{{ 'Wis: dit past niet' if down else 'Nee, dit past niet' }}">{{ ui.icon('thumbs-down') }}</button>
+    <button id="detail-vote-up" class="icon-button vote up" type="submit" name="vote" value="{{ 'clear' if up else 'up' }}" aria-pressed="{{ 'true' if up else 'false' }}" title="Interessant" aria-label="{{ 'Wis: dit past' if up else 'Interessant' }}">{{ ui.icon('thumbs-up') }}</button>
+    <button id="detail-vote-down" class="icon-button is-down vote down" type="submit" name="vote" value="{{ 'clear' if down else 'down' }}" aria-pressed="{{ 'true' if down else 'false' }}" title="Minder passend" aria-label="{{ 'Wis: dit past niet' if down else 'Minder passend' }}">{{ ui.icon('thumbs-down') }}</button>
   </form>
 </div>
 {% set done = request.query_params.get('gedaan', '') %}
@@ -72,7 +72,7 @@
   'clear': 'Je stem is gewist.',
   'reden': 'Dank je, je reden is bewaard.',
 }.get(done, '') %}
-{% if done_text %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ done_text }}</span></p>{% endif %}
+{% if done_text and done != 'saved' %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ done_text }}</span></p>{% endif %}
 {% if done in ('down', 'ignored') %}{{ judge.reasons(job, next_url) }}{% endif %}
 
 {% if request.query_params.get('verwijderd') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Het document is verwijderd.</span></p>{% endif %}
@@ -80,12 +80,11 @@
 {% if running %}
 {% elif doc_status and doc_status.state == "error" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Document maken is niet gelukt: {{ doc_status.error }}</span></div>
-{% elif doc_status and doc_status.state == "done" and doc_status_recent %}
+{% elif doc_status and doc_status.state == "done" and doc_status_recent and not done_text %}
   <div class="banner ok">{{ ui.icon('circle-check') }}<span>Je sollicitatie is bijgewerkt. <a href="/jobs/{{ job['id'] }}/sollicitatie">Bekijk hem</a></span></div>
 {% endif %}
 
 <div class="job-layout">
-  {% include '_assessment.html' %}
 
   <section class="panel job-text" data-detail-section="text" aria-labelledby="detail-text-title">
     <h2 id="detail-text-title" tabindex="-1">De vacature</h2>
@@ -131,6 +130,7 @@
     {% endif %}
     <h3 id="detail-document-versions-title" class="visually-hidden">Gemaakte documenten</h3>
     {% if documents %}
+    <details class="document-history"><summary>Documentversies ({{ documents|length }})</summary>
     <ul class="doc-list" id="detail-document-table" aria-labelledby="detail-document-versions-title">
       {% for doc in documents %}
       <li>
@@ -145,7 +145,7 @@
           {% if '"format": 2' in (doc["meta_json"] or '') %}<a id="detail-document-{{ doc['id'] }}-edit" href="/jobs/{{ job['id'] }}/sollicitatie?tab={{ 'cv' if doc['kind'] == 'resume' else 'brief' }}&versie={{ doc['id'] }}">Openen</a>
           {% elif '"content"' in (doc["meta_json"] or '') %}<a id="detail-document-{{ doc['id'] }}-edit" href="/jobs/{{ job['id'] }}/documents/{{ doc['id'] }}/bewerken">Bewerken</a>{% endif %}
           {% if doc["id"] in comparable %}<a href="/jobs/{{ job['id'] }}/documents/{{ doc['id'] }}/verschil">Wat is veranderd</a>{% endif %}
-          <details class="doc-remove">
+          <details class="doc-remove" data-menu>
             <summary id="detail-document-{{ doc['id'] }}-remove">Verwijderen</summary>
             <form method="post" action="/jobs/{{ job['id'] }}/documents/{{ doc['id'] }}/verwijderen" data-pending-form>
               {% include '_csrf.html' %}<input type="hidden" name="next" value="/jobs/{{ job['id'] }}">
@@ -157,8 +157,10 @@
       </li>
       {% endfor %}
     </ul>
+    </details>
     {% endif %}
   </section>
+  {% include '_assessment.html' %}
   {{ insights.panel(job, gap, prep, insight_state, insight_problem, csrf_input(request), detail_return, ui) }}
 </div>
 </div>

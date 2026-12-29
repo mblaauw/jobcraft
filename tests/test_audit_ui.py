@@ -3,12 +3,12 @@
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from test_jobs_page import add_job, client, soup  # noqa: F401
+from test_jobs_page import add_job, soup
 
 from app import profile, runtime, store
 
 
-def test_without_ai_a_person_can_add_shortlist_apply_and_close(client, monkeypatch):  # noqa: F811
+def test_without_ai_a_person_can_add_shortlist_apply_and_close(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     profile.write_profile("## Over mij\nPlanner", "offline")
     page = client.get("/jobs?welkom=1").text
@@ -36,7 +36,7 @@ def test_without_ai_a_person_can_add_shortlist_apply_and_close(client, monkeypat
         assert store.get_job(job_id)["status"] == status
 
 
-def test_list_explains_score_and_keys_before_rows_and_restores_daily_round(client):  # noqa: F811
+def test_list_explains_score_and_keys_before_rows_and_restores_daily_round(client):
     job_id = add_job()
     store.meta_set("match_status", "error: partial")
     page = client.get("/jobs?status=new").text
@@ -49,7 +49,7 @@ def test_list_explains_score_and_keys_before_rows_and_restores_daily_round(clien
         assert detail.select_one(".detail-back a")["href"] == expected
 
 
-def test_disclosure_is_available_before_deciding_what_to_share(client):  # noqa: F811
+def test_disclosure_is_available_before_deciding_what_to_share(client):
     page = client.get("/profile?tab=cv").text
     assert "Privénotities blijven erbuiten" in page
     assert page.index("PDF of DOCX") < page.index('id="cv-file"')
@@ -60,7 +60,7 @@ def test_disclosure_is_available_before_deciding_what_to_share(client):  # noqa:
     assert "Ik heb al een vacature" in client.get("/start").text
 
 
-def test_shortlist_explains_a_missing_requirement_without_making_one_up(client):  # noqa: F811
+def test_shortlist_explains_a_missing_requirement_without_making_one_up(client):
     from app.scoring import reasons
 
     job = dict(store.get_job(add_job()))

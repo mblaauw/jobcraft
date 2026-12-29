@@ -10,6 +10,42 @@ from . import tenancy
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+# Read mutable process settings on demand so worker and web use the same defaults.
+_DEFAULTS = {
+    "ACTIVITY_LOG_DAYS": "90",
+    "AI_DAILY_TOKEN_LIMIT": "500000",
+    "AI_LOG_DAYS": "30",
+    "APP_BASE_URL": "",
+    "APP_ROLE": "all",
+    "AUTH_LOG_DAYS": "90",
+    "DIGEST_TIME": "08:30",
+    "DOC_PDF_IMAGE": "jobcraft:local",
+    "EMBED_MODEL": "/opt/models/potion-multilingual-128M",
+    "JOBCRAFT_VERSION": "0.1.0",
+    "JOB_STALE_DAYS": "21",
+    "MATCH_AFTER_SCAN": "1",
+    "MATCH_AUTO_ROUNDS": "3",
+    "MATCH_BATCH": "12",
+    "MATCH_DAILY_BUDGET_USD": "0.50",
+    "SCAN_TIMES": "07:30,17:30",
+    "SMTP_PASSWORD": "",
+    "SMTP_PORT": "587",
+    "SYSTEMONE_BATCH": "40",
+    "SYSTEMONE_DAILY_LIMIT": "80",
+    "SYSTEMONE_ENABLED": "1",
+    "SYSTEMONE_FIT_TOP": "200",
+    "SYSTEMONE_MODEL": "typesafe:jev@1",
+    "SYSTEMONE_ROUNDS": "20",
+    "SYSTEMONE_TIMEOUT": "45",
+    "SYSTEMONE_URL": "https://api.runware.ai/v1/decisions",
+    "TASK_WORKERS": "4",
+}
+
+
+def env(name: str, fallback: str | float | None = None):
+    return os.environ.get(name, _DEFAULTS.get(name, fallback))
+
+
 def _env_path(name: str, default: Path) -> Path:
     value = os.environ.get(name)
     return Path(value).expanduser().resolve() if value else default.resolve()
@@ -38,10 +74,8 @@ APP_USER = os.environ.get("APP_USER", "owner")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 APP_SKIP_LLM = os.environ.get("APP_SKIP_LLM", "0") == "1"
 
-AGENT_INTERVIEWER = "interviewer"
 AGENT_WRITER = "writer"
 
-KICKOFF_TEXT = "Start het gesprek met één concrete vraag."
 
 SEED_FILES = {
     "dossier": "dossier.md",
@@ -51,7 +85,6 @@ SEED_FILES = {
     "photo": "photo.jpg",
 }
 
-MODEL_LABEL = LLM_MODEL
 
 
 def role_model(role: str) -> str:
@@ -104,3 +137,13 @@ def user_path(legacy_path: Path, section: str = "profile") -> Path:
     if path.suffix and not regular(path, missing_ok=True):
         raise ValueError("Invalid workspace file")
     return path
+
+
+def cookie_secure() -> bool:
+    """Optional hardening: APP_COOKIE_SECURE=1 behind TLS. Defaults to off (localhost)."""
+    value = globals().get("APP_COOKIE_SECURE")
+    if value is None:
+        value = os.environ.get("APP_COOKIE_SECURE", "")
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on")

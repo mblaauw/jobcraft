@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 
 from .. import account_lifecycle, activity, tenancy
+from ..store.connection import request_connections
 from ..web import templates
 from .constants import COOKIE_NAME, CSRF_FIELD, CSRF_HEADER, PUBLIC_PATHS, ROLE_ADMIN, SAFE_METHODS
 from .sessions import _clear_session_cookie, _session_for_request, _session_row
@@ -183,6 +184,11 @@ def require_user(request: Request) -> dict:
     user = current_user(request)
     if user is None:
         raise _unauthenticated(request)
+    # Protect every vacancy and document route before SQLite binds a signed row ID.
+    for key in ("job_id", "document_id"):
+        raw = request.path_params.get(key)
+        if raw is not None and (not raw.isascii() or not raw.isdigit() or len(raw) > 19 or not 1 <= int(raw) < 2**63):
+            raise HTTPException(status_code=404, detail="De vacature of het document bestaat niet.")
     return user
 
 
@@ -212,6 +218,13 @@ def _uncached(response):
 
 async def middleware(request: Request, call_next):
     """Resolve the session, publish request state and reject anonymous/unsafe calls."""
+    if request.url.path.startswith("/static/") and request.method in ("GET", "HEAD"):
+        return await call_next(request)
+    with request_connections():
+        return await _authenticated(request, call_next)
+
+
+async def _authenticated(request, call_next):
     session, user, invalid = _session_for_request(request)
     deleting = request.method == "POST" and request.url.path == "/account/verwijderen"
     owner = user["id"] if user and not deleting else None

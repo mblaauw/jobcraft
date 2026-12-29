@@ -1,118 +1,47 @@
-"""Local authentication facade; policy remains in security and HTTP middleware."""
-
-from ..web import templates as templates
-from . import invites as invites
-from .bootstrap import (  # noqa: F401
-    _bootstrap_credentials_lock,
-    _ensure_schema,
-    _read_bootstrap_accounts,
-    _write_bootstrap_accounts,
-    bootstrap_accounts_file,
-    init_auth,
-)
-from .constants import (  # noqa: F401
-    _USERNAME_RE,
-    ANONYMOUS_TTL_SECONDS,
-    AUTH_SCHEMA,
-    BOOTSTRAP_ACCOUNTS,
-    BOOTSTRAP_FILE,
-    COOKIE_NAME,
-    CSRF_FIELD,
-    CSRF_HEADER,
-    DEFAULT_PASSWORD,
-    DEFAULT_USERNAME,
-    LAST_SEEN_REFRESH_SECONDS,
-    LEGACY_DISPLAY_NAME,
-    LEGACY_USER_ID,
-    MIN_PASSWORD_LENGTH,
-    PUBLIC_PATHS,
-    ROLE_ADMIN,
-    ROLE_USER,
-    ROLES,
-    SAFE_METHODS,
-    SESSION_TTL_SECONDS,
-    log,
-    router,
-)
-from .credentials import _dummy_hash, _verify_dummy_password, hash_password, verify_password  # noqa: F401
-from .rate_limit import (  # noqa: F401
-    _FAILURE_CAP,
-    _FAILURE_MAX,
-    _FAILURE_WINDOW_SECONDS,
-    _clear_failures,
-    _clock,
-    _failure_key,
-    _failures,
-    _failures_lock,
-    _prune_failures,
-    _rate_limit_wait,
-    _record_failure,
-)
-from .routes import (  # noqa: F401
-    account_page,
-    account_password,
-    login_page,
-    login_submit,
-    logout,
-    users_activate,
-    users_create,
-    users_deactivate,
-    users_page,
-    users_reset_password,
-)
-from .security import (  # noqa: F401
-    _csrf_from_request,
-    _csrf_matches,
-    _login_redirect,
-    _login_url,
-    _reject,
-    _request_body,
-    _scope,
-    _unauthenticated,
-    _uncached,
-    _wants_json,
-    csrf_input,
-    csrf_token,
-    current_user,
-    middleware,
-    require_admin,
-    require_user,
-    safe_next,
-)
-from .sessions import (  # noqa: F401
-    _clear_session_cookie,
-    _cookie_secure,
-    _create_session,
-    _delete_session,
-    _hash_token,
-    _revoke_other_sessions,
-    _revoke_session,
-    _revoke_sessions_for,
-    _rotate_csrf,
-    _session_for_request,
-    _session_row,
-    _set_session_cookie,
-    _touch_session,
-)
-from .timestamps import _expired, _iso, _label_ts, _parse_ts  # noqa: F401
-from .users import (  # noqa: F401
+"""Shared account primitives. Only the web application loads the HTTP layer."""
+from .bootstrap import init_auth as init_auth
+from .constants import COOKIE_NAME, CSRF_FIELD, CSRF_HEADER, ROLE_ADMIN, ROLE_USER
+from .credentials import hash_password, verify_password
+from .users import (
     _deactivate_without_losing_last_admin,
     _get_user_by_id,
     _get_user_by_username,
     _insert_user,
-    _list_users,
-    _mark_login,
     _public_user,
-    _session_count,
-    _set_active,
-    _set_password,
 )
-from .views import (  # noqa: F401
-    _account_response,
-    _account_view,
-    _login_response,
-    _password_problem,
-    _start_anonymous_session,
-    _user_admin_view,
-    _users_response,
-)
+
+__all__ = [
+    "COOKIE_NAME",
+    "CSRF_FIELD",
+    "CSRF_HEADER",
+    "ROLE_ADMIN",
+    "ROLE_USER",
+    "_deactivate_without_losing_last_admin",
+    "_get_user_by_id",
+    "_get_user_by_username",
+    "_insert_user",
+    "_public_user",
+    "hash_password",
+    "init_auth",
+    "verify_password",
+]
+
+
+def __getattr__(name: str):
+    if name in {"router", "users_deactivate"}:
+        from . import invites, routes  # noqa: F401 - register invitation endpoints
+
+        return getattr(routes, name)
+    if name in {"middleware", "require_admin", "require_user", "safe_next", "csrf_input", "templates"}:
+        from . import security
+
+        return getattr(security, name)
+    if name in {"_FAILURE_MAX", "_FAILURE_WINDOW_SECONDS", "_rate_limit_wait"}:
+        from . import rate_limit
+
+        return getattr(rate_limit, name)
+    if name == "_hash_token":
+        from .sessions import _hash_token
+
+        return _hash_token
+    raise AttributeError(name)

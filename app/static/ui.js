@@ -4,6 +4,38 @@
 (function () {
   document.documentElement.classList.add("js");
 
+  const jobsActions = document.querySelector(".jobs-links");
+  const jobsFilters = document.getElementById("job-filters");
+  if (jobsActions && jobsFilters) {
+    const phone = matchMedia("(max-width: 640px)");
+    const parent = jobsActions.parentElement;
+    const note = document.querySelector(".jobs-results-note");
+    const results = note.parentElement;
+    const position = () => {
+      jobsActions.classList.toggle("filters-group", phone.matches);
+      (phone.matches ? jobsFilters : parent).append(jobsActions);
+      note.classList.toggle("filters-group", phone.matches);
+      (phone.matches ? jobsFilters : results).append(note);
+    };
+    phone.addEventListener("change", position);
+    position();
+  }
+  document.addEventListener("reset", event => {
+    const panel = event.target.closest("details.cv-edit");
+    if (panel) {
+      panel.open = false;
+      panel.querySelector("summary").focus();
+    }
+  });
+  if (location.hash && document.querySelector("[data-cv-saved]")) {
+    const role = document.getElementById(location.hash.slice(1));
+    if (role?.matches(".cv-role, #cv-summary")) {
+      const note = document.querySelector("[data-cv-saved]");
+      role.prepend(note);
+      note.tabIndex = -1;
+      note.focus();
+    }
+  }
   // Filters and selects that apply themselves: <form data-autosubmit>.
   // A control may sit outside its form (the sort beside the list), so listen on the page.
   document.addEventListener("change", (event) => {
@@ -90,30 +122,30 @@
 
   // Prevent double posts and show that a change is being saved.
   const announcement = document.getElementById("jobs-action-status");
-  document.querySelectorAll("[data-pending-form]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
-      if (form.getAttribute("aria-busy") === "true") {
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form.matches("[data-pending-form]") || event.defaultPrevented) return;
+    if (form.getAttribute("aria-busy") === "true") {
+      event.preventDefault();
+      return;
+    }
+    const draft = form.dataset.protectDraft && document.getElementById(form.dataset.protectDraft);
+    if (draft) {
+      const dirty = [...draft.querySelectorAll("textarea, input:not([type=hidden])")]
+        .some(field => field.matches("[type=checkbox],[type=radio]") ? field.checked !== field.defaultChecked : field.value !== field.defaultValue);
+      if (dirty && !window.confirm("Je tekstwijzigingen zijn nog niet opgeslagen. Wil je ze weggooien en verdergaan met de opgeslagen tekst?")) {
         event.preventDefault();
+        draft.closest("details").open = true;
         return;
       }
-      const draft = form.dataset.protectDraft && document.getElementById(form.dataset.protectDraft);
-      if (draft) {
-        const dirty = [...draft.querySelectorAll("textarea, input:not([type=hidden])")]
-          .some(field => field.value !== field.defaultValue);
-        if (dirty && !window.confirm("Je tekstwijzigingen zijn nog niet opgeslagen. Wil je ze weggooien en verdergaan met de opgeslagen tekst?")) {
-          event.preventDefault();
-          draft.closest("details").open = true;
-          return;
-        }
-      }
-      // Don't disable named controls: their values must still reach the server.
-      form.setAttribute("aria-busy", "true");
-      if (event.submitter) event.submitter.classList.add("is-saving");
-      if (announcement) {
-        announcement.textContent = "Wijziging wordt opgeslagen…";
-        announcement.classList.remove("visually-hidden");
-      }
-    });
+    }
+    // Don't disable named controls: their values must still reach the server.
+    form.setAttribute("aria-busy", "true");
+    if (event.submitter) event.submitter.classList.add("is-saving");
+    if (announcement) {
+      announcement.textContent = "Wijziging wordt opgeslagen…";
+      announcement.classList.remove("visually-hidden");
+    }
   });
   window.addEventListener("pageshow", () => {
     document.querySelectorAll('[data-pending-form][aria-busy="true"]').forEach((form) => form.removeAttribute("aria-busy"));
@@ -126,6 +158,25 @@
 
   // Under a path prefix the proxy rewrites links in pages, but not addresses in JSON.
   const appRoot = new URL(document.querySelector('link[href*="static/app.css"]').href).pathname.split("static/")[0];
+
+  // Every background request is bounded, including reads of the response body.
+  window.jobcraftFetch = async (url, options = {}) => {
+    const timeout = AbortSignal.timeout(15000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const response = await fetch(url, { ...options, signal });
+    if (response.status === 401 || (response.redirected && new URL(response.url).pathname.endsWith("/login"))) {
+      location.assign(appRoot + "login?next=" + encodeURIComponent(location.pathname + location.search));
+      throw new Error("signed out");
+    }
+    return response;
+  };
+
+  function pollLater(check, delay) {
+    window.setTimeout(() => {
+      if (document.hidden) document.addEventListener("visibilitychange", check, { once: true });
+      else check();
+    }, delay);
+  }
 
   // Parts that improve once the AI is done (a tidy vacancy text, an assessment) carry
   // data-swap and a hidden link to their own address; swap the ready version in place.
@@ -149,7 +200,7 @@
         }
         if (tries++ > 40) return;
         try {
-          const response = await fetch(part.querySelector("[data-swap-link]").href, { cache: "no-store" });
+          const response = await window.jobcraftFetch(part.querySelector("[data-swap-link]").href, { cache: "no-store" });
           if (response.ok) {
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
             // The drawer can close or move to another job during either await.
@@ -167,9 +218,9 @@
             }
           }
         } catch (error) { /* What is on screen stays readable. */ }
-        setTimeout(check, 3000);
+        pollLater(check, Math.min(30000, 3000 * 1.4 ** tries));
       };
-      setTimeout(check, 3000);
+      pollLater(check, 3000);
     });
   }
   window.jobcraftWatchSwaps = watchSwaps;
@@ -177,17 +228,28 @@
 
   // Work in the background: visible on every page, announced when it is done.
   const strips = document.querySelectorAll("[data-work-strip]");
+  function dismissButton() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button small";
+    button.textContent = "Meldingen verbergen";
+    button.addEventListener("click", () => strips.forEach(strip => { strip.hidden = true; }));
+    return button;
+  }
+  strips.forEach(strip => { if (strip.childElementCount) strip.append(dismissButton()); });
   if (strips.length && document.querySelector("[data-work-running]")) {
+    let interval = 8000;
     const poll = async () => {
+      if ([...strips].every(strip => strip.hidden)) return;
       try {
-        const response = await fetch(appRoot + "api/werk");
+        const response = await window.jobcraftFetch(appRoot + "api/werk");
         if (response.ok) {
           const work = await response.json();
           strips.forEach((strip) => {
             const items = [...work.running.map((item) => [item, true]), ...work.done.map((item) => [item, false])];
-            strip.replaceChildren(...items.map(([item, running]) => {
+            const links = items.map(([item, running]) => {
               const link = document.createElement("a");
-              link.className = "work-item " + (running ? "is-running" : "is-done");
+              link.className = "work-item " + (running ? "is-running" : item.failed ? "is-failed" : "is-done");
               link.href = appRoot + item.href.slice(1);
               const text = document.createElement("span");
               const strong = document.createElement("strong");
@@ -203,28 +265,25 @@
               }
               link.append(text);
               return link;
-            }));
+            });
+            const previous = [...strip.querySelectorAll("a")];
+            if (previous.length === links.length && previous.every((link, i) =>
+              link.textContent === links[i].textContent && link.href === links[i].href)) return;
+            strip.replaceChildren(...links);
+            if (links.length) strip.append(dismissButton());
           });
           if (!work.running.length) return;
         }
       } catch (error) { /* Try again at the next tick. */ }
-      setTimeout(poll, 8000);
+      interval = Math.min(30000, interval * 1.5);
+      pollLater(poll, interval);
     };
-    setTimeout(poll, 8000);
+    pollLater(poll, interval);
   }
-
-  // Document generation: one click, clear feedback.
-  document.addEventListener("submit", (event) => {
-    const form = event.target.closest("form[data-doc-form]");
-    if (!form || form.closest("dialog")) return;
-    document.querySelectorAll("form[data-doc-form] button").forEach((button) => { button.disabled = true; });
-    const status = document.getElementById("doc-status");
-    if (status) status.textContent = "Document wordt gemaakt. Dit duurt meestal 10 tot 20 seconden.";
-  });
 
   // Old links into the profile point at parts that now live on another tab.
   if (document.querySelector("[data-profile-tabs]") && location.hash.length > 1 && !document.getElementById(location.hash.slice(1))) {
-    const tab = { "#positie": "positie", "#reisbereik": "zoek", "#voorkeuren": "zoek", "#overzicht": "cv" }[location.hash] || "notities";
+    const tab = { "#versies": "versies", "#positie": "positie", "#reisbereik": "zoek", "#voorkeuren": "zoek", "#overzicht": "cv" }[location.hash] || "notities";
     if (new URLSearchParams(location.search).get("tab") !== tab) location.replace("?tab=" + tab + location.hash);
   }
 
@@ -270,16 +329,34 @@
   // Live refresh for long-running tasks: instead of <meta http-equiv="refresh">
   // we poll the current page once and reload when nothing on it is running any more.
   const waiting = document.querySelector("[data-auto-refresh]");
+  const touched = new WeakSet();
+  document.addEventListener("input", event => touched.add(event.target));
   if (waiting) {
-    const interval = parseInt(waiting.dataset.autoRefresh, 10) || 4000;
+    let interval = parseInt(waiting.dataset.autoRefresh, 10) || 4000;
     const url = window.location.href;
     async function check() {
       try {
-        const response = await fetch(url, { cache: "no-store" });
+        const response = await window.jobcraftFetch(url, { cache: "no-store" });
         if (!response.ok) throw new Error("unavailable");
         const next = new DOMParser().parseFromString(await response.text(), "text/html");
         const fresh = next.querySelector("[data-auto-refresh]");
         if (!fresh) {
+          const editing = Array.from(document.querySelectorAll("textarea, input:not([type=hidden]), select"))
+            .some(field => {
+              if (field.matches("select")) return touched.has(field) || ([...field.options].some(o => o.selected !== o.defaultSelected) &&
+                [...field.options].some(o => o.defaultSelected));
+              if (field.matches("[type=checkbox],[type=radio]")) return field.checked !== field.defaultChecked;
+              return field.value !== field.defaultValue;
+            });
+          if (editing || document.querySelector("form[aria-busy=true]")) {
+            waiting.removeAttribute("data-auto-refresh");
+            waiting.setAttribute("role", "status");
+            const message = document.createElement("p");
+            message.textContent = "De taak is afgerond. Sla je wijzigingen op en vernieuw de pagina om het resultaat te zien.";
+            if (waiting.querySelector("input,textarea,select,form")) waiting.prepend(message);
+            else waiting.replaceChildren(message);
+            return;
+          }
           window.location.reload();
           return;
         }
@@ -291,9 +368,10 @@
       } catch (_) {
         // Keep trying; a transient failure should not stop the wait.
       }
-      window.setTimeout(check, interval);
+      interval = Math.min(30000, interval * 1.5);
+      pollLater(check, interval);
     }
-    window.setTimeout(check, interval);
+    pollLater(check, interval);
   }
 
   // How long running work has been going, so a wait never looks like a hang.
@@ -359,14 +437,14 @@
   }
 
   // Menus that open in place (the phone's "Meer"): close on a tap elsewhere or on Escape.
-  const menus = document.querySelectorAll("details[data-menu]");
-  if (menus.length) {
+  const menus = () => document.querySelectorAll("details[data-menu]");
+  {
     document.addEventListener("click", (event) => {
-      menus.forEach((menu) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
+      menus().forEach((menu) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
     });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
-      menus.forEach((menu) => {
+      menus().forEach((menu) => {
         if (!menu.open) return;
         menu.open = false;
         menu.querySelector("summary").focus();

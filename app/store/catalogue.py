@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from .. import tenancy
+from .. import geo, tenancy
 from ..contracts import JobRow
 from .connection import connect
 from .jobs import (
@@ -18,7 +18,6 @@ from .jobs import (
     _job_filters,
     _job_order,
     _job_select,
-    _too_far,
     _travel_home_key,
     _unique_jobs,
 )
@@ -32,7 +31,7 @@ def selection(
     """Reuse a narrow temporary table only for pages that query the selection several times."""
     options = dict(list_filters or {})
     seen_after = options.pop("seen_after", None)
-    clauses, values = _job_filters(None, query_text, source, include_stale, False, options)
+    clauses, values = _job_filters(None, query_text, source, include_stale, False, options, indexed=True)
     sql = _unique_jobs(clauses, copies=reuse)
     params = [_travel_home_key(), tenancy.user_id(), *values]
     # Only the representative counts towards "new since", just as with votes.
@@ -42,9 +41,20 @@ def selection(
     with connect() as con:
         con.execute("BEGIN")
         if reuse:
-            con.execute("CREATE TEMP TABLE shortlist AS " + sql, params)
+            # The slider asks about many travel budgets. Parse the estimate once
+            # per selected vacancy for the counts, visible page and each stop.
+            fields = ", ".join(
+                f"json_extract(travel_json,'$.{key}') AS trip_{key}"
+                for key in ("transit_min", "car_min", "fiets_min", "ebike_min", "auto", "remote")
+            )
+            con.execute(f"CREATE TEMP TABLE shortlist AS SELECT id,status,vote,rank_score,match_score,"
+                        f"posted_at,first_seen,dup_count,copy_ids,{fields} FROM ({sql})", params)
             sql, params = "SELECT * FROM shortlist", []
-        yield Selection(con, sql, params, reuse)
+        try:
+            yield Selection(con, sql, params, reuse)
+        finally:
+            if reuse:
+                con.execute("DROP TABLE temp.shortlist")
 
 
 @dataclass
@@ -54,8 +64,11 @@ class Selection:
     params: list
     copies: bool
 
+    def _distance(self, reach):
+        return geo.too_far_sql(reach if reach is not None else geo.home(), projected=self.copies)
+
     def status_counts(self, reach: dict | None = None, only_unvoted: bool = False) -> dict[str, tuple[int, int]]:
-        far, minutes = _too_far(reach)
+        far, minutes = self._distance(reach)
         sql = f"SELECT status, COUNT(*), COALESCE(SUM({far}),0) FROM ({self.sql})"
         if only_unvoted:
             sql += " WHERE COALESCE(vote,0)=0"
@@ -67,7 +80,7 @@ class Selection:
             return []
         sums, params = [], []
         for reach in reaches:
-            far, minutes = _too_far(reach)
+            far, minutes = self._distance(reach)
             sums.append(f"COALESCE(SUM(NOT {far}),0)")
             params.extend(minutes)
         sql = f"SELECT {', '.join(sums)} FROM ({self.sql})"
@@ -88,7 +101,7 @@ class Selection:
         if only_unvoted:
             clauses.append("COALESCE(vote,0)=0")
         if within_travel:
-            far, minutes = _too_far(within_travel if isinstance(within_travel, dict) else None)
+            far, minutes = self._distance(within_travel if isinstance(within_travel, dict) else None)
             clauses.append("NOT " + far)
             params.extend(minutes)
         fields = "id, dup_count, copy_ids" if self.copies else "id, dup_count"
@@ -97,6 +110,21 @@ class Selection:
             sql += " WHERE " + " AND ".join(clauses)
         sql += _job_order(sort) + " LIMIT ? OFFSET ?"
         picked = self.con.execute(sql, (*params, limit, offset)).fetchall()
+        return self._cards(picked)
+
+    def new_matches(self, limit: int, since: str | None) -> tuple[list[dict], int]:
+        """One pass over the unvoted, reachable representatives for both figures."""
+        if not since:
+            return self.page(limit, status="new", within_travel=True, only_unvoted=True), 0
+        far, minutes = self._distance(None)
+        fields = "id, dup_count, copy_ids" if self.copies else "id, dup_count"
+        sql = f"""SELECT {fields}, SUM(first_seen > ?) OVER () AS fresh
+            FROM ({self.sql}) WHERE status='new' AND COALESCE(vote,0)=0 AND NOT {far}
+            {_job_order("rank")} LIMIT ?"""
+        picked = self.con.execute(sql, (since, *self.params, *minutes, limit)).fetchall()
+        return self._cards(picked), int(picked[0]["fresh"] or 0) if picked else 0
+
+    def _cards(self, picked):
         if not picked:
             return []
         # Read bodies only for visible cards. The filtered ids and their copies

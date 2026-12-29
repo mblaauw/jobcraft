@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from app import systemone
-from tests.test_jobs_page import client  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +196,7 @@ def test_any_provider_key_works_and_opencode_is_preferred(monkeypatch):
     assert systemone.api_key() == "opencode" and systemone.enabled()
 
 
-def test_jev_tokens_leave_room_for_writing(client):  # noqa: F811
+def test_jev_tokens_leave_room_for_writing(client):
     from app import store
 
     store.record_usage(None, "systemone", 1_800_000, 0, 0.07, agent="jev")

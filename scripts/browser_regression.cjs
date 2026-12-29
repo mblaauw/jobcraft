@@ -12,7 +12,7 @@ const axe = require("axe-core");
 
 const seed = `
 import socket, uvicorn
-from app import application_plan, applications, docs, document_pipeline, profile, store, tenancy
+from app import application_plan, applications, docs, document_pipeline, onboarding, profile, store, tenancy
 from app.util import now_local
 
 with tenancy.legacy_scope():
@@ -21,6 +21,7 @@ with tenancy.legacy_scope():
     store.WEB_WALK_LIMIT = 10  # exercise a large-catalogue vote while the worker is paused
     store.meta_set("start_finished_at", "2026-01-01")
     profile.write_profile("## Over mij\\nPlanner", "browser")
+    profile.write_preferences({"home": onboarding.proposed_home("Utrecht", 60, ["ov"])})
     for n, status in enumerate(["new"] * 8 + ["saved", "interview", "rejected", "ignored", "offer"]):
         title = f"Planner {n}"
         job, _ = store.upsert_job(dict(source_id="test", url=f"https://example.test/{n}",
@@ -32,10 +33,18 @@ with tenancy.legacy_scope():
         if status == "saved":
             applications.save_details(job, now_local().date().isoformat(), "", status)
     docs.convert_pdf = lambda path: None
+    application_plan.add_story("Vraag", "Voorbeeld")
+    application_plan.add_story("Nog een vraag", "Tweede voorbeeld")
     application_plan.save(7, {"research": {"language": "nl"}, "strategy": {}, "angle": "",
                               "answers": {}, "note": "", "pages": []})
     document_pipeline.save_version(dict(store.get_job(7)), "motivatie",
+        {"salutation": "Beste team,", "paragraphs": ["Oud.", "Twee."]})
+    document_pipeline.save_version(dict(store.get_job(7)), "motivatie",
         {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
+from app import auth
+import os
+auth.init_auth()
+auth._insert_user("fixture-admin", "fixtureadmin", "Beheer", auth.ROLE_ADMIN, os.environ["APP_PASSWORD"])
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config("app.main:app", log_level="error"))
@@ -53,6 +62,18 @@ async function checkDraft(page, visit) {
   const draft = page.locator("#e-text");
   const saved = await draft.inputValue();
   await draft.fill("Onopgeslagen wijziging");
+  await page.locator('.studio-tabs a[href="?tab=cv"]').click();
+  await page.waitForURL("**/*?tab=cv");
+  await page.locator("[data-studio-panel=cv]").waitFor();
+  await page.goBack();
+  await draft.waitFor();
+  await page.locator("#letter-count").waitFor();
+  assert.equal(await draft.inputValue(), "Onopgeslagen wijziging");
+  await page.locator('.studio-tabs a[href="?tab=plan"]').click();
+  await page.waitForURL("**/*?tab=plan");
+  await page.locator('.studio-tabs a[href="?tab=brief"]').click();
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), "Onopgeslagen wijziging");
   let posts = 0;
   await page.route("**/opmaak", route => {
     posts++;
@@ -77,6 +98,42 @@ async function checkDraft(page, visit) {
   assert.equal(warnings.length, 1, "reverted edits should not prompt");
   page.off("dialog", dismiss);
   await page.unroute("**/opmaak");
+
+  await visit("/jobs/7/sollicitatie?tab=brief");
+  await page.click(".rail-edit summary");
+  await draft.fill("Bewerkte versie");
+  await page.getByText("Eerdere versies", {exact:true}).click();
+  const earlier = page.locator(".version-row a[data-version-link]").last();
+  page.once("dialog", dismiss);
+  await earlier.click();
+  assert.equal(warnings.length, 2);
+  assert.equal(await draft.inputValue(), "Bewerkte versie");
+  page.once("dialog", dialog => dialog.accept());
+  await earlier.click();
+  await page.waitForURL("**/*versie=*");
+  await page.click(".rail-edit summary");
+  assert.match(await draft.inputValue(), /Oud/);
+  await draft.fill("Opnieuw bewerkt");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByText("Naar de nieuwste").click();
+  await page.waitForURL("**/*?tab=brief");
+  assert.equal(await draft.inputValue(), saved);
+
+  await visit("/jobs/7/sollicitatie?tab=plan");
+  const story = page.locator("form[action*='/verhaal/']").first();
+  let removals = 0;
+  const removeURL = "**/verhaal/*/verwijderen";
+  await page.route(removeURL, route => {
+    removals++;
+    return route.fulfill({ status: 204 });
+  });
+  await Promise.all([
+    page.waitForResponse(removeURL),
+    story.evaluate(form => { form.requestSubmit(); form.requestSubmit(); }),
+  ]);
+  assert.equal(removals, 1);
+  assert.equal(await story.getAttribute("aria-busy"), "true");
+  await page.unroute(removeURL);
 }
 
 async function holdAssessment(page) {
@@ -131,6 +188,23 @@ async function checkDrawer(page, visit) {
   assert.equal(await page.innerText("#detail-assessment"), "Result 2");
   await page.keyboard.press("Escape");
   await page.unroute(second);
+  let polls = 0;
+  await page.route(second, async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const state = ++polls === 1 ? "running" : "error";
+    await route.fulfill({response,body:html.replace(/data-document-state="[^"]*"/, 'data-document-state="'+state+'"')});
+  });
+  await page.click("#job-2 h3 a");
+  await page.locator('#job-drawer [data-document-state="running"]').waitFor();
+  await page.evaluate(() => Object.defineProperty(document,"hidden",{configurable:true,value:true}));
+  await page.waitForTimeout(4250);
+  assert.equal(polls, 1);
+  await page.evaluate(() => { delete document.hidden; });
+  await page.locator('#job-drawer [data-document-state="error"]').waitFor({timeout:8000});
+  assert.equal(polls, 2);
+  await page.keyboard.press("Escape");
+  await page.unroute(second);
 }
 
 async function check(browser, baseURL, password) {
@@ -153,8 +227,67 @@ async function check(browser, baseURL, password) {
   await page.fill("#password", password);
   await Promise.all([page.waitForURL(url => url.pathname !== "/login"), page.press("#password", "Enter")]);
   await checkDraft(page, visit);
+  await visit("/profile?tab=cv");
+  await page.evaluate(() => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = "a".repeat(200);
+    document.querySelector("main").prepend(chip);
+  });
+  await page.setViewportSize({width:375,height:812});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await visit("/jobs");
+  const y = (await page.locator(".vacancy-row").first().boundingBox()).y;
+  assert(y < 300, "vacancy at " + y);
+  const filters = page.locator(".filters-more");
+  for (const expanded of ["true", "false"]) {
+    await filters.click();
+    assert.equal(await filters.getAttribute("aria-expanded"), expanded);
+  }
+  await filters.click();
+  const slider = page.locator("#reach-minutes");
+  assert.equal(await slider.count(), 1);
+  {
+    const original = page.url();
+    await slider.press("ArrowRight");
+    await page.locator("#apply-reach").waitFor();
+    assert.equal(page.url(), original);
+    assert(await slider.evaluate(el => el === document.activeElement));
+    const action = page.locator("#job-filters .button.primary:visible");
+    assert.equal(await action.getAttribute("id"), "apply-reach");
+    await action.click();
+    await page.waitForURL(url => url.searchParams.has("reis"));
+    await page.locator('[form="reach-save"]:visible').waitFor();
+    assert.equal(await action.getAttribute("form"), "reach-save");
+  }
+  await visit("/jobs/7");
+  const positions = await page.locator("[data-detail-section]").evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
+  assert.deepEqual(positions, [...positions].sort((a,b) => a-b));
+  await page.setViewportSize({width:1440,height:900});
+  // A background response must not replace an in-progress edit.
+  let seen = 0;
+  const waitingURL = "**/profile?tab=cv";
+  await page.route(waitingURL, async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const wait = '<div id="probe" data-auto-refresh="900">Bezig</div><textarea id="typing"></textarea>';
+    await route.fulfill({response,body:++seen === 1 ? html.replace("</main>",wait+"</main>") : html});
+  });
+  await visit("/profile?tab=cv");
+  await page.fill("#typing", "Eigen tekst");
+  await page.locator("#probe[role=status]").waitFor();
+  assert.equal(await page.inputValue("#typing"), "Eigen tekst");
+  await page.unroute(waitingURL);
   await checkDrawer(page, visit);
   await visit("/jobs?status=new");
+  await page.locator(".keys-card summary").click();
+  await page.uncheck("#enable-keys");
+  await page.locator(".keys-card summary").click();
+  await page.keyboard.press("j");
+  assert.equal(await page.locator(".vacancy-row.is-current").count(),0);
+  await page.locator(".keys-card summary").click();
+  await page.check("#enable-keys");
+  await page.locator(".keys-card summary").click();
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");
   await page.locator("#job-drawer[open] [data-job-detail]").waitFor();
@@ -168,6 +301,7 @@ async function check(browser, baseURL, password) {
     assert.equal(await page.locator(".vacancy-score:focus").count(), 0);
   }
   assert(await rows.nth(2).locator("h3 a:focus").count());
+  const following = await rows.nth(3).getAttribute("id");
   const id = (await rows.nth(2).getAttribute("id")).slice(4);
   const [request] = await Promise.all([
     page.waitForRequest(r => r.url().endsWith("/status")),
@@ -175,6 +309,8 @@ async function check(browser, baseURL, password) {
   ]);
   assert.equal(new URL(request.url()).pathname, "/jobs/" + id + "/status");
   assert.equal(new URLSearchParams(request.postData()).get("status"), "ignored");
+  await page.waitForURL("**/*#job-*");
+  await page.locator("#" + following + " h3 a:focus").waitFor();
   await visit("/jobs");
   await rows.first().locator(".vote-choice").first().click();
   await rows.first().locator(".vote-impact a").waitFor();
@@ -182,7 +318,26 @@ async function check(browser, baseURL, password) {
   await page.locator(".vote-impact").filter({ hasText: "minstens 80" }).first().waitFor();
   await page.locator('.jobs-insights [role="status"]').filter({ hasText: "worden bijgewerkt" }).waitFor();
 
-  for (const [width, height] of [[375, 700], [390, 844], [1024, 768], [1440, 900]]) {
+  const voted = page.locator('.vacancy-row:has(.vote-choice[value="clear"])').first();
+  const votedId = await voted.getAttribute("id");
+  await voted.locator("h3 a").click();
+  await page.click('#detail-vote-up[value="clear"]');
+  await page.locator('#job-drawer [data-job-vote="0"]').waitFor();
+  assert.equal(await page.locator("#" + votedId + " .vote-impact").count(), 0);
+  await page.click("#detail-vote-down");
+  await page.locator("#" + votedId + " .vote-impact").filter({hasText:"hoogstens 10"}).waitFor();
+  const newScore = await page.locator("#detail-stamp .vacancy-score").textContent();
+  assert.equal(await page.locator("#" + votedId + " .vacancy-score").textContent(), newScore);
+  await page.keyboard.press("Escape");
+  await page.locator("#job-drawer").waitFor({state:"hidden"});
+
+  const undo = page.locator('.vote-choice[value="clear"]').first();
+  await undo.click();
+  await page.locator(".vote-impact").filter({hasText:"Stem gewist"}).first().waitFor();
+  await page.reload();
+  assert.equal(await page.locator('.vote-choice[value="clear"]').count(), 0);
+
+  for (const [width, height] of [[375, 700], [390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ["light", "dark"]) {
       await page.context().addCookies([{ name: "theme", value: theme, url: baseURL }]);
@@ -276,6 +431,27 @@ async function check(browser, baseURL, password) {
   await page.route("**/start/keuzes/teller", route => route.fulfill({ status: 503 }));
   await page.fill("#choice-roles", "Analist");
   await page.waitForFunction(() => document.querySelector("#start-count").textContent === "Onbekend hoeveel");
+  await visit("/jobs");
+  const vote = rows.first().locator(".vote-choice").first();
+  await page.evaluate(() => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = () => timeout(50);
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith("/vote")) return fetch(url, options);
+      window.fetch = fetch;
+      return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      });
+    };
+  });
+  await vote.click();
+  await rows.first().locator(".row-alert").waitFor();
+  assert(await vote.isEnabled());
+  await page.route("**/vote", route => route.fulfill({ status: 401 }));
+  await page.route("**/login?next=*", route => route.fulfill({ contentType: "text/html", body: "Login" }));
+  await vote.click();
+  await page.waitForURL("**/login?next=*");
   assert.deepEqual(errors, []);
 }
 
@@ -293,7 +469,10 @@ async function main() {
     const [port] = await Promise.race([once(server.stdout, "data"), exited]);
     assert(Number(port) > 1024, "test server failed to start");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
-    await check(browser, "http://127.0.0.1:" + Number(port), password);
+    const baseURL = "http://127.0.0.1:" + Number(port);
+    const {checkAdmin} = require("./browser_admin.cjs");
+    await check(browser, baseURL, password);
+    await checkAdmin(browser, baseURL, password);
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null) server.kill("SIGTERM");

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 
 from app import (
     ai_log,
@@ -80,7 +80,7 @@ JOB = {"id": 1, "title": "Adviseur", "company": "Werkgever", "description": "Adv
 
 
 @pytest.fixture(autouse=True)
-def _world(client):  # noqa: F811
+def _world(client):
     """Every test here gets its own empty data folder and database."""
 
 
@@ -206,7 +206,7 @@ def test_all_designs_render_real_text(tmp_path):
         assert letter.exists()
 
 
-def test_a_new_look_is_a_new_version_and_never_overwrites(client, monkeypatch):  # noqa: F811
+def test_a_new_look_is_a_new_version_and_never_overwrites(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job()
     _plan(job_id)
@@ -226,7 +226,7 @@ def test_a_new_look_is_a_new_version_and_never_overwrites(client, monkeypatch): 
     assert json.loads(next(row for row in rows if row["version"] == 2)["meta_json"])["design"] == "blok"
 
 
-def test_an_edit_saves_a_version_and_a_bad_edit_says_why(client, monkeypatch):  # noqa: F811
+def test_an_edit_saves_a_version_and_a_bad_edit_says_why(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job()
     _plan(job_id)
@@ -243,7 +243,7 @@ def test_an_edit_saves_a_version_and_a_bad_edit_says_why(client, monkeypatch):  
 # ---------------------------------------------------------------- the pages
 
 
-def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):  # noqa: F811
+def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):
     _no_pdf(monkeypatch)
     profile.write_profile(PROFILE, "test")
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
@@ -276,7 +276,7 @@ def test_the_studio_walks_from_empty_to_plan_to_work(client, monkeypatch):  # no
     assert "Controleer dit voor je verstuurt" in page and "Het getal 9" in page and "Zes seconden" in page
 
 
-def test_a_stuck_task_does_not_lock_the_page(client):  # noqa: F811
+def test_a_stuck_task_does_not_lock_the_page(client):
     profile.write_profile(PROFILE, "test")
     job_id = add_job()
     store.meta_set(
@@ -286,7 +286,7 @@ def test_a_stuck_task_does_not_lock_the_page(client):  # noqa: F811
     assert "Dit duurde te lang" in client.get(f"/jobs/{job_id}/sollicitatie").text
 
 
-def test_another_account_cannot_reach_a_document(client, monkeypatch):  # noqa: F811
+def test_another_account_cannot_reach_a_document(client, monkeypatch):
     job_id = add_job()
     answer = client.post(
         f"/jobs/{job_id}/sollicitatie/documenten/999/opmaak", data={"design": "blok", "colour": "petrol"}
@@ -297,7 +297,7 @@ def test_another_account_cannot_reach_a_document(client, monkeypatch):  # noqa: 
 # ---------------------------------------------------------------- models and log
 
 
-def test_the_admin_choice_decides_the_model(client):  # noqa: F811
+def test_the_admin_choice_decides_the_model(client):
     manager = _manager(["ok"])
     assert model_routes.model_for("cv_writer") == config.role_model("cv_writer")
     model_routes.save({"cv_writer": "beter-model"})
@@ -353,7 +353,7 @@ def test_log_paths_cannot_leave_the_log_folder():
     assert ai_log.read("legacy", "../../x", 0) is None
 
 
-def test_admin_page_shows_models_and_the_log(client):  # noqa: F811
+def test_admin_page_shows_models_and_the_log(client):
     manager = _manager(["antwoord"])
     manager.generate("vraag", agent="cv_writer")
     # The fixture account may be a regular user; the permissions test covers the guard itself.
@@ -433,13 +433,13 @@ def test_a_reading_with_invented_numbers_is_thrown_away():
     assert vacancy_reader.usable(job)["summary"] == "Baan met collega's."
 
 
-def test_the_job_page_shows_the_readable_text(client):  # noqa: F811
+def test_the_job_page_shows_the_readable_text(client):
     job_id = add_job()
     page = client.get(f"/jobs/{job_id}").text
     assert 'id="vacancy-text"' in page
 
 
-def test_a_text_being_tidied_says_so_with_how_long_it_has_run(client, monkeypatch):  # noqa: F811
+def test_a_text_being_tidied_says_so_with_how_long_it_has_run(client, monkeypatch):
     from bs4 import BeautifulSoup
 
     monkeypatch.setattr(vacancy_reader, "worth_reading", lambda job: True)
@@ -458,7 +458,7 @@ def test_a_text_being_tidied_says_so_with_how_long_it_has_run(client, monkeypatc
 # ---------------------------------------------------------------- background work
 
 
-def test_running_work_shows_on_every_page_until_seen(client):  # noqa: F811
+def test_running_work_shows_on_every_page_until_seen(client):
     job_id = add_job()
     now = datetime.now(UTC).isoformat()
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "running", "kind": "both", "updated_at": now}))
@@ -470,7 +470,7 @@ def test_running_work_shows_on_every_page_until_seen(client):  # noqa: F811
     assert client.get("/api/werk").json() == {"running": [], "done": []}
 
 
-def test_changing_the_tone_runs_in_the_background(client, monkeypatch):  # noqa: F811
+def test_changing_the_tone_runs_in_the_background(client, monkeypatch):
     _no_pdf(monkeypatch)
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     job_id = add_job()
@@ -483,7 +483,7 @@ def test_changing_the_tone_runs_in_the_background(client, monkeypatch):  # noqa:
 # ---------------------------------------------------------------- applications and position
 
 
-def test_each_application_says_what_to_do_next(client):  # noqa: F811
+def test_each_application_says_what_to_do_next(client):
     job_id = add_job()
     card = {"job": {"id": job_id}, "documents": {"cv": False, "letter": False}}
     assert "sollicitatie" in applications.next_step("saved", card)["href"]
@@ -494,7 +494,7 @@ def test_each_application_says_what_to_do_next(client):  # noqa: F811
     assert "#inzicht" in applications.next_step("interview", card)["href"]
 
 
-def test_the_board_remembers_when_a_status_changed(client):  # noqa: F811
+def test_the_board_remembers_when_a_status_changed(client):
     job_id = add_job()
     client.post(f"/sollicitaties/{job_id}", data={"status": "applied"})
     assert applications.details(job_id)["since"]["applied"] == date.today().isoformat()
@@ -508,7 +508,7 @@ def test_cv_checks_count_what_is_really_there():
     assert {item["label"]: item["ok"] for item in career_position.cv_checks(rich)}["Resultaten met cijfers"] is True
 
 
-def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):  # noqa: F811
+def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):
     profile.write_profile(PROFILE, "test")
     assert "Laat me zien hoe ik overkom" in client.get("/profile?tab=positie").text
     from app.routers import profile as profile_routes
@@ -548,7 +548,7 @@ def test_words_from_skills_and_job_titles_count_on_their_own_unless_everyone_ask
     assert [piece["text"] for piece in pieces if piece["mark"] == "you"] == ["klantcontacten", "buitendienst"]
 
 
-def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):  # noqa: F811
+def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):
     job_id = add_job(1)
     _plan(job_id)
     reply = client.post(
@@ -563,7 +563,7 @@ def test_saving_your_details_keeps_what_you_typed_in_the_plan(client):  # noqa: 
     assert application_plan.stories() == [], "a draft answer is not a story yet"
 
 
-def test_saving_your_details_elsewhere_leaves_the_plan_alone(client):  # noqa: F811
+def test_saving_your_details_elsewhere_leaves_the_plan_alone(client):
     job_id = add_job(1)
     plan = _plan(job_id)
     plan["note"] = "Blijft staan"
@@ -572,7 +572,7 @@ def test_saving_your_details_elsewhere_leaves_the_plan_alone(client):  # noqa: F
     assert application_plan.load(job_id)["note"] == "Blijft staan"
 
 
-def test_a_refused_letter_edit_is_explained_as_a_letter(client):  # noqa: F811
+def test_a_refused_letter_edit_is_explained_as_a_letter(client):
     job_id = add_job(1)
     job = dict(store.get_job(job_id))
     letter = {"salutation": "Beste team,", "paragraphs": ["Eerste alinea.", "Tweede alinea."]}
@@ -587,7 +587,7 @@ def test_a_refused_letter_edit_is_explained_as_a_letter(client):  # noqa: F811
     assert len(store.list_documents(job_id)) == 1
 
 
-def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):  # noqa: F811
+def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):
     job_id = add_job(1)
     _plan(job_id)
     application_plan.add_story("Vraag?", "Oud verhaal")
@@ -597,7 +597,7 @@ def test_other_buttons_on_the_plan_page_keep_what_was_typed(client):  # noqa: F8
     assert application_plan.load(job_id)["note"] == "Dit wil ik erbij"
 
 
-def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch):  # noqa: F811
+def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     job_id = add_job(1)
     profile.write_profile(PROFILE, "test")
@@ -606,13 +606,17 @@ def test_a_failed_run_offers_a_retry_that_keeps_the_choices(client, monkeypatch)
     application_plan.save(job_id, plan)
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "resume", "error": "Mislukt."}))
     page = client.get(f"/jobs/{job_id}/sollicitatie?tab=cv").text
+    from bs4 import BeautifulSoup
+
     assert 'id="studio-retry"' in page and 'name="wat" value="resume"' in page
+    retry = BeautifulSoup(page, "html.parser").select_one("#studio-retry").find_parent("form")
+    assert retry["data-protect-draft"] == "studio-edits"
     monkeypatch.setattr("app.routers.studio._enqueue", lambda *_args: "")
     client.post(f"/jobs/{job_id}/sollicitatie/schrijven", data={"wat": "resume"})
     assert application_plan.load(job_id)["note"] == "Blijft staan"
 
 
-def test_an_own_save_clears_an_earlier_failure(client, monkeypatch):  # noqa: F811
+def test_an_own_save_clears_an_earlier_failure(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job(1)
     document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
@@ -624,7 +628,7 @@ def test_an_own_save_clears_an_earlier_failure(client, monkeypatch):  # noqa: F8
     assert "Mislukt." not in client.get(f"/jobs/{job_id}/sollicitatie?tab=brief").text
 
 
-def test_a_failed_plan_says_it_was_the_plan(client, monkeypatch):  # noqa: F811
+def test_a_failed_plan_says_it_was_the_plan(client, monkeypatch):
     job_id = add_job(1)
 
     def broken(*_args):
@@ -636,7 +640,7 @@ def test_a_failed_plan_says_it_was_the_plan(client, monkeypatch):  # noqa: F811
     assert workflows._doc_status(job_id)["error"].startswith("Er ging iets mis bij het maken van je plan.")
 
 
-def test_saving_the_finished_document_remembers_which_one_still_failed(client, monkeypatch):  # noqa: F811
+def test_saving_the_finished_document_remembers_which_one_still_failed(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job(1)
     document_pipeline.save_version(dict(store.get_job(job_id)), "motivatie", {"salutation": "Beste team,", "paragraphs": ["Een.", "Twee."]})
@@ -665,7 +669,7 @@ def test_an_answer_still_in_the_plan_counts_as_the_persons_own_words():
     assert "37% sneller" in application_plan.person_source({"answers": {"q1": "37% sneller"}})
 
 
-def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):  # noqa: F811
+def test_a_tone_retry_keeps_what_was_typed_in_the_plan(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job(1)
     _plan(job_id)
@@ -681,7 +685,7 @@ def test_line_breaks_in_a_profile_count_once():
     assert "\r" not in document_content.edited_cv({"profiel": profile_text})["profile"]
 
 
-def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch):  # noqa: F811
+def test_a_removed_story_does_not_come_back_with_a_new_plan(client, monkeypatch):
     job_id = add_job(1)
     _plan(job_id)
     application_plan.choose(job_id, "a", {"q1": "Dit moet weg"}, "")
@@ -747,7 +751,7 @@ def test_after_a_removal_an_old_story_line_is_not_carried_over(monkeypatch):
     assert plan["angle"] == "b" and len(plan["strategy"]["angles"]) == 2
 
 
-def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, monkeypatch):  # noqa: F811
+def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, monkeypatch):
     from bs4 import BeautifulSoup
 
     from app import tasks

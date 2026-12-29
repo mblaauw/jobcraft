@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from . import digest, ranking, store
+from .config import env
 from .store.jobs import cached_recommendations
 from .util import now_iso
 
@@ -19,7 +19,7 @@ ALERT_HOURS = 6
 
 def _minimum(name: str, default: str) -> float:
     try:
-        return float(os.environ.get(name, default))
+        return float(env(name, default))
     except ValueError:
         return float(default)
 

@@ -9,11 +9,10 @@ from app import auth, config, sources, store
 from app.adapters.fondsen import _scan_fondsen
 from app.adapters.html_listing import _scan_html_listing
 from app.adapters.jsonld import _scan_sitemap_jsonld
-from tests.test_jobs_page import client, soup  # noqa: F401
 from tests.test_phases_6_7 import add, titles
 
 
-def test_hours_filter_reads_the_words_a_vacancy_uses(client):  # noqa: F811
+def test_hours_filter_reads_the_words_a_vacancy_uses(client):
     add("Deeltijd", "Een baan van 24 uur per week")
     add("Voltijd", "Dit is een functie voor 36 uur")
     add("English", "Full position, 40 hours a week")
@@ -75,7 +74,7 @@ def _entry():
     return {"status": "ok", "new": 0, "updated": 0, "items": 0}, {"new": 0, "updated": 0}
 
 
-def test_one_line_summary_gives_way_to_the_page_text(client, monkeypatch):  # noqa: F811
+def test_one_line_summary_gives_way_to_the_page_text(client, monkeypatch):
     monkeypatch.setattr("app.adapters.jsonld.time.sleep", lambda _: None)
     long_text = "Dit ga je doen en dit vragen wij. " * 40
     client_pages = Pages(
@@ -94,7 +93,7 @@ def test_one_line_summary_gives_way_to_the_page_text(client, monkeypatch):  # no
     assert row["company"] == "Rijk"
 
 
-def test_a_big_board_is_read_over_several_rounds_and_paced(client, monkeypatch):  # noqa: F811
+def test_a_big_board_is_read_over_several_rounds_and_paced(client, monkeypatch):
     pauses = []
     monkeypatch.setattr("app.adapters.jsonld.time.sleep", pauses.append)
     text = "Dit ga je doen en dit vragen wij. " * 40
@@ -120,7 +119,7 @@ def test_a_big_board_is_read_over_several_rounds_and_paced(client, monkeypatch):
     assert set(pauses) == {2.0}
 
 
-def test_a_sitemap_without_urls_fails_the_round(client, monkeypatch):  # noqa: F811
+def test_a_sitemap_without_urls_fails_the_round(client, monkeypatch):
     import pytest
 
     store.sync_sources([{"id": "e", "kind": "sitemap-jsonld"}])
@@ -129,7 +128,7 @@ def test_a_sitemap_without_urls_fails_the_round(client, monkeypatch):  # noqa: F
         _scan_sitemap_jsonld(maintenance, {"id": "e", "sitemap_url": "https://e.test/sitemap.xml"}, *_entry())
 
 
-def test_a_board_without_structured_data_gives_title_text_and_place_from_its_page(client, monkeypatch):  # noqa: F811
+def test_a_board_without_structured_data_gives_title_text_and_place_from_its_page(client, monkeypatch):
     monkeypatch.setattr("app.adapters.jsonld.time.sleep", lambda _: None)
     body = "<p>" + "Je geeft les aan groep 7 en werkt samen met een duo. " * 20 + "</p>"
     client_pages = Pages(
@@ -159,7 +158,7 @@ def test_a_board_without_structured_data_gives_title_text_and_place_from_its_pag
     assert "groep 7 en werkt samen" in row["description"]
 
 
-def test_a_plain_text_address_or_the_source_default_gives_the_place(client, monkeypatch):  # noqa: F811
+def test_a_plain_text_address_or_the_source_default_gives_the_place(client, monkeypatch):
     monkeypatch.setattr("app.adapters.jsonld.time.sleep", lambda _: None)
     text = "Je begeleidt collega's op je eigen locatie. Je werkt samen met een collega. " * 10
 
@@ -184,7 +183,7 @@ def test_a_plain_text_address_or_the_source_default_gives_the_place(client, monk
     assert places == {"1": "Wognum", "2": "Hoorn"}  # never the village Een from "met een collega"
 
 
-def test_rich_structured_text_is_kept(client, monkeypatch):  # noqa: F811
+def test_rich_structured_text_is_kept(client, monkeypatch):
     from app.adapters.common import best_description
 
     rich = "Volledige tekst. " * 40
@@ -192,7 +191,7 @@ def test_rich_structured_text_is_kept(client, monkeypatch):  # noqa: F811
     assert best_description("Kort", "<main></main>") == "Kort"
 
 
-def test_fondsen_finds_both_link_forms(client, monkeypatch):  # noqa: F811
+def test_fondsen_finds_both_link_forms(client, monkeypatch):
     monkeypatch.setattr("app.adapters.fondsen.time.sleep", lambda _: None)
     pages = Pages(
         {
@@ -210,7 +209,7 @@ def test_fondsen_finds_both_link_forms(client, monkeypatch):  # noqa: F811
     assert entry["items"] == 2
 
 
-def test_board_naming_itself_is_not_the_employer(client, monkeypatch):  # noqa: F811
+def test_board_naming_itself_is_not_the_employer(client, monkeypatch):
     monkeypatch.setattr("app.adapters.html_listing.time.sleep", lambda _: None)
     pages = Pages(
         {
@@ -232,7 +231,7 @@ def test_board_naming_itself_is_not_the_employer(client, monkeypatch):  # noqa: 
         assert con.execute("SELECT company FROM jobs").fetchone()["company"] == ""
 
 
-def test_a_non_job_page_cannot_monopolise_a_capped_source(client, monkeypatch):  # noqa: F811
+def test_a_non_job_page_cannot_monopolise_a_capped_source(client, monkeypatch):
     monkeypatch.setattr("app.adapters.jsonld.time.sleep", lambda _: None)
     root = "https://example.test/"
     source = {"id": "board", "sitemap_url": root + "map", "detail_cap": 1}

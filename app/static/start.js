@@ -20,7 +20,7 @@
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch(appRoot + "start/keuzes/teller", {
+      const response = await window.jobcraftFetch(appRoot + "start/keuzes/teller", {
         method: "POST",
         signal: controller.signal,
         body: new URLSearchParams(new FormData(form)),

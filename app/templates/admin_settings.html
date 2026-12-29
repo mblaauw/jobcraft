@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% block styles %}<link rel="stylesheet" href="/static/admin.css?v={{ asset_version | default('') }}">{% endblock %}
 {% block title %}Instellingen · Jobcraft{% endblock %}
 {% block content %}
 <div class="page-head">

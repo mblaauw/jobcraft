@@ -6,7 +6,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from test_jobs_page import client  # noqa: F401
 from test_studio import _manager
 
 from app import application_plan, cv_ai, cv_model, profile, runtime, store, tasks, tenancy
@@ -27,7 +26,7 @@ READ = {
 
 
 @pytest.fixture()
-def cv(client):  # noqa: F811
+def cv(client):
     profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten en mensen.\n\n## Privé\nGeheim.\n", "test")
     data = cv_model.from_read(READ)
     cv_model.save(data, note="test")
@@ -58,7 +57,7 @@ def test_edited_lines_keep_where_they_came_from(cv):
     assert kept[1]["source"] == "eigen"
 
 
-def test_reading_in_strips_contact_details_and_waits_for_approval(client, monkeypatch):  # noqa: F811
+def test_reading_in_strips_contact_details_and_waits_for_approval(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", _manager([READ, {"notes": []}]))
     pasted = "Jan Voorbeeld\njan@voorbeeld.nl\n06 12345678\n\n" + "Adviseur bij Voorbeeldbedrijf. " * 6
     from bs4 import BeautifulSoup
@@ -99,7 +98,7 @@ def test_the_coach_only_keeps_notes_it_can_place_and_support(cv):
     assert view["open"] == 2 and len(view["by_place"][cv["roles"][0]["id"]]) == 2 and not view["stale"]
 
 
-def test_each_coach_action_does_what_it_says(client, cv):  # noqa: F811
+def test_each_coach_action_does_what_it_says(client, cv):
     role, point, other = cv["roles"][0], cv["roles"][0]["points"][0], cv["roles"][1]["points"][0]
     notes = [
         {"id": "n1", "target": role["id"], "kind": "vraag", "text": "Hoeveel offertes?", "suggestion": "", "state": "open"},
@@ -126,7 +125,7 @@ def test_each_coach_action_does_what_it_says(client, cv):  # noqa: F811
     assert "van de coach open" not in client.get("/jobs").text  # nothing left, so no count beside Profiel
 
 
-def test_the_navigation_shows_how_many_coach_notes_are_open(client, cv):  # noqa: F811
+def test_the_navigation_shows_how_many_coach_notes_are_open(client, cv):
     from app import auth, tenancy
 
     notes = [
@@ -145,7 +144,7 @@ def test_the_navigation_shows_how_many_coach_notes_are_open(client, cv):  # noqa
         assert cv_ai.open_count() == 0  # another account's coach is not yours
 
 
-def test_editing_parts_saves_and_reorders(client, cv):  # noqa: F811
+def test_editing_parts_saves_and_reorders(client, cv):
     first, second = cv["roles"][0]["id"], cv["roles"][1]["id"]
     client.post("/profile/cv/over-mij", data={"tekst": "Nieuwe samenvatting."})
     client.post("/profile/cv/functie", data={"id": first, "functie": "Senior adviseur", "punten": "Een\nTwee"})
@@ -163,7 +162,7 @@ def test_editing_parts_saves_and_reorders(client, cv):  # noqa: F811
     assert client.post("/profile/cv/lijst/geheim", data={"tekst": "x"}).status_code == 404
 
 
-def test_without_a_cv_the_page_invites_one_and_tabs_still_work(client, monkeypatch):  # noqa: F811
+def test_without_a_cv_the_page_invites_one_and_tabs_still_work(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     page = client.get("/profile").text
     assert "Zet je cv hier neer" in page and 'action="/profile/cv/inlezen"' in page
@@ -178,7 +177,7 @@ def test_an_id_with_digits_never_vouches_for_a_number(cv):
     assert cv_ai.coach(_manager([answer]), cv) == []
 
 
-def test_turning_the_profile_into_a_cv_leaves_the_interview_answers_out(client):  # noqa: F811
+def test_turning_the_profile_into_a_cv_leaves_the_interview_answers_out(client):
     profile.write_profile(
         "# Profiel\n\n## Werkervaring\nProjectcoördinator bij Stichting Groene Buurt sinds 2022, "
         "40 buurtprojecten per jaar met 120 vrijwilligers.\n\n"
@@ -202,7 +201,7 @@ def test_plan_cv_and_letter_calls_know_what_day_it_is(cv, monkeypatch):
     assert prompt.rstrip().endswith("Vandaag is 5 november 2026. Reken een periode tot 'heden' tot vandaag.")
 
 
-def test_old_active_import_cannot_be_replaced_and_failed_submission_rolls_back(client, monkeypatch):  # noqa: F811
+def test_old_active_import_cannot_be_replaced_and_failed_submission_rolls_back(client, monkeypatch):
     import sqlite3
 
     monkeypatch.setattr(runtime, "manager", _manager([]))
@@ -225,7 +224,7 @@ def test_old_active_import_cannot_be_replaced_and_failed_submission_rolls_back(c
     assert cv_ai.status()["state"] == "error"
 
 
-def test_blocked_cv_replacement_stays_editable_and_stale_retry_needs_review(client, monkeypatch):  # noqa: F811
+def test_blocked_cv_replacement_stays_editable_and_stale_retry_needs_review(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", _manager([]))
     assert not cv_ai.request("import", text="Eerste bewaarde tekst")
     url = "/profile/cv/inlezen"

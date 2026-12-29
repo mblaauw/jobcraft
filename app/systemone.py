@@ -23,7 +23,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -32,11 +31,10 @@ import httpx
 import yaml
 
 from . import ai_budget, ai_log, profile
+from .config import env
 from .scoring.digests import vacancy_inputs
 from .scoring.route import read_thresholds
 
-DEFAULT_URL = "https://api.runware.ai/v1/decisions"
-DEFAULT_MODEL = "typesafe:jev@1"
 QUESTION_VERSION = "s1-account-categories-v1"
 DESCRIPTION_LIMIT = 3000
 PROFILE_LIMIT = 600
@@ -177,13 +175,17 @@ class SystemOneError(RuntimeError):
     pass
 
 
+class SystemOneUnavailable(SystemOneError):
+    """Stop the batch when the provider cannot serve additional requests."""
+
+
 def api_key() -> str:
     """Any provider of the same decisions API: OpenCode (jev-1.13) or Runware."""
-    return (os.environ.get("SYSTEMONE_API_KEY") or os.environ.get("RUNWARE_API_KEY") or "").strip()
+    return (env("SYSTEMONE_API_KEY") or env("RUNWARE_API_KEY") or "").strip()
 
 
 def enabled() -> bool:
-    if os.environ.get("SYSTEMONE_ENABLED", "1") in {"0", "false", "no"}:
+    if env("SYSTEMONE_ENABLED") in {"0", "false", "no"}:
         return False
     return bool(api_key()) and ai_budget.configured(jev=True)
 
@@ -194,11 +196,11 @@ def confidence_threshold() -> float:
 
 
 def model_id() -> str:
-    return os.environ.get("SYSTEMONE_MODEL", DEFAULT_MODEL)
+    return env("SYSTEMONE_MODEL")
 
 
 def endpoint() -> str:
-    return os.environ.get("SYSTEMONE_URL", DEFAULT_URL)
+    return env("SYSTEMONE_URL")
 
 
 def compose_state(job, profile_excerpt: str = "", *, preferences: dict | None = None) -> str:
@@ -246,13 +248,15 @@ def decide(
             endpoint(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json=payload,
-            timeout=float(os.environ.get("SYSTEMONE_TIMEOUT", "45")),
+            timeout=float(env("SYSTEMONE_TIMEOUT")),
         )
     except httpx.HTTPError as exc:
-        raise SystemOneError(f"transport: {type(exc).__name__}") from exc
+        raise SystemOneUnavailable(f"transport: {type(exc).__name__}") from exc
     latency_ms = int((time.perf_counter() - start) * 1000)
+    if response.status_code in (401, 403, 429) or response.status_code >= 500:
+        raise SystemOneUnavailable(f"HTTP {response.status_code}")
     if response.status_code >= 400:
-        raise SystemOneError(f"HTTP {response.status_code}: {response.text[:200]}")
+        raise SystemOneError(f"HTTP {response.status_code}")
     data = response.json()
     usage = reservation.settle(data.get("usage"))
     ai_log.record(

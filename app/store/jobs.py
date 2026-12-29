@@ -13,7 +13,7 @@ from .connection import connect, stale_cutoff
 from .job_dates import job_date as job_date
 from .job_dates import normalize_posted_at as normalize_posted_at
 from .job_dates import parse_job_date as parse_job_date
-from .job_list_filters import list_filter_clauses
+from .job_list_filters import FACT_JOIN, list_filter_clauses
 from .sources import list_sources, list_user_sources, load_source_configs
 
 # One key format for Python and SQL, so a whole list can be checked in one query.
@@ -46,7 +46,7 @@ def travel_key(home_key: str, job: JobRow | dict) -> str:
     ])
 
 
-def _job_select(owner: str | None = None, *, check_travel: bool = False) -> str:
+def _job_select(owner: str | None = None, *, check_travel: bool = False, indexed: bool = False) -> str:
     owner = owner or tenancy.user_id()
     defaults = {
         "status": "'new'",
@@ -68,10 +68,13 @@ def _job_select(owner: str | None = None, *, check_travel: bool = False) -> str:
         # A move, a new description or changed coordinates make the old estimate unknown.
         travel = f"CASE WHEN s.travel_key IS NOT NULL AND s.travel_key={TRAVEL_KEY_SQL} THEN s.travel_json END"
     fields.extend(["s.travel_key AS travel_key", travel + " AS travel_json"])
+    if indexed:
+        fields.append("f.value AS list_facts")
     return (
         "SELECT "
         + ",".join(fields)
         + " FROM jobs j LEFT JOIN job_states s ON s.job_id=j.id AND s.owner=?"
+        + (FACT_JOIN if indexed else "")
     )
 
 
@@ -114,10 +117,12 @@ def _travel_home_key(home: dict | None = None) -> str:
 
 
 # The same vacancy on several sites counts once; the one you acted on stays visible.
-_DUP_KEY = """CASE WHEN TRIM(COALESCE(company,''))='' THEN 'id:'||id
+_DUPLICATE = """CASE WHEN TRIM(COALESCE(company,''))='' THEN 'id:'||id
     ELSE LOWER(TRIM(title))||'|'||LOWER(TRIM(company))||'|'||
       LOWER(COALESCE(json_extract(travel_json,'$.place'),COALESCE(location,'')))||'|'||
-      LOWER(TRIM(COALESCE(hours,'')))||'|'||hex(body_id(search_text)) END"""
+      LOWER(TRIM(COALESCE(hours,'')))||'|'||{body} END"""
+_DUP_KEY = _DUPLICATE.format(body="hex(body_id(search_text))")
+_FAST_DUP_KEY = _DUPLICATE.format(body="COALESCE(json_extract(list_facts,'$.hash'),hex(body_id(search_text)))")
 
 
 def _unique_jobs(clauses: list[str], *, copies: bool = False) -> str:
@@ -126,7 +131,7 @@ def _unique_jobs(clauses: list[str], *, copies: bool = False) -> str:
     # SQLite otherwise inlines dup_key and computes each body hash twice for the two frames.
     return f"""WITH candidates AS MATERIALIZED (
       SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
-        {_DUP_KEY} AS dup_key FROM ({_job_select(check_travel=True)}) WHERE {" AND ".join(clauses)})
+        {_FAST_DUP_KEY} AS dup_key FROM ({_job_select(check_travel=True, indexed=True)}) WHERE {" AND ".join(clauses)})
       SELECT * FROM (
       SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
         ROW_NUMBER() OVER duplicates AS dup_rank, COUNT(*) OVER duplicates AS dup_count{extra}
@@ -147,6 +152,7 @@ def _job_filters(
     only_unvoted: bool = False,
     list_filters: dict | None = None,
     preferences: dict | None = None,
+    *, indexed: bool = False,
 ) -> tuple[list[str], list]:
     preferences = preferences if preferences is not None else _preferences()
     clauses = [VISIBLE_SOURCE]
@@ -182,7 +188,7 @@ def _job_filters(
         )
         params.append(stale_cutoff())
     # Run text parsers only on rows visible to this account.
-    conditions, values = list_filter_clauses(list_filters, preferences)
+    conditions, values = list_filter_clauses(list_filters, preferences, indexed=indexed)
     return clauses + conditions, params + values
 
 
@@ -276,7 +282,7 @@ def cached_recommendations(ids: list[int]) -> list[sqlite3.Row]:
 
 def count_catalogue(preferences: dict, preview: Callable[[JobRow], bool] | None = None) -> int:
     """Count in SQLite unless proposed choices require additional checks on the folded rows."""
-    clauses, params = _job_filters(preferences=preferences)
+    clauses, params = _job_filters(preferences=preferences, indexed=True)
     ids = "SELECT id FROM (" + _unique_jobs(clauses) + ") WHERE status='new' AND COALESCE(vote,0)=0"
     owner = tenancy.user_id()
     home = preferences.get("home") or {}

@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import activity, config, tenancy, workspace_paths
+from .config import env
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -25,13 +26,13 @@ _OWNER = re.compile(r"[\w-]{1,80}")
 
 def _retention_days() -> int:
     try:
-        return max(1, int(os.environ.get("AI_LOG_DAYS", "30")))
+        return max(1, int(env("AI_LOG_DAYS")))
     except ValueError:
         return 30
 
 
 def content_enabled() -> bool:
-    return os.environ.get("AI_LOG_CONTENT") == "1"
+    return env("AI_LOG_CONTENT") == "1"
 
 
 def _directory(owner: str | None = None) -> Path:

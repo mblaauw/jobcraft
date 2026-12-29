@@ -37,11 +37,12 @@
         try {
           // Asked as a script: an expired session then answers 401 instead of a redirect to
           // the login page, which looks exactly like the redirect after a saved vote.
-          const response = await fetch(form.action, {
+          const response = await window.jobcraftFetch(form.action, {
             method: "POST", body, redirect: "manual", headers: { Accept: "application/json" },
           });
           if (response.status === 401) throw new Error("signed out");
           if (!response.ok && response.type !== "opaqueredirect") throw new Error("vote failed");
+          const cleared = button.value === "clear";
           refresh(form, button.value);
           row?.querySelector(".vote-impact")?.remove();
           const note = document.createElement("p");
@@ -58,7 +59,9 @@
           });
           note.append("Vorige score getoond. ", link);
           row.querySelector(".vacancy-main").append(note);
-          if (status) status.textContent = "Je stem is opgeslagen. Vernieuw voor de nieuwe volgorde.";
+          note.prepend(cleared ? "Stem gewist. " : "Stem opgeslagen. ");
+          note.scrollIntoView({ block: "nearest" });
+          if (status) status.textContent = note.textContent;
         } catch (error) {
           // Seen, not only announced: a lost vote silently steers the list the wrong way.
           const alert = document.createElement("p");
@@ -79,6 +82,7 @@
           if (status) status.textContent = "";
         } finally {
           form.querySelectorAll("button").forEach((item) => { item.disabled = false; });
+          if (document.activeElement === document.body) button.focus({preventScroll:true});
         }
       },
       true

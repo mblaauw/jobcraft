@@ -1,22 +1,11 @@
-from __future__ import annotations
-
-from app import config, tenancy, workspace
+from app import config, tenancy
 
 
 def test_workspace_keeps_legacy_paths_and_scopes_new_accounts():
-    legacy = workspace.for_owner(tenancy.LEGACY_ID)
-    assert legacy.profile_dir == config.DATA_DIR / "profile"
-    assert legacy.jobs_dir == config.DATA_DIR / "jobs"
-    assert legacy.templates_dir == config.DATA_DIR / "templates"
-
-    member = workspace.for_owner("member-id")
-    assert member.root == config.DATA_DIR / "users" / "member-id"
-    assert member.profile_dir == member.root / "profile"
-    assert member.jobs_dir == member.root / "jobs"
-    assert member.templates_dir == member.root / "templates"
-
-
-def test_current_workspace_follows_the_tenant_scope():
-    with tenancy.scope({"id": "member-id", "username": "member"}):
-        assert workspace.current().root.name == "member-id"
-    assert workspace.current().root == config.DATA_DIR
+    for owner in [tenancy.LEGACY_ID, "member-id"]:
+        with tenancy.scope({"id": owner}):
+            root = config.DATA_DIR if owner == tenancy.LEGACY_ID else config.DATA_DIR / "users" / owner
+            assert config.workspace_dir() == root
+            assert config.profile_dir() == root / "profile"
+            assert config.jobs_dir() == root / "jobs"
+            assert config.user_path(config.DATA_DIR / "templates" / "cv.docx", "templates") == root / "templates" / "cv.docx"

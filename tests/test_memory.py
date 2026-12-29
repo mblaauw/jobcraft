@@ -5,8 +5,6 @@ from __future__ import annotations
 import threading
 import time
 
-from test_jobs_page import client  # noqa: F401
-
 from app import memory, ranking, tasks
 
 
@@ -131,7 +129,7 @@ def test_rerank_routes_without_a_second_walk(monkeypatch):
     assert ranking.store.meta_get("queue_depth_digest") == "digest"
 
 
-def test_a_page_hands_its_memory_back_but_polls_and_files_do_not(client, monkeypatch):  # noqa: F811
+def test_a_page_hands_its_memory_back_but_polls_and_files_do_not(client, monkeypatch):
     trimmed = []
     monkeypatch.setattr(memory, "release", lambda: trimmed.append(1))
 

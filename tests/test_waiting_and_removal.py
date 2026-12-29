@@ -6,17 +6,17 @@ import json
 from datetime import UTC, datetime
 
 from bs4 import BeautifulSoup
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 from test_studio import CV, _no_pdf, _plan
 
 from app import config, document_pipeline, store, tenancy
 
 
-def _page(client, url):  # noqa: F811
+def _page(client, url):
     return BeautifulSoup(client.get(url).text, "html.parser")
 
 
-def test_removing_a_version_deletes_its_files_and_keeps_the_others(client, monkeypatch):  # noqa: F811
+def test_removing_a_version_deletes_its_files_and_keeps_the_others(client, monkeypatch):
     _no_pdf(monkeypatch)
     job_id = add_job()
     _plan(job_id)
@@ -39,7 +39,7 @@ def test_removing_a_version_deletes_its_files_and_keeps_the_others(client, monke
     assert "Die versie is verwijderd" in client.get(answer.headers["location"]).text
 
 
-def test_an_old_document_can_be_removed_from_the_job_page(client):  # noqa: F811
+def test_an_old_document_can_be_removed_from_the_job_page(client):
     job_id = add_job()
     document_id = store.add_document(job_id, "motivatie", 1, "jobs/x/motivatie-v1.docx", None, "{}")
     page = _page(client, f"/jobs/{job_id}")
@@ -49,7 +49,7 @@ def test_an_old_document_can_be_removed_from_the_job_page(client):  # noqa: F811
     assert store.list_documents(job_id) == []
 
 
-def test_nobody_removes_a_document_of_another_account(client):  # noqa: F811
+def test_nobody_removes_a_document_of_another_account(client):
     job_id = add_job()
     with tenancy.scope({"id": "someone-else"}):
         other = store.add_document(job_id, "resume", 1, "jobs/x/resume-v1.docx", None, "{}")
@@ -59,7 +59,7 @@ def test_nobody_removes_a_document_of_another_account(client):  # noqa: F811
         assert store.get_document(other)
 
 
-def test_the_apply_button_says_what_happens_next(client, monkeypatch):  # noqa: F811
+def test_the_apply_button_says_what_happens_next(client, monkeypatch):
     from types import SimpleNamespace
 
     from app import profile, runtime
@@ -84,14 +84,14 @@ def test_the_apply_button_says_what_happens_next(client, monkeypatch):  # noqa: 
     assert made.select_one("#detail-apply").get_text(strip=True) == "Open je sollicitatie"
 
 
-def test_a_silent_task_stops_showing_as_running(client):  # noqa: F811
+def test_a_silent_task_stops_showing_as_running(client):
     job_id = add_job()
     old = "2020-01-01T00:00:00+00:00"
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "running", "kind": "both", "updated_at": old}))
     assert not _page(client, f"/jobs/{job_id}").select_one(".job-documents .wait")
 
 
-def test_the_studio_progress_shows_how_long_it_runs(client):  # noqa: F811
+def test_the_studio_progress_shows_how_long_it_runs(client):
     from app import profile
 
     profile.write_profile("# Profiel\n\n## Werkervaring\nAdviseur\n", "test")
@@ -101,7 +101,7 @@ def test_the_studio_progress_shows_how_long_it_runs(client):  # noqa: F811
     assert _page(client, f"/jobs/{job_id}/sollicitatie").select_one(f'[data-elapsed="{now}"]')
 
 
-def test_the_studio_progress_names_the_current_step_for_a_screen_reader(client):  # noqa: F811
+def test_the_studio_progress_names_the_current_step_for_a_screen_reader(client):
     from app import profile
 
     profile.write_profile("# Profiel\n\n## Werkervaring\nAdviseur\n", "test")

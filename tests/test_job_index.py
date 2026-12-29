@@ -2,37 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-
-import numpy as np
-import pytest
-
-from app import config, job_index, profile, ranking, store, taste
+from app import job_index, profile, ranking, store, taste
 
 GREEN = "Hovenier groenvoorziening snoeien tuinen plantsoenen bomen beplanting"
 DATA = "Data analist SQL dashboards Python rapportages datamodellen Power BI"
 
-
-def fake_embed(texts, *, catalogue=False):
-    """Words hashed into a small space: similar texts get similar vectors."""
-    vectors = np.zeros((len(texts), 64), dtype=np.float32)
-    for row, text in enumerate(texts):
-        for word in text.lower().split():
-            vectors[row, int(hashlib.md5(word.strip(".,").encode()).hexdigest(), 16) % 64] += 1
-    return vectors / (np.linalg.norm(vectors, axis=1, keepdims=True) + 1e-9)
-
-
-@pytest.fixture()
-def world(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "app.db")
-    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path / "runtime")
-    store.init_db()
-    monkeypatch.setattr(job_index, "model_available", lambda: True)
-    monkeypatch.setattr(job_index, "embed", fake_embed)
-    job_index._cache.clear()
-    yield
-    job_index._cache.clear()
 
 
 def add(title, text, number):

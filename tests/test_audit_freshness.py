@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_job_verdict import VERDICT, _ai, _run
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 
 from app import job_verdict, matching, profile, ranking, runtime, store, systemone, tasks
 from app.scoring import digests
@@ -20,7 +20,7 @@ def keys(job):
 
 
 @pytest.mark.parametrize("field", ["hours", "company", "location", "title", "description"])
-def test_changed_job_invalidates_every_assessment_even_when_the_feed_hash_is_reused(client, field):  # noqa: F811
+def test_changed_job_invalidates_every_assessment_even_when_the_feed_hash_is_reused(client, field):
     job_id = add_job()
     job = dict(store.get_job(job_id))
     store.upsert_job({**job, field: "Nieuw"})
@@ -29,7 +29,7 @@ def test_changed_job_invalidates_every_assessment_even_when_the_feed_hash_is_reu
     assert all(a != b for a, b in zip(old, new, strict=True))
 
 
-def test_votes_never_invalidate_paid_keys_and_coordinates_only_affect_the_matcher(client):  # noqa: F811
+def test_votes_never_invalidate_paid_keys_and_coordinates_only_affect_the_matcher(client):
     job_id = add_job()
     job = dict(store.get_job(job_id))
     expected = keys(job)
@@ -41,7 +41,7 @@ def test_votes_never_invalidate_paid_keys_and_coordinates_only_affect_the_matche
     assert systemone.signals_key(job, "x" * 600) == systemone.signals_key(job, "x" * 600 + "unused")
 
 
-def test_stale_verdict_does_not_hide_pending_work_or_prevent_replacement(client, monkeypatch):  # noqa: F811
+def test_stale_verdict_does_not_hide_pending_work_or_prevent_replacement(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job(rank=5)  # a stale low rank must not block the worker after the page requested work
     store.update_job_match(job_id, 98, '{"why":"verouderde uitleg"}', "old")
@@ -57,7 +57,7 @@ def test_stale_verdict_does_not_hide_pending_work_or_prevent_replacement(client,
     assert not job_verdict.deeper(store.get_job(job_id))
 
 
-def test_explicit_deeper_request_can_replace_a_stale_verdict(client, monkeypatch):  # noqa: F811
+def test_explicit_deeper_request_can_replace_a_stale_verdict(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job()
     store.update_job_match(job_id, 99, "oud", "stale")
@@ -104,7 +104,7 @@ def test_rerank_preserves_a_current_rank_when_old_answers_stay_cached(monkeypatc
 
 
 @pytest.mark.parametrize("quick", [True, False])
-def test_known_hours_conflicts_do_not_use_a_fit_slot_or_a_verdict(client, monkeypatch, quick):  # noqa: F811
+def test_known_hours_conflicts_do_not_use_a_fit_slot_or_a_verdict(client, monkeypatch, quick):
     from test_shared_facts import FakeJev
 
     profile.write_preferences({"hard_filters": {"hours_min": 24, "hours_max": 32}})
@@ -130,7 +130,7 @@ def test_known_hours_conflicts_do_not_use_a_fit_slot_or_a_verdict(client, monkey
     assert {job["id"] for job in store.list_jobs_page(10, list_filters={"ruimer": True})} == {unavailable, possible}
 
 
-def test_stale_signals_do_not_feed_the_hard_filter_rules(client):  # noqa: F811
+def test_stale_signals_do_not_feed_the_hard_filter_rules(client):
     job = dict(store.get_job(add_job()))
     prefs = {"hard_filters": {"no_phone_main": True}}
     baseline = ranking.rank_for(job, prefs, {})[0]
@@ -140,7 +140,7 @@ def test_stale_signals_do_not_feed_the_hard_filter_rules(client):  # noqa: F811
     assert ranking.rank_for(current, prefs, {}, ranking.current_signals(current))[0] < baseline
 
 
-def test_grade_probability_is_separate_from_routing_confidence(client, monkeypatch):  # noqa: F811
+def test_grade_probability_is_separate_from_routing_confidence(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job()
     signals = systemone.signals_from_answers({"fit": {
@@ -155,7 +155,7 @@ def test_grade_probability_is_separate_from_routing_confidence(client, monkeypat
 
 
 @pytest.mark.parametrize("usage", [{"cost_usd": 0.5}, {"input_tokens": 20}])
-def test_matcher_rechecks_the_shared_budget_after_each_answer(client, monkeypatch, usage):  # noqa: F811
+def test_matcher_rechecks_the_shared_budget_after_each_answer(client, monkeypatch, usage):
     monkeypatch.setenv("MATCH_DAILY_BUDGET_USD", "0.5")
     monkeypatch.setenv("AI_DAILY_TOKEN_LIMIT", "20")
     monkeypatch.setattr(systemone, "enabled", lambda: False)
@@ -175,7 +175,7 @@ def test_matcher_rechecks_the_shared_budget_after_each_answer(client, monkeypatc
 
 
 @pytest.mark.parametrize("batch", [False, True])
-def test_quick_assessment_stops_between_facts_and_personal_fit(client, monkeypatch, batch):  # noqa: F811
+def test_quick_assessment_stops_between_facts_and_personal_fit(client, monkeypatch, batch):
     job_id = add_job()
     monkeypatch.setenv("MATCH_DAILY_BUDGET_USD", "0.05")
     monkeypatch.setattr(systemone, "enabled", lambda: True)
@@ -191,7 +191,7 @@ def test_quick_assessment_stops_between_facts_and_personal_fit(client, monkeypat
     assert store.get_job_facts(job_id) and store.get_job(job_id)["typed_signals"] is None
 
 
-def test_provider_failure_has_a_safe_queue_result(client, monkeypatch):  # noqa: F811
+def test_provider_failure_has_a_safe_queue_result(client, monkeypatch):
     _ai(monkeypatch, "private provider output")
     job_id = add_job()
     assert job_verdict.deeper(store.get_job(job_id))
@@ -201,7 +201,7 @@ def test_provider_failure_has_a_safe_queue_result(client, monkeypatch):  # noqa:
     assert job_verdict.state(store.get_job(job_id))["failed"]
 
 
-def test_quick_provider_failures_are_counted(client, monkeypatch):  # noqa: F811
+def test_quick_provider_failures_are_counted(client, monkeypatch):
     add_job()
     monkeypatch.setattr(ranking, "rerank_all", lambda *args, **kwargs: None)
 

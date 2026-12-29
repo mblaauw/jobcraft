@@ -89,8 +89,11 @@ the worker rebuilds the public index when a local model is available. The old
 index and old vacancy reading files are ignored. They can still contain material
 derived from earlier imports, so include them in your local privacy review.
 
-`store/` groups persistence by tables. Connection contexts commit/rollback **and
-close**; each enables foreign keys, WAL and a 5000 ms busy timeout. Migration 6
+`store/` groups persistence by tables. Each context commits or rolls back its own
+transaction. A request can reuse a connection between completed transactions.
+Nested queries use separate handles. The request closes its idle connection on exit.
+Outside a request each context closes its connection. SQLite uses foreign keys,
+WAL and a 5000 ms busy timeout. Migration 6
 backs up through the existing upgrade path, refuses orphan/cross-owner references
 before rebuilding child tables, and never fabricates parents or deletes orphans.
 An integrity failure needs owner investigation; no production migration was part
@@ -314,7 +317,39 @@ For a path-prefixed reverse proxy, adapt `deploy/nginx.conf.example` and
 `deploy/compose.vps.yml`. Set `VPS_HOST` (and optionally `VPS_DIR`,
 `PROXY_NETWORK`) rather than hardcoding host details.
 
+## Local AI demo
+
+Use invented profiles and vacancies only. Run these commands in separate terminals
+on the same machine. The stand-in binds to loopback and answers with sample text.
+The zero-dollar settings below apply only to this free local stand-in. Leave
+production limits intact. Stop each process with Ctrl+C.
+
+```sh
+uv run python scripts/dev_ai_stub.py --dir "$(mktemp -d)"
+```
+
+```sh
+demo=$(mktemp -d)
+# Set DEMO_PASSWORD in this shell before running the next command.
+APP_DATA_DIR="$demo/data" APP_RUNTIME_DIR="$demo/run" APP_SEED_DIR="$demo/seed" \
+  APP_USER=demo APP_PASSWORD="${DEMO_PASSWORD:?Set a unique demo password first}" SCAN_TIMES="" EMBED_MODEL=0 \
+  LLM_BASE_URL=http://127.0.0.1:8099/v1 LLM_API_KEY=stub LLM_MODEL=stub-model \
+  LLM_MAX_CALL_USD=0 LLM_MAX_CALL_TOKENS=32768 APP_SKIP_LLM=0 \
+  SYSTEMONE_URL=http://127.0.0.1:8099/v1/decisions RUNWARE_API_KEY=stub \
+  SYSTEMONE_API_KEY=stub SYSTEMONE_MAX_CALL_USD=0 SMTP_HOST="" \
+  uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
+```
+
+The stand-in covers the two AI endpoints. Employer research can still access
+public sites. Leave the employer and vacancy URL blank for a synthetic pasted
+vacancy. The Studio can show the generated CV and letter. Open **Voorbereiden**
+on the vacancy page to see interview questions and the profile comparison.
+
 ## Tests
+
+`scripts/check.sh` runs Ruff, checks every `app/static/*.js` file with Node and
+runs pytest. To time list, filter, dashboard and source requests on a temporary
+25,000-row catalogue, use `uv run python scripts/bench_catalogue.py --check`.
 
 ```sh
 scripts/check.sh
@@ -334,7 +369,7 @@ the working database are not part of the repository or its history.
 
 ```
 app/            FastAPI routes, auth/tenancy, matching, documents, storage
-prompts/        consolidation prompt
+prompts/        task prompts for profiles, matching, coaching, documents and insights
 .opencode/      project skills (document, vacancy, source and UI standards)
 seeds/          source catalogue template
 scripts/        deploy, key loading and matching-quality tools

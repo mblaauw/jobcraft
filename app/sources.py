@@ -50,10 +50,6 @@ from .adapters.wordpress import normalize_wp_item  # noqa: F401
 from .source_http import STOPPING, PoliteClient
 from .util import now_iso
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-)
 SEED_FILE = config.BASE_DIR / "seeds" / "sources.yaml"
 DATA_FILE = config.DATA_DIR / "sources.yaml"
 

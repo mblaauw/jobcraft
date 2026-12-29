@@ -32,12 +32,12 @@
     {% if job.blurb %}<p class="small muted">{{ job.blurb.split() | join(' ') | truncate(260) }}</p>{% endif %}
     <form method="post" action="/vandaag/oordeel/{{ job['id'] }}" class="judge-actions" data-pending-form>
       {{ csrf_input(request) }}
-      <button class="button primary" type="submit" name="answer" value="ja">{{ ui.icon('thumbs-up') }}Ja</button>
-      <button class="button" type="submit" name="answer" value="nee">{{ ui.icon('thumbs-down') }}Nee</button>
+      <button class="button" type="submit" name="answer" value="ja">{{ ui.icon('thumbs-up') }}Interessant</button>
+      <button class="button" type="submit" name="answer" value="nee">{{ ui.icon('thumbs-down') }}Minder passend</button>
       <button class="button quiet" type="submit" name="answer" value="twijfel">Weet ik niet</button>
     </form>
   </article>
-  <p class="small subtle">Met ‘Ja’ of ‘Nee’ help je vergelijkbare vacatures hoger of lager te zetten. Je kunt deze ronde overslaan.</p>
+  <p class="small subtle">Met ‘Interessant’ of ‘Minder passend’ help je vergelijkbare vacatures hoger of lager te zetten. Je kunt deze ronde overslaan.</p>
   {% else %}
   <p class="panel judge-done small">{{ ui.icon('circle-check') }}<span>Klaar voor vandaag. Als er nieuwe vacatures zijn, kun je morgen weer verder.</span></p>
   {% endif %}

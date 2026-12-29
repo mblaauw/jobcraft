@@ -9,7 +9,7 @@ import zipfile
 import pytest
 from docx import Document
 from test_cv import READ
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 from test_studio import CV, GOOD, JOB, LETTER, PROFILE, _manager, _plan
 
 from app import (
@@ -45,7 +45,7 @@ def test_private_contacts_never_reach_files_or_prompts(heading, monkeypatch):
             assert b"@example.invalid" not in doc.read("word/document.xml")
 
 
-def test_contact_suggestions_wait_for_confirmation_and_name_is_redacted(client):  # noqa: F811
+def test_contact_suggestions_wait_for_confirmation_and_name_is_redacted(client):
     doc = Document()
     for line in ["Noor Testpersoon", "test@example.invalid", "Werkervaring", "Adviseur bij Testbedrijf. " * 7]:
         doc.add_paragraph(line)
@@ -60,7 +60,7 @@ def test_contact_suggestions_wait_for_confirmation_and_name_is_redacted(client):
     assert "SECRET" not in cv_ai.source_text("tekst", "Adviseur met ervaring. " * 8 + "\n## Privé\nSECRET")
 
 
-def test_account_update_then_language_edit_preserves_new_experience(client):  # noqa: F811
+def test_account_update_then_language_edit_preserves_new_experience(client):
     cv_model.save(cv_model.from_read(READ), "initial")
     client.post("/start/cv/confirm", data={"terug": "account", "section_experience": "Nieuw werk als gids"})
     assert cv_model.load()["roles"][0]["title"] == "Nieuw werk als gids"
@@ -72,7 +72,7 @@ def test_account_update_then_language_edit_preserves_new_experience(client):  # 
     assert "Voorbeeldbedrijf" in profile.read_profile() and "Nieuw werk als gids" not in profile.read_profile()
 
 
-def test_stale_pending_import_cannot_write_after_edit(client):  # noqa: F811
+def test_stale_pending_import_cannot_write_after_edit(client):
     store.meta_set(cv_ai.DRAFT_KEY, json.dumps({"base": cv_model.profile_digest(), "data": cv_model.from_read(READ)}))
     profile.merge_sections({"Werkervaring": "Recente baan"})
     client.post("/profile/cv/omzetting", data={"wat": "overnemen"})
@@ -185,7 +185,7 @@ def test_stale_snapshot_merges_only_its_changes_and_refuses_same_section_conflic
     assert cv_model.load()["languages"] == ["Duits"]
 
 
-def test_stale_form_and_cancelled_preview_cannot_publish(client):  # noqa: F811
+def test_stale_form_and_cancelled_preview_cannot_publish(client):
     from bs4 import BeautifulSoup
 
     from app import cv_uploads
@@ -277,7 +277,7 @@ def test_private_word_template_is_rejected_even_if_prepared_before_the_guard(mon
     assert not store.list_documents(job["id"])
 
 
-def test_download_reviews_the_actual_old_header_after_an_edit(client, monkeypatch):  # noqa: F811
+def test_download_reviews_the_actual_old_header_after_an_edit(client, monkeypatch):
     from test_flexible_cv import cv_bytes, install
 
     monkeypatch.setattr(docs, "convert_pdf", lambda path: None)
@@ -298,7 +298,7 @@ def test_download_reviews_the_actual_old_header_after_an_edit(client, monkeypatc
     assert b"first@example.invalid" in xml and b"Synthetic Person" not in xml
 
 
-def test_stale_review_and_story_forms_are_bound_to_what_was_shown(client):  # noqa: F811
+def test_stale_review_and_story_forms_are_bound_to_what_was_shown(client):
     from bs4 import BeautifulSoup
 
     initial = {"data": cv_model.from_read(READ), "base": cv_model.profile_digest()}
@@ -340,7 +340,7 @@ def test_parallel_same_section_edits_preserve_the_first_winner():
     assert [result for result in results if result] == cv_model.load()["languages"]
 
 
-def test_import_interrupted_by_edit_cannot_appear_successful(client, monkeypatch):  # noqa: F811
+def test_import_interrupted_by_edit_cannot_appear_successful(client, monkeypatch):
     from app import tasks, tenancy
 
     store.meta_set(cv_ai.TEXT_KEY, json.dumps({"text": "old", "base": cv_model.profile_digest()}))

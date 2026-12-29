@@ -7,11 +7,12 @@ import os
 import secrets
 import threading
 import uuid
-from contextlib import closing, suppress
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .. import config, store
+from ..config import env
 from .constants import (
     AUTH_SCHEMA,
     BOOTSTRAP_ACCOUNTS,
@@ -23,7 +24,6 @@ from .constants import (
     ROLE_USER,
     log,
 )
-from .sessions import _cookie_secure
 from .timestamps import _iso
 from .users import _get_user_by_id, _get_user_by_username, _insert_user
 
@@ -32,7 +32,7 @@ _bootstrap_credentials_lock = threading.Lock()
 
 def _test_account_wanted() -> bool:
     """Production gets no automatic member account; existing ones are left alone."""
-    return os.environ.get("BOOTSTRAP_TEST_USER") == "1"
+    return env("BOOTSTRAP_TEST_USER") == "1"
 
 
 def bootstrap_accounts_file() -> Path:
@@ -71,7 +71,7 @@ def _write_bootstrap_accounts(accounts: dict) -> None:
 
 
 def _ensure_schema() -> None:
-    with closing(store.connect()) as con, con:
+    with store.connect() as con:
         con.executescript(AUTH_SCHEMA)
         con.execute(
             "DELETE FROM auth_sessions WHERE expires_at <= ?",
@@ -86,7 +86,7 @@ def _legacy_password(accounts: dict, username: str) -> str:
     chosen = getattr(config, "APP_PASSWORD", "") or ""
     if chosen:
         return chosen
-    if not _cookie_secure():
+    if not config.cookie_secure():
         return DEFAULT_PASSWORD
     password = secrets.token_urlsafe(18)
     accounts[username] = {"id": LEGACY_USER_ID, "role": ROLE_USER, "password": password}
@@ -125,7 +125,7 @@ def init_auth() -> None:
     elif legacy["username"] != legacy_username:
         # APP_USER moved: keep the login working without touching the password or role.
         if _get_user_by_username(legacy_username) is None:
-            with closing(store.connect()) as con, con:
+            with store.connect() as con:
                 con.execute(
                     "UPDATE users SET username=? WHERE id=?", (legacy_username, LEGACY_USER_ID)
                 )

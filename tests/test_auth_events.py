@@ -7,11 +7,10 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
-from test_auth import _db, csrf_of, env, login, make_env, user_id  # noqa: F401
-from test_jobs_page import client  # noqa: F401
 
 from app import config, main, store
 from app.auth import activity
+from tests.auth_helpers import _db, csrf_of, login, user_id
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15"
 
@@ -22,7 +21,7 @@ def events(context, **where):
         return [dict(row) for row in con.execute(f"SELECT * FROM auth_events WHERE {clauses} ORDER BY id", tuple(where.values()))]
 
 
-def test_a_sign_in_a_failure_and_a_sign_out_are_recorded_with_address_and_browser(env):  # noqa: F811
+def test_a_sign_in_a_failure_and_a_sign_out_are_recorded_with_address_and_browser(env):
     env.client.headers["user-agent"] = UA
     assert login(env.client, "owner", "fout").status_code == 401
     assert login(env.client, "nobody", "fout").status_code == 401
@@ -38,7 +37,7 @@ def test_a_sign_in_a_failure_and_a_sign_out_are_recorded_with_address_and_browse
     assert rows[3]["user_id"] == user_id(env, "owner")
 
 
-def test_admin_actions_name_the_administrator(env):  # noqa: F811
+def test_admin_actions_name_the_administrator(env):
     login(env.client, "admin", env.password("admin"))
     target = user_id(env, "test-user")
     page = env.client.get("/users").text
@@ -50,7 +49,7 @@ def test_admin_actions_name_the_administrator(env):  # noqa: F811
     assert {row["actor_id"] for row in rows} == {user_id(env, "admin")}
 
 
-def test_the_users_page_shows_where_each_account_last_signed_in(env):  # noqa: F811
+def test_the_users_page_shows_where_each_account_last_signed_in(env):
     env.client.headers["user-agent"] = UA
     login(env.client, "owner", "fout")
     login(env.client, "owner", "test-password")
@@ -62,7 +61,7 @@ def test_the_users_page_shows_where_each_account_last_signed_in(env):  # noqa: F
     assert 'href="/users/activiteit"' in html
 
 
-def test_the_activity_page_lists_events_and_groups_guessers_for_administrators_only(env):  # noqa: F811
+def test_the_activity_page_lists_events_and_groups_guessers_for_administrators_only(env):
     for name in ("owner", "nobody", "someone", "else"):
         login(env.client, name, "fout")
     login(env.client, "owner", "test-password")
@@ -80,7 +79,7 @@ def test_the_activity_page_lists_events_and_groups_guessers_for_administrators_o
     assert "nobody" not in one_account and "Ingelogd" in one_account
 
 
-def test_old_events_are_pruned_and_a_deleted_account_leaves_none(env, monkeypatch):  # noqa: F811
+def test_old_events_are_pruned_and_a_deleted_account_leaves_none(env, monkeypatch):
     login(env.client, "owner", "test-password")
     old = (datetime.now(UTC) - timedelta(days=100)).isoformat()
     with _db(env) as con:
@@ -113,7 +112,7 @@ def _bootstrap_password(username: str) -> str:
     return accounts[username]["password"]
 
 
-def test_the_system_page_counts_sign_ins_and_the_account_page_tells_people(client):  # noqa: F811
+def test_the_system_page_counts_sign_ins_and_the_account_page_tells_people(client):
     assert "90 dagen het moment, je adres en je browser" in client.get("/account").text
     failed = TestClient(main.app)
     token = csrf_of(failed.get("/login").text)
@@ -123,7 +122,7 @@ def test_the_system_page_counts_sign_ins_and_the_account_page_tells_people(clien
     assert "<dt>Keer ingelogd</dt><dd>2</dd>" in home and "<dt>Mislukte pogingen</dt><dd>1</dd>" in home
 
 
-def test_events_are_in_the_export_and_gone_with_the_account(client):  # noqa: F811
+def test_events_are_in_the_export_and_gone_with_the_account(client):
     password = _bootstrap_password("test-user")
     member = _full_app_client("test-user", password)
     page = member.get("/account").text
@@ -144,7 +143,7 @@ def test_events_are_in_the_export_and_gone_with_the_account(client):  # noqa: F8
     assert not workspace.exists()
 
 
-def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, monkeypatch):  # noqa: F811
+def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, monkeypatch):
     from app.auth import routes as auth_routes
 
     admin = env.other_client()
@@ -159,7 +158,7 @@ def test_an_inactive_account_and_a_rate_limited_attempt_are_failures_too(env, mo
     assert last["username"] == "owner" and last["user_id"] is None  # refused before the lookup
 
 
-def test_the_prune_runs_once_a_day_per_process(env, monkeypatch):  # noqa: F811
+def test_the_prune_runs_once_a_day_per_process(env, monkeypatch):
     from app import scheduler
 
     monkeypatch.setattr(scheduler, "_last_prune_day", None)
@@ -167,7 +166,7 @@ def test_the_prune_runs_once_a_day_per_process(env, monkeypatch):  # noqa: F811
     assert scheduler.run_prune_due() is False
 
 
-def test_the_daily_prune_drops_sessions_that_ended_a_week_ago(env, monkeypatch):  # noqa: F811
+def test_the_daily_prune_drops_sessions_that_ended_a_week_ago(env, monkeypatch):
     from app import scheduler, store
 
     env.client.get("/login")  # an anonymous visitor gets a session row
@@ -183,7 +182,7 @@ def test_the_daily_prune_drops_sessions_that_ended_a_week_ago(env, monkeypatch):
         assert con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == before
 
 
-def test_an_ended_anonymous_session_goes_when_the_next_visitor_arrives(client):  # noqa: F811
+def test_an_ended_anonymous_session_goes_when_the_next_visitor_arrives(client):
     from app.auth import sessions
 
     with store.connect() as con:

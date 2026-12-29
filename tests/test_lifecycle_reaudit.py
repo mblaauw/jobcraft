@@ -9,16 +9,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from test_auth import csrf_of
 from test_auth_events import _bootstrap_password, _full_app_client
-from test_jobs_page import client  # noqa: F401
 
 from app import account_data, auth, config, runtime, store, tasks, tenancy
 from app.auth import security
+from tests.auth_helpers import csrf_of
 
 
 @pytest.fixture
-def member(client):  # noqa: F811
+def member(client):
     password = _bootstrap_password("test-user")
     browser = _full_app_client("test-user", password)
     token = csrf_of(browser.get("/account").text)
@@ -143,7 +142,7 @@ def test_request_cannot_recreate_an_account_erased_after_cookie_resolution(membe
     assert not (config.DATA_DIR / "users" / owner).exists()
 
 
-def test_self_removal_does_not_remove_the_last_admin(client):  # noqa: F811
+def test_self_removal_does_not_remove_the_last_admin(client):
     password = _bootstrap_password("admin")
     browser = _full_app_client("admin", password)
     token = csrf_of(browser.get("/account").text)
@@ -192,10 +191,10 @@ def test_restart_repairs_abandoned_work_only_for_the_exact_owner_job_and_kind(mo
 
 def test_login_cannot_recreate_a_deleted_users_session_or_activity(member, monkeypatch):
     from fastapi.testclient import TestClient
-    from test_auth import login
 
     from app import main
     from app.auth import routes
+    from tests.auth_helpers import login
 
     browser, owner, form = member
     verify = routes.verify_password

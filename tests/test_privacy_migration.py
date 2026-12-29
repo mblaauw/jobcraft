@@ -16,7 +16,6 @@ from docx import Document
 from app import account_data, config, feedback, runtime, runtime_lock, store
 from deploy import backup, privacy
 from tests.factories import add_job
-from tests.test_audit_recovery import two_accounts  # noqa: F401
 
 SECRET = "private content unique to this synthetic test"
 
@@ -36,7 +35,7 @@ def _restore(archive, directory):
 
 
 @pytest.fixture
-def historical(two_accounts):  # noqa: F811
+def historical(two_accounts):
     data = two_accounts
     for name in (
         "vacancy-readings/" + "a" * 64 + ".json", "index/vacancies.npz", "index/vacancies.tmp.npz",

@@ -1,8 +1,6 @@
 # Jobcraft handoff — Phase 5 remainder, Phases 6–7
 
-Recorded 2026-10-24. Historical handoff; superseded by the repository-root
-`plan.md`, which is the single active delivery checkpoint. The status and
-publication instructions below describe the earlier session, not current policy.
+**Archived.** Historical handoff from 24 October 2026. The [delivery history](../../plan.md) records the later phases. The branch and publication instructions below applied to the original session only.
 
 ## Current state
 

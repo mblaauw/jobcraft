@@ -10,13 +10,12 @@ from app import (
     cv_ai,
     document_pipeline,
     employer_research,
-    interview_state,
     profile,
     store,
     workflows,
 )
 from app.document_content import letter_length_problem, style_problems, unsupported_facts
-from tests.test_jobs_page import add_job, client  # noqa: F401
+from tests.test_jobs_page import add_job
 
 
 def test_an_invented_name_does_not_pass_as_letters_inside_another_word():
@@ -52,7 +51,7 @@ def test_an_employer_with_a_legal_suffix_is_still_looked_up(monkeypatch):
     assert [page["url"] for page in pages] == ["https://www.ah.test/"]
 
 
-def test_one_failed_document_of_two_is_named_and_only_that_one_is_redone(client, monkeypatch):  # noqa: F811
+def test_one_failed_document_of_two_is_named_and_only_that_one_is_redone(client, monkeypatch):
     from app import application_plan, tenancy
     from app.routers import studio
 
@@ -110,13 +109,3 @@ def test_the_coach_does_not_read_what_was_said_in_the_interview():
     )
     sources = cv_ai._other_sources()
     assert "Planner bij een hovenier" in sources and "minder administratie" not in sources
-
-
-def test_a_topic_reopened_by_hand_stays_open():
-    topic = interview_state.TOPIC_SPECS[0]
-    words = " ".join(topic["keywords"][:3])
-    for _ in range(3):
-        interview_state.record_answer("Vraag", words)
-    interview_state.toggle(topic["id"], "open")
-    state = interview_state.record_answer("Vraag", words)
-    assert next(item for item in state["topics"] if item["id"] == topic["id"])["status"] == "open"

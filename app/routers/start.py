@@ -32,6 +32,7 @@ from ..scoring import reasons
 from ..util import now_iso
 from ..web import templates
 from ..workspace_edits import editing
+from . import preference_forms
 from .profile import _assess_soon
 
 log = logging.getLogger("jobcraft")
@@ -221,8 +222,13 @@ def start_choices(request: Request):
 async def start_count(request: Request):
     form = await request.form()
     preferences = profile.read_preferences()
-    onboarding.apply_choices(preferences, form)
-    home = onboarding.home_from_form(form)
+    preference_forms.apply_choices(preferences, form)
+    if "original_home" in form:
+        home, error = preference_forms.profile_home(form, preferences["home"])
+        if error:
+            home = None
+    else:
+        home = onboarding.home_from_form(form)
     if home:
         preferences["home"] = home
     count = await run_in_threadpool(onboarding.catalogue_count, preferences)
@@ -234,7 +240,7 @@ async def start_choices_save(request: Request):
     form = await request.form()
     with editing():
         preferences = profile.read_preferences()
-        roles, tracks_changed = onboarding.apply_choices(preferences, form)
+        roles, tracks_changed = preference_forms.apply_choices(preferences, form)
         if home := onboarding.home_from_form(form):
             preferences["home"] = home
         profile.write_preferences(preferences)

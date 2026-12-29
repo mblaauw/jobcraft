@@ -9,8 +9,8 @@
   <meta name="theme-color" content="#133a2d">
   <title>{% block title %}Jobcraft{% endblock %}</title>
   <link rel="preload" href="/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  <link rel="icon" href="/static/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
   {% block styles %}{% endblock %}
 </head>
 {% set user = request.state.user if request.state is defined and request.state.user else None %}
@@ -32,7 +32,7 @@
 {% macro work_strip() -%}
 <div class="work-strip" data-work-strip{% if work.running %} data-work-running{% endif %} aria-live="polite">
   {%- for item in work.running %}<a class="work-item is-running" href="{{ item.href }}"><span class="work-dot" aria-hidden="true"></span><span><strong>{{ item.what }}</strong> {{ item.verb }}<span class="work-for">{{ item.title }}</span></span></a>{% endfor -%}
-  {%- for item in work.done %}<a class="work-item is-done" href="{{ item.href }}">{{ ui.icon('circle-check') }}<span><strong>{{ item.what }}</strong> {{ item.verb }}<span class="work-for">{{ item.title }}</span></span></a>{% endfor -%}
+  {%- for item in work.done %}<a class="work-item {{ 'is-failed' if item.failed else 'is-done' }}" href="{{ item.href }}">{{ ui.icon('triangle-alert' if item.failed else 'circle-check') }}<span><strong>{{ item.what }}</strong> {{ item.verb }}<span class="work-for">{{ item.title }}</span></span></a>{% endfor -%}
 </div>
 {%- endmacro %}
 {# The deepest item that contains this page: /admin/ai is AI, not also Overzicht. #}
@@ -117,7 +117,7 @@
     {% endif %}
   </nav>
   {% endif %}
-  <script src="/static/ui.js" defer></script>
+  <script src="/static/ui.js?v={{ asset_version }}" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

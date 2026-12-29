@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from test_jobs_page import add_job, client, soup  # noqa: F401
+from test_jobs_page import add_job, soup
 
 from app import applications, store, today
 from app.util import now_local
@@ -15,7 +15,7 @@ def update(browser, job, status, **changes):
     assert response.status_code == 303
 
 
-def test_rejection_does_not_erase_a_talk_and_offer_is_not_a_current_interview(client):  # noqa: F811
+def test_rejection_does_not_erase_a_talk_and_offer_is_not_a_current_interview(client):
     jobs = [add_job(f"Functie {n}") for n in range(5)]
     for job in jobs:
         update(client, job, "applied")
@@ -31,7 +31,7 @@ def test_rejection_does_not_erase_a_talk_and_offer_is_not_a_current_interview(cl
     assert "60%" in client.get("/sollicitaties").text
 
 
-def test_saved_deadlines_come_before_training_even_with_five_interviews(client):  # noqa: F811
+def test_saved_deadlines_come_before_training_even_with_five_interviews(client):
     for i in range(5):
         update(client, add_job(f"Gesprek {i}"), "interview")
     update(client, add_job("Voorstel"), "offer")
@@ -48,7 +48,7 @@ def test_saved_deadlines_come_before_training_even_with_five_interviews(client):
     assert "Vijf voor vandaag" not in page.get_text()
 
 
-def test_dated_offers_interviews_and_applied_cards_precede_undated_practice(client):  # noqa: F811
+def test_dated_offers_interviews_and_applied_cards_precede_undated_practice(client):
     for i in range(5):
         update(client, add_job(f"Gesprek {i}"), "interview")
     now = now_local().date()
@@ -66,7 +66,7 @@ def test_dated_offers_interviews_and_applied_cards_precede_undated_practice(clie
     assert tasks[3]["tag"] == "Gesprek"
 
 
-def test_board_links_land_on_visible_sections_and_controls_have_spoken_states(client):  # noqa: F811
+def test_board_links_land_on_visible_sections_and_controls_have_spoken_states(client):
     job = add_job("Onderzoeker")
     update(client, job, "rejected", note="Navraag doen")
     store.add_document(job, "resume", 1, "test.docx", None, "{}")
@@ -81,7 +81,7 @@ def test_board_links_land_on_visible_sections_and_controls_have_spoken_states(cl
     assert "CV klaar" in states and "Brief ontbreekt" in states
 
 
-def test_daily_feedback_does_not_claim_to_hide_a_vacancy(client):  # noqa: F811
+def test_daily_feedback_does_not_claim_to_hide_a_vacancy(client):
     add_job("Planner")
     add_job("Adviseur")
     page = soup(client.get("/"))
@@ -94,7 +94,7 @@ def test_daily_feedback_does_not_claim_to_hide_a_vacancy(client):  # noqa: F811
     assert row["vote"] == -1 and row["status"] == "new"
 
 
-def test_bookmarks_are_optional_until_the_person_chooses_to_apply(client):  # noqa: F811
+def test_bookmarks_are_optional_until_the_person_chooses_to_apply(client):
     job = add_job("Interessant")
     client.post(f"/jobs/{job}/status", data={"status": "saved"})
     assert not today.tasks(applications.board())
@@ -106,7 +106,7 @@ def test_bookmarks_are_optional_until_the_person_chooses_to_apply(client):  # no
     assert not today.tasks(applications.board())
 
 
-def test_terminal_outcomes_leave_no_open_task_or_reminder(client):  # noqa: F811
+def test_terminal_outcomes_leave_no_open_task_or_reminder(client):
     store.sync_sources([{"id": "test", "kind": "rss"}])
     deadline = now_local().date().isoformat()
     for stage, outcome in (("offer", "accepted"), ("offer", "declined"), ("applied", "withdrawn")):
@@ -128,7 +128,7 @@ def test_terminal_outcomes_leave_no_open_task_or_reminder(client):  # noqa: F811
     assert "Aanbod aangenomen" in page.select_one("#fase-rejected").get_text()
 
 
-def test_preparation_can_be_deferred_or_completed_only_for_its_stage(client):  # noqa: F811
+def test_preparation_can_be_deferred_or_completed_only_for_its_stage(client):
     job = add_job("Actief")
     update(client, job, "interview")
     update(client, job, "interview", reminder="tomorrow")
@@ -143,7 +143,7 @@ def test_preparation_can_be_deferred_or_completed_only_for_its_stage(client):  #
     assert today.tasks(applications.board())[0]["tag"] == "Aanbod"
 
 
-def test_finished_follow_up_stays_quiet_even_after_non_status_edits(client, monkeypatch):  # noqa: F811
+def test_finished_follow_up_stays_quiet_even_after_non_status_edits(client, monkeypatch):
     job = add_job("Gebeld")
     update(client, job, "applied")
     later = now_local() + timedelta(days=10)
@@ -155,14 +155,14 @@ def test_finished_follow_up_stays_quiet_even_after_non_status_edits(client, monk
     assert "Voorbeeldbericht" not in client.get("/sollicitaties").text
 
 
-def test_board_reads_milestones_even_without_application_metadata(client):  # noqa: F811
+def test_board_reads_milestones_even_without_application_metadata(client):
     job = add_job("Oud")
     for status in ("applied", "interview", "rejected"):
         store.update_job_status(job, status)
     assert applications.funnel(applications.board())["talks"] == 1
 
 
-def test_correcting_an_old_stage_does_not_count_as_a_new_application(client):  # noqa: F811
+def test_correcting_an_old_stage_does_not_count_as_a_new_application(client):
     job = add_job("Historie")
     update(client, job, "applied")
     with store.connect() as con:
@@ -175,7 +175,7 @@ def test_correcting_an_old_stage_does_not_count_as_a_new_application(client):  #
     assert today.week(applications.board())["sent_week"] == 0
 
 
-def test_existing_stage_without_details_can_still_be_completed(client):  # noqa: F811
+def test_existing_stage_without_details_can_still_be_completed(client):
     job = add_job("Bestaand")
     store.update_job_status(job, "interview")
     assert today.tasks(applications.board())

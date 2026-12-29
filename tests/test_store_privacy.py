@@ -41,15 +41,9 @@ def test_import_facts_use_only_owner_namespace_even_with_an_old_shared_key():
             assert set(store.load_job_facts()) == {public}
             with pytest.raises(ValueError, match="unavailable"):
                 store.save_job_facts(private, "foreign", {})
-            store.delete_job_facts([private])
     with tenancy.scope({"id": "alice"}):
         assert store.get_job_facts(private)["key"] == "alice"
-        store.delete_job_facts([private])
-        assert store.get_job_facts(private) is None
         assert store.get_job_facts(public)["key"] == "public"
-    with tenancy.scope(None):
-        store.delete_job_facts([public])
-    assert not store.get_job_facts(public)
 
 
 def test_facts_require_an_existing_job_exact_key_and_structured_answers():

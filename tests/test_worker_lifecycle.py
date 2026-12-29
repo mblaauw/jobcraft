@@ -8,7 +8,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import config, main, profile, runtime, store, tasks, tenancy
+from app import (
+    auth,
+    config,
+    docs,
+    llm,
+    main,
+    profile,
+    runtime,
+    scheduler,
+    sources,
+    store,
+    tasks,
+    tenancy,
+)
 
 A = {"id": "a", "username": "a", "display_name": "Account A", "role": "user"}
 B = {"id": "b", "username": "b", "display_name": "Account B", "role": "user"}
@@ -57,8 +70,8 @@ def test_owner_tasks_fail_closed_when_owner_cannot_be_resolved(monkeypatch, reso
 
 
 def test_task_owner_resolver_rejects_inactive_accounts(monkeypatch):
-    monkeypatch.setattr(main.auth, "_get_user_by_id", lambda owner: {**A, "active": False})
-    assert main._resolve_task_owner("a") is None
+    monkeypatch.setattr(auth, "_get_user_by_id", lambda owner: {**A, "active": False})
+    assert runtime._resolve_task_owner("a") is None
 
 
 def test_exclusive_data_dir_lock_is_not_unlinked_and_is_released(tmp_path):
@@ -179,31 +192,30 @@ def test_lifespan_initializes_client_before_workers_and_closes_it_last(monkeypat
         stop=lambda: events.append("client-stop"),
     )
     monkeypatch.setattr(config, "APP_SKIP_LLM", False)
-    monkeypatch.setattr(main.llm, "ServerManager", lambda: manager)
+    monkeypatch.setattr(llm, "ServerManager", lambda: manager)
     monkeypatch.setattr(runtime, "manager", None)
     monkeypatch.setenv("TASK_WORKERS", "3")
     for module, name in [
         (store, "init_db"),
-        (main.auth, "init_auth"),
+        (auth, "init_auth"),
         (profile, "ensure_dirs"),
-        (main.interview_state, "ensure_state"),
-        (main.docs, "ensure_templates"),
-        (main.sources, "ensure_sources_file"),
+        (docs, "ensure_templates"),
+        (sources, "ensure_sources_file"),
         (store, "recover_interrupted_work"),
     ]:
         monkeypatch.setattr(module, name, lambda: None)
     monkeypatch.setattr(store, "load_token_df", lambda: ({}, 0))
-    monkeypatch.setattr(main.sources, "load_sources", lambda: [])
+    monkeypatch.setattr(sources, "load_sources", lambda: [])
     monkeypatch.setattr(store, "sync_sources", lambda sources: None)
     monkeypatch.setattr(tasks, "recover_interrupted", lambda: events.append("recover"))
-    monkeypatch.setattr(main.scheduler, "start", lambda: events.append("scheduler-start"))
-    monkeypatch.setattr(main.scheduler, "stop", lambda: events.append("scheduler-stop"))
+    monkeypatch.setattr(scheduler, "start", lambda: events.append("scheduler-start"))
+    monkeypatch.setattr(scheduler, "stop", lambda: events.append("scheduler-stop"))
     monkeypatch.setattr(tasks, "stop_workers", lambda: events.append("workers-stop"))
 
     def start_workers(count, *, resolve_owner):
         assert count == 3
         assert runtime.manager.client is client
-        assert resolve_owner is main._resolve_task_owner
+        assert resolve_owner is runtime._resolve_task_owner
         events.append("workers-start")
 
     monkeypatch.setattr(tasks, "start_workers", start_workers)

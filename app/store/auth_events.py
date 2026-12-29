@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime, timedelta
 
+from ..config import env
 from .connection import connect, now
 
 KINDS = (
@@ -24,7 +24,7 @@ DEFAULT_RETENTION_DAYS = 90
 
 def retention_days() -> int:
     try:
-        return max(1, int(os.environ.get("AUTH_LOG_DAYS", DEFAULT_RETENTION_DAYS)))
+        return max(1, int(env("AUTH_LOG_DAYS")))
     except ValueError:
         return DEFAULT_RETENTION_DAYS
 

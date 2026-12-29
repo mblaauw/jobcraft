@@ -6,20 +6,20 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app import digest, notifications, store, workflows
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 
 
 def start_counting():
     store.meta_set("matches_seen_at", "2020-01-01T00:00:00+00:00")
 
 
-def test_first_round_only_sets_the_starting_point(client):  # noqa: F811
+def test_first_round_only_sets_the_starting_point(client):
     add_job("Oud", rank=90)
     assert notifications.refresh() == 0
     assert store.meta_get("matches_seen_at")
 
 
-def test_only_strong_reachable_unvoted_jobs_count(client):  # noqa: F811
+def test_only_strong_reachable_unvoted_jobs_count(client):
     start_counting()
     strong = add_job("Sterk", rank=90)
     add_job("Zwak", rank=40)
@@ -30,7 +30,7 @@ def test_only_strong_reachable_unvoted_jobs_count(client):  # noqa: F811
     assert [job["id"] for job in notifications.pending()] == [strong]
 
 
-def test_badge_banner_and_page_then_cleared_by_seeing(client):  # noqa: F811
+def test_badge_banner_and_page_then_cleared_by_seeing(client):
     start_counting()
     add_job("Sterk", rank=90)
     notifications.refresh()
@@ -47,7 +47,7 @@ def test_badge_banner_and_page_then_cleared_by_seeing(client):  # noqa: F811
     assert notifications.refresh() == 0
 
 
-def test_acting_elsewhere_removes_it_from_the_page(client):  # noqa: F811
+def test_acting_elsewhere_removes_it_from_the_page(client):
     start_counting()
     job_id = add_job("Sterk", rank=90)
     notifications.refresh()
@@ -56,7 +56,7 @@ def test_acting_elsewhere_removes_it_from_the_page(client):  # noqa: F811
 
 
 @pytest.fixture()
-def mail(client, monkeypatch):  # noqa: F811
+def mail(client, monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     monkeypatch.setenv("SMTP_FROM", "jobs@test")
     sent = []
@@ -110,7 +110,7 @@ def test_mail_failure_keeps_the_badge(mail, monkeypatch):
     assert not store.meta_get("match_alert_at")
 
 
-def test_finished_round_survives_a_notification_failure(client, monkeypatch):  # noqa: F811
+def test_finished_round_survives_a_notification_failure(client, monkeypatch):
     def broken():
         raise RuntimeError("boom")
 
@@ -120,7 +120,7 @@ def test_finished_round_survives_a_notification_failure(client, monkeypatch):  #
     assert store.meta_get("match_status") == "done"
 
 
-def test_accounts_see_only_their_own_count(client):  # noqa: F811
+def test_accounts_see_only_their_own_count(client):
     from app import auth, tenancy
 
     start_counting()
@@ -131,7 +131,7 @@ def test_accounts_see_only_their_own_count(client):  # noqa: F811
         assert notifications.badge_count() == 0
 
 
-def test_no_configured_model_is_not_reported_as_a_failure(client, monkeypatch):  # noqa: F811
+def test_no_configured_model_is_not_reported_as_a_failure(client, monkeypatch):
     from app import matching, ranking
 
     monkeypatch.setattr(matching, "current_digest", lambda *a: "test")
@@ -145,7 +145,7 @@ def test_no_configured_model_is_not_reported_as_a_failure(client, monkeypatch): 
     assert store.meta_get("match_status") == "done"
 
 
-def test_the_daily_mail_goes_to_exactly_one_address(client):  # noqa: F811
+def test_the_daily_mail_goes_to_exactly_one_address(client):
     answer = client.post("/account/dagmail", data={"email": "a@b.test, c@d.test", "enabled": "1"}, follow_redirects=False)
     assert answer.headers["location"] == "/account?dagmail=fout"
     assert not store.meta_get("digest_email") and store.meta_get("digest_enabled") != "1"

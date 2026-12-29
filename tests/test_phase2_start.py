@@ -6,10 +6,10 @@ import json
 import pytest
 from docx import Document
 
-from app import cv_text, onboarding, profile, ranking, runtime, store, tenancy
+from app import cv_text, onboarding, profile, runtime, store, tenancy
 from app.routers import start as start_routes
 from app.scoring import digests, wishes
-from tests.test_jobs_page import client, soup  # noqa: F401
+from tests.test_jobs_page import soup
 
 CV = """Sam de Vries
 Lindelaan 12
@@ -90,14 +90,6 @@ def _add_jobs(count=14):
         )
 
 
-@pytest.fixture()
-def flow(client, monkeypatch):  # noqa: F811
-    """The jobs-page fixture replaces ranking pieces; this flow needs the real rerank."""
-    monkeypatch.setattr(ranking, "rerank_all", lambda *args, **kwargs: 0)
-    monkeypatch.setattr(start_routes.feedback, "rebuild", lambda: None)
-    return client
-
-
 @pytest.mark.parametrize("build,name", [(_pdf, "cv.pdf"), (_docx, "cv.docx")])
 def test_both_formats_give_the_same_reading(build, name):
     found = cv_text.read_cv(cv_text.extract_text(build(CV), name), "Sam de Vries")
@@ -153,7 +145,7 @@ def test_adding_the_wishes_field_keeps_existing_verdicts_valid():
     assert digests.profile_hash(stored) == digests.profile_hash(without)
 
 
-def test_consolidation_draft_keeps_wishes(client):  # noqa: F811
+def test_consolidation_draft_keeps_wishes(client):
     with store.connect() as con:
         owner = con.execute("SELECT id FROM users WHERE username='test'").fetchone()["id"]
     with tenancy.scope({"id": owner}):
@@ -185,13 +177,13 @@ def test_wish_rules_only_act_on_what_a_vacancy_says(text, title, wish, sign):
     assert (delta > 0) - (delta < 0) == sign
 
 
-def test_new_account_lands_on_the_start(client, monkeypatch):  # noqa: F811
+def test_new_account_lands_on_the_start(client, monkeypatch):
     monkeypatch.setattr(tenancy, "LEGACY_ID", "not-this-account")
     response = client.get("/", follow_redirects=False)
     assert response.headers["location"] == "/start"
     page = client.get("/start", follow_redirects=False)
     assert page.status_code == 200
-    assert "ongeveer 3 minuten" in page.text
+    assert "ongeveer 4 minuten" in page.text
     assert 'href="/start/cv"' in page.text
 
 

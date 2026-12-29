@@ -81,10 +81,6 @@ def _skip_recent_detail(url: str, entry: dict, summary: dict) -> bool:
     return store.read_and_left_out(url)
 
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-)
 
 
 def strip_html(value) -> str:

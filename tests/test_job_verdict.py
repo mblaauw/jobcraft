@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 from test_studio import _manager
 
 from app import job_verdict, matching, runtime, store, tasks, tenancy
@@ -31,7 +31,7 @@ def _ai(monkeypatch, reply):
     monkeypatch.setattr(matching, "verdict_prompt", lambda *args: "Beoordeel deze vacature.")
 
 
-def test_opening_a_vacancy_assesses_it_and_the_explanation_swaps_in(client, monkeypatch):  # noqa: F811
+def test_opening_a_vacancy_assesses_it_and_the_explanation_swaps_in(client, monkeypatch):
     _ai(monkeypatch, VERDICT)
     job_id = add_job("Planner")
     page = client.get(f"/jobs/{job_id}").text
@@ -44,7 +44,7 @@ def test_opening_a_vacancy_assesses_it_and_the_explanation_swaps_in(client, monk
     assert "data-swap" not in part.split("<template")[0]  # ready: the part no longer asks to be swapped
 
 
-def test_without_ai_nothing_is_asked_and_the_page_says_so(client, monkeypatch):  # noqa: F811
+def test_without_ai_nothing_is_asked_and_the_page_says_so(client, monkeypatch):
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=None))
     job_id = add_job("Planner")
     page = client.get(f"/jobs/{job_id}").text
@@ -52,7 +52,7 @@ def test_without_ai_nothing_is_asked_and_the_page_says_so(client, monkeypatch): 
     assert tasks.claim_next() is None
 
 
-def test_a_failed_assessment_is_not_asked_again_on_every_visit(client, monkeypatch):  # noqa: F811
+def test_a_failed_assessment_is_not_asked_again_on_every_visit(client, monkeypatch):
     _ai(monkeypatch, "geen json")
     job_id = add_job("Planner")
     client.get(f"/jobs/{job_id}")

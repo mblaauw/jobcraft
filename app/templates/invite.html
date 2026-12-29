@@ -8,10 +8,11 @@
   <meta name="theme-color" content="#133a2d">
   <title>Uitnodiging · Jobcraft</title>
   <link rel="preload" href="/static/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  <link rel="icon" href="/static/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Naar je uitnodiging</a>
   <div class="auth-page">
     <aside class="auth-side">
       <span class="brand"><span class="brand-mark" aria-hidden="true">j</span>Jobcraft</span>
@@ -21,7 +22,7 @@
           <span class="vacancy-score mid" style="--p: 61"><strong>61</strong></span>
           <span class="vacancy-score low" style="--p: 38"><strong>38</strong></span>
         </div>
-        <h2>Werk dat bij je past, met uitleg waarom.</h2>
+        <p class="auth-title">Werk dat bij je past, met uitleg waarom.</p>
         <p>Een persoonlijke werkruimte om vacatures te vinden, te begrijpen en er gericht op te reageren.</p>
       </div>
     </aside>
@@ -30,8 +31,8 @@
         <h1 id="invite-title">Welkom bij Jobcraft</h1>
         {% if usable %}
         <p class="muted">Kies een gebruikersnaam en wachtwoord om je account te maken.</p>
-        {% if error %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ error }}</span></p>{% endif %}
-        <form method="post" class="form-stack auth-form">
+        {% if error %}<p class="banner warn" role="alert" id="invite-error">{{ ui.icon('triangle-alert') }}<span>{{ error }}</span></p>{% endif %}
+        <form{% if error %} aria-describedby="invite-error"{% endif %} method="post" class="form-stack auth-form">
           {{ csrf_input(request) }}
           <div class="field"><label for="username">Gebruikersnaam</label><input id="username" name="username" type="text" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></div>
           <div class="field"><label for="display_name">Naam <span class="subtle">(optioneel)</span></label><input id="display_name" name="display_name" type="text" value="{{ name }}" autocomplete="name"></div>

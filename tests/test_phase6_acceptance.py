@@ -18,19 +18,19 @@ def test_application_modules_remain_bounded():
 
 
 def test_every_application_module_imports_in_a_fresh_process():
-    for path in sorted(Path("app").rglob("*.py")):
-        parts = list(path.with_suffix("").parts)
+    root = Path(__file__).resolve().parents[1]
+    modules = []
+    for path in sorted((root / "app").rglob("*.py")):
+        parts = list(path.relative_to(root).with_suffix("").parts)
         if parts[-1] == "__init__":
             parts.pop()
-        module = ".".join(parts)
-        result = subprocess.run(
-            [sys.executable, "-c", f"import importlib; importlib.import_module({module!r})"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env={**os.environ, "APP_SKIP_LLM": "1"},
-        )
-        assert result.returncode == 0, (module, result.stderr)
+        modules.append(".".join(parts))
+    result = subprocess.run(
+        [sys.executable, "-c", "import importlib,sys; [importlib.import_module(m) for m in sys.argv[1:]]", *modules],
+        capture_output=True, text=True, timeout=10, cwd=root,
+        env={**os.environ, "APP_SKIP_LLM": "1"},
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_public_scoring_store_llm_and_task_interfaces_are_annotated():

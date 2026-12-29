@@ -8,9 +8,9 @@ import pytest
 
 from app import feedback, job_index, judgements, profile, ranking, store, tasks, taste, tenancy
 from app.store import job_state
+from tests.embedding_helpers import fake_embed
 from tests.factories import add_job
-from tests.test_job_index import DATA, GREEN, add, fake_embed
-from tests.test_jobs_page import client  # noqa: F401
+from tests.test_job_index import DATA, GREEN, add
 
 
 def _unexpected(*args, **kwargs):
@@ -18,7 +18,7 @@ def _unexpected(*args, **kwargs):
 
 
 @pytest.mark.parametrize("daily", [False, True])
-def test_large_vote_does_no_catalogue_or_model_work_and_coalesces(client, monkeypatch, daily):  # noqa: F811
+def test_large_vote_does_no_catalogue_or_model_work_and_coalesces(client, monkeypatch, daily):
     monkeypatch.setattr(store, "WEB_WALK_LIMIT", 1)
     first, other = add_job(1), add_job(2)
     store.set_rank_scores({first: 50, other: 33})
@@ -227,7 +227,7 @@ def test_failed_rerank_rolls_back_daily_answer_reason_and_round_state(monkeypatc
     assert not tasks.open_count()
 
 
-def test_list_reload_while_worker_paused_skips_vote_and_corpus_scans(client, monkeypatch):  # noqa: F811
+def test_list_reload_while_worker_paused_skips_vote_and_corpus_scans(client, monkeypatch):
     monkeypatch.setattr(store, "WEB_WALK_LIMIT", 0)
     monkeypatch.setattr(feedback, "load", _unexpected)
     monkeypatch.setattr(feedback, "_compute_document_frequency", _unexpected)

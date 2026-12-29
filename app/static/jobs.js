@@ -3,16 +3,23 @@
 (function () {
   const more = document.querySelector(".filters-more");
   if (more) {
+    const form = more.closest("form");
+    const toggle = () => {
+      const open = !form.classList.contains("filters-fold");
+      more.setAttribute("aria-expanded", String(open));
+      more.querySelector("[data-label]").textContent = open ? "Sluiten" : "Filters";
+    };
     more.hidden = false;
-    more.addEventListener("click", function () {
-      more.closest("form").classList.remove("filters-fold");
-      more.hidden = true;
+    toggle();
+    more.addEventListener("click", () => {
+      form.classList.toggle("filters-fold");
+      toggle();
     });
   }
 })();
 
 // Reach slider: counts for every stop come with the page, so sliding answers at once;
-// letting go applies the new reach to the list.
+// apply explicitly so using the arrow keys never navigates.
 (function () {
   const slider = document.getElementById("reach-minutes");
   if (!slider) return;
@@ -26,7 +33,11 @@
     const minutes = Number(slider.value);
     output.textContent = minutes + " min";
     slider.setAttribute("aria-valuetext", minutes + " minuten");
-    if (counts[minutes] !== undefined) count.textContent = number.format(counts[minutes]);
+    if (counts[minutes] !== undefined) {
+      count.parentElement.hidden = false;
+      count.textContent = number.format(counts[minutes]);
+      document.querySelector("[data-reach-noun]").textContent = counts[minutes] === 1 ? "vacature" : "vacatures";
+    }
     const next = minutes + 15;
     if (counts[next] === undefined) {
       hint.textContent = "Dit is de ruimste stand.";
@@ -39,7 +50,17 @@
   }
 
   slider.addEventListener("input", show);
-  slider.addEventListener("change", () => slider.form.requestSubmit());
+  slider.addEventListener("input", () => {
+    const apply = document.getElementById("apply-reach");
+    apply.hidden = false;
+    apply.classList.add("primary");
+    slider.form.querySelector(".filters-submit").classList.remove("primary");
+    const saved = document.querySelector('[form="reach-save"]');
+    if (saved) {
+      saved.hidden = true;
+      saved.classList.remove("primary");
+    }
+  });
 })();
 
 (function () {
@@ -61,17 +82,18 @@
   }
 
   async function checkProgress() {
+    if (document.hidden) return later();
     try {
       const sheet = document.querySelector('link[href*="static/app.css"]');
       const appRoot = sheet ? new URL(sheet.href).pathname.split("static/")[0] : "/";
-      const state = await fetch(appRoot + "api/beoordeling", { cache: "no-store", headers: { Accept: "application/json" } });
+      const state = await window.jobcraftFetch(appRoot + "api/beoordeling", { cache: "no-store", headers: { Accept: "application/json" } });
       if (!state.ok) throw new Error("status unavailable");
       if ((await state.json()).running) {
         later();
         return;
       }
       // Same URL retains all filters and also works behind a path-prefix proxy.
-      const response = await fetch(listURL, { cache: "no-store" });
+      const response = await window.jobcraftFetch(listURL, { cache: "no-store" });
       if (!response.ok) throw new Error("status unavailable");
       const next = new DOMParser().parseFromString(await response.text(), "text/html");
       const nextProgress = next.getElementById("jobs-progress");
@@ -112,6 +134,24 @@
   const rows = () => Array.from(document.querySelectorAll(".vacancy-list .vacancy-row"));
   if (!rows().length) return;
   let current = -1;
+  const keys = document.getElementById("enable-keys");
+  try { keys.checked = localStorage.getItem("jobcraft-keys") !== "off"; } catch {}
+  keys.addEventListener("change", () => {
+    try { localStorage.setItem("jobcraft-keys", keys.checked ? "on" : "off"); } catch {}
+  });
+  const resume = new URLSearchParams(location.hash.slice(1));
+  if (resume.has("triage")) {
+    const next = rows().findIndex(row => row.id === resume.get("triage"));
+    const at = next >= 0 ? next : Number(resume.get("at")) || 0;
+    const target = rows()[Math.min(at, rows().length - 1)] || rows()[0];
+    window.addEventListener("pageshow", () => select(rows().indexOf(target)), { once: true });
+    const message = document.createElement("p");
+    message.setAttribute("role", "status");
+    message.className = "small";
+    message.textContent = "Vorige vacature bijgewerkt.";
+    target.querySelector(".vacancy-main").append(message);
+    history.replaceState(null, "", "#" + target.id);
+  }
 
   document.addEventListener("focusin", (event) => {
     const all = rows();
@@ -131,7 +171,7 @@
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!keys.checked || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (document.querySelector("dialog[open]")) return;
     const target = event.target;
     if (target.closest("input, textarea, select, [contenteditable], details[data-menu]")) return;
@@ -159,6 +199,10 @@
       const button = row.querySelectorAll(".vacancy-save button")[key === "s" ? 0 : 1];
       if (button && !button.disabled) {
         event.preventDefault();
+        const field = button.form.elements.namedItem("next");
+        const at = rows().indexOf(row);
+        const next = rows()[at + 1] || rows()[at - 1] || row;
+        field.value = field.value.split("#")[0] + "#triage=" + next.id + "&at=" + at;
         button.click();
       }
     }

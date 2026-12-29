@@ -109,7 +109,7 @@ curl -fsS "$base/healthz"
 jar="$proxy_dir/cookies"
 page=$(curl -fsS -c "$jar" "$base/login")
 case "$page" in
-  *'href="/jobcraft/static/app.css"'*) ;;
+  *'href="/jobcraft/static/app.css?v='*) ;;
   *) echo "error: stylesheet zonder /jobcraft" >&2; exit 1 ;;
 esac
 if printf '%s' "$page" | grep -E '(href|src|action)="/[^j]' >/dev/null; then

@@ -106,7 +106,11 @@ def test_generation_sends_exact_schema_and_records_usage_before_bad_count(monkey
     )
     monkeypatch.setattr(docs, "convert_pdf", lambda path: None)
     with pytest.raises(ValueError, match="exactly 4"):
-        docs.generate_for_job(manager, job, "resume")
+        from app import document_edits, runtime
+
+        monkeypatch.setattr(document_edits, "_budget_reached", lambda: False)
+        monkeypatch.setattr(runtime, "manager", manager)
+        document_edits.rewrite(job, "resume", {"strong_points": ["a"] * 4}, "korter")
     schema = manager.client.calls[0]["schema"]
     assert schema["properties"]["strong_points"]["minItems"] == 4
     assert schema["properties"]["strong_points"]["maxItems"] == 4
@@ -201,26 +205,22 @@ def test_strong_points_must_be_an_array_before_normalization(points):
 def test_successful_generation_uses_captured_template_and_preserves_first_version(monkeypatch):
     install(cv_bytes(3))
     job = store.get_job(add_job())
-    calls = []
-
-    class Manager:
-        def generate(self, prompt, *, agent, schema):
-            count = schema["properties"]["strong_points"]["minItems"]
-            calls.append(count)
-            if len(calls) == 1:
-                replacement, _ = docs.prepare_template(cv_bytes(8))
-                with docs.template_lock():
-                    docs._atomic_write(docs.CV_TEMPLATE, replacement)
-            return json.dumps(
-                {"profile": "x" * 200, "strong_points": [f"Tailored {i}" for i in range(count)]}
-            ), {}
+    from app import document_pipeline
 
     monkeypatch.setattr(docs, "convert_pdf", lambda path: None)
-    first = docs.generate_for_job(Manager(), job, "resume")
-    from pathlib import Path
+    content = {"profile": "x" * 200, "highlights": [f"Tailored {i}" for i in range(8)], "skills": []}
 
-    original = Path(first["docx"]).read_bytes()
-    second = docs.generate_for_job(Manager(), job, "resume")
-    assert calls == [3, 8]
+    def write():
+        return document_pipeline.save_version(dict(job), "resume", content, design=document_pipeline.OWN_LAYOUT)
+
+    first = write()
+    directory = docs._job_dir(job)
+    original = (directory / "resume-v1.docx").read_bytes()
+    replacement, _ = docs.prepare_template(cv_bytes(8))
+    with docs.template_lock():
+        docs._atomic_write(docs.CV_TEMPLATE, replacement)
+    second = write()
     assert first["version"] == 1 and second["version"] == 2
-    assert Path(first["docx"]).read_bytes() == original
+    assert (directory / "resume-v1.docx").read_bytes() == original
+    assert b"Tailored 7" not in Document(io.BytesIO(original)).element.xml.encode()
+    assert "Tailored 7" in Document(directory / "resume-v2.docx").element.xml

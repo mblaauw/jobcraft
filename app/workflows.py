@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from datetime import UTC, datetime
 
@@ -33,6 +32,7 @@ from . import (
 )
 from .ai_budget import budget_reached as _budget_reached
 from .ai_budget import record_result
+from .config import env
 from .llm_client import LLMAuthError, LLMRateLimited
 from .runtime import get_manager
 
@@ -64,7 +64,7 @@ def _run_scan() -> dict | tasks.Failed:
                 return result
         else:
             store.meta_set("scan_status", "done")
-        if os.environ.get("MATCH_AFTER_SCAN", "1") != "0":
+        if env("MATCH_AFTER_SCAN") != "0":
             for owner in store.active_owners_with_profile():
                 tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}", follow=True, active_only=True)
         return result
@@ -112,7 +112,7 @@ def _run_match() -> tasks.Failed | None:
     try:
         summary: dict = {}
         status = "done"
-        for _ in range(max(1, int(os.environ.get("MATCH_AUTO_ROUNDS", "3")))):
+        for _ in range(max(1, int(env("MATCH_AUTO_ROUNDS")))):
             if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
                 break
@@ -263,8 +263,19 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
                 f"Probeer het opnieuw: dan schrijven we alleen nog je {names[exc.failed[0]]}."
             )
             retry = {"retry": exc.failed[0]}  # what is there is not written, and paid for, twice
-        store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, "started_at": started, **retry}))
+        store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, "started_at": started,
+                                       "finished_at": datetime.now(UTC).isoformat(), **retry}))
         return tasks.Failed(message, {"partial": True, **retry} if retry else None)
+
+
+PROPOSAL_STALE = "Je profiel, voorkeuren of antwoorden zijn gewijzigd. Maak een nieuw voorstel."
+PROPOSAL_AUTH = "De AI is nu niet bereikbaar: de toegang is geweigerd. Wie deze installatie beheert, kan dat herstellen."
+
+
+def proposal_failure(status: str) -> str:
+    """Older records can contain raw provider diagnostics. Only display known messages."""
+    reason = status.removeprefix("error: ")
+    return reason if reason in (AI_LIMIT, PROPOSAL_AUTH, PROPOSAL_STALE) else ""
 
 
 def _run_bootstrap() -> tasks.Failed | None:
@@ -302,7 +313,7 @@ def _run_bootstrap() -> tasks.Failed | None:
             store.meta_set("bootstrap_status", "ready")
         log.info("consolidation draft ready")
     except profile_drafts.StaleDraft:
-        message = "Je profiel, voorkeuren of antwoorden zijn gewijzigd. Maak een nieuw voorstel."
+        message = PROPOSAL_STALE
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
     except Exception as exc:
@@ -312,7 +323,7 @@ def _run_bootstrap() -> tasks.Failed | None:
         if isinstance(exc, LLMAuthError):
             # Not everyone who asks can change the key; the log names it for whoever runs the server.
             log.error("the provider refuses LLM_API_KEY: renew it and restart")
-            message = "De AI is nu niet bereikbaar: de toegang is geweigerd. Wie deze installatie beheert, kan dat herstellen."
+            message = PROPOSAL_AUTH
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
 

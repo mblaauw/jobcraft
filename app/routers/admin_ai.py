@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -13,6 +14,7 @@ from ..llm_client import LLMError
 from ..web import templates
 
 router = APIRouter(dependencies=[Depends(auth.require_admin)])
+LOG_PAGE_SIZE = 15
 
 
 def readable(call: dict, viewer: str) -> dict:
@@ -31,12 +33,26 @@ def ai_page(request: Request):
     agent = request.query_params.get("taak", "")
     owner = request.query_params.get("account", "")
     model = request.query_params.get("model", "")
-    names = _account_names()
+    tab = request.query_params.get("tab") or ("logboek" if agent or owner or model else "modellen")
+    if tab not in ("modellen", "gebruik", "logboek"):
+        tab = "modellen"
+    names = _account_names() if tab == "logboek" else {}
     if owner and owner not in names:
         owner = ""
+    raw_page = request.query_params.get("pagina", "")
+    page = max(1, int(raw_page)) if raw_page.isdecimal() and len(raw_page) < 7 else 1
+    start = (page - 1) * LOG_PAGE_SIZE
+    calls = []
+    if tab == "logboek":
+        calls = ai_log.recent(start + LOG_PAGE_SIZE + 1, agent=agent, owner=owner, model=model)[start:]
+    filters = {k: v for k, v in {"taak": agent, "account": owner, "model": model}.items() if v}
+
+    def log_url(number: int) -> str:
+        return "?" + urlencode({"tab": "logboek", **filters, "pagina": number})
+
     chosen = model_routes.routes()
     thinking = model_routes.reasoning_routes()
-    overview = store.usage_overview()
+    overview = store.usage_overview() if tab != "logboek" else {"kinds": []}
     roles = {
         role: {
             "id": role,
@@ -54,6 +70,10 @@ def ai_page(request: Request):
         request,
         "admin_ai.html",
         {
+            "tab": tab,
+            "page": page,
+            "previous": log_url(page - 1) if page > 1 else "",
+            "following": log_url(page + 1) if len(calls) > LOG_PAGE_SIZE else "",
             "overview": overview,
             "llm_bound": ai_budget.configured(),
             "probe_ready": ai_budget.configured() and not ai_budget.budget_reached() and bool(getattr(runtime.manager, "client", None)),
@@ -61,9 +81,9 @@ def ai_page(request: Request):
             "priced": any(row["cost"] for row in overview["kinds"]),
             "token_limit": ai_budget.display_limits().tokens,
             "stages": [{"label": label, "roles": [roles[role] for role in ids]} for label, ids in model_routes.STAGES],
-            "available": model_routes.available_models() if ai_budget.configured() else [],
+            "available": model_routes.available_models() if tab == "modellen" and ai_budget.configured() else [],
             "reasoning_options": model_routes.REASONING,
-            "calls": ai_log.recent(150, agent=agent, owner=owner, model=model),
+            "calls": calls[:LOG_PAGE_SIZE],
             "labels": {role: label for role, label, _about in model_routes.ROLES} | {"systemone": "Snelle beoordeling (Jev)"},
             "names": names,
             "retention": ai_log._retention_days(),
@@ -100,9 +120,7 @@ def test_model(role: str = Form("")):
         return RedirectResponse(url="/admin/ai?fout=Controleer+de+AI-limieten+voor+deze+test.", status_code=303)
     try:
         manager = runtime.get_manager()
-    except HTTPException as error:
-        if error.status_code != 503:
-            raise
+    except runtime.AIUnavailable:
         return RedirectResponse(url="/admin/ai?fout=De+AI-dienst+is+niet+beschikbaar.", status_code=303)
     model = model_routes.model_for(role)
     started = time.monotonic()
@@ -113,12 +131,13 @@ def test_model(role: str = Form("")):
             model=model,
             ref="admin-test",
         )
-    except (LLMError, AttributeError, ai_budget.BudgetExceeded) as exc:
+    except (LLMError, AttributeError, ai_budget.BudgetExceeded):
         return RedirectResponse(
-            url=f"/admin/ai?fout={model}+werkt+niet:+{type(exc).__name__}", status_code=303
+            url="/admin/ai?" + urlencode({"fout": f"{model} werkt niet. Controleer de modelkeuze en je AI-limiet."}),
+            status_code=303,
         )
     seconds = time.monotonic() - started
-    return RedirectResponse(url=f"/admin/ai?melding={model}+werkt+({seconds:.1f}+s).", status_code=303)
+    return RedirectResponse(url="/admin/ai?" + urlencode({"melding": f"{model} werkt ({seconds:.1f} s)."}), status_code=303)
 
 
 @router.get("/admin/ai/log/{owner}/{day}/{offset}", response_class=HTMLResponse)

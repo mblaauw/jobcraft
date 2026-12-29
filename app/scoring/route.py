@@ -9,11 +9,11 @@ callers pass what they already know, nothing is read from the store.
 from __future__ import annotations
 
 import heapq
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
+from ..config import env
 from ..contracts import JobRow
 
 Outcome = Literal["excluded", "verdict", "wait", "act", "escalate"]
@@ -45,7 +45,7 @@ def read_thresholds() -> Thresholds:
 
     def number(name: str, fallback: float) -> float:
         try:
-            return float(os.environ.get(name, fallback))
+            return float(env(name, fallback))
         except ValueError:
             return fallback
 

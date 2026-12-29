@@ -19,6 +19,7 @@ from .. import (
     tasks,
 )
 from ..auth import require_user
+from ..store.job_list_filters import source_overview
 from ..web import templates
 
 log = logging.getLogger("jobcraft")
@@ -42,18 +43,19 @@ def sources_page(request: Request):
             summary = json.loads(raw)
         except ValueError:
             summary = None
+    by_source, full_text, total = source_overview()
     return templates.TemplateResponse(
         request,
         "sources.html",
         {
             "sources": store.list_sources(),
             "user_sources": store.effective_user_sources(),
-            "jobs_by_source": store.count_jobs_by_source(),
-            "full_text": store.full_text_share_by_source(),
+            "jobs_by_source": by_source,
+            "full_text": full_text,
             "scan_status": store.meta_get("scan_status", "idle"),
             "summary": summary,
             "health": _health(),
-            "counts": store.count_jobs(),
+            "counts": {"total": total},
             "schedule_last_fire": store.meta_get("scheduler_last_fire"),
         },
     )

@@ -182,7 +182,7 @@ def rerank_all(
 ) -> int:
     """Rank every live vacancy. ``limit`` keeps a pass inside a web request small, and a
     caller that routes itself right after passes ``route=False`` to skip route aggregation."""
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         return 0
     revision = feedback.revision()
     prefs = preferences if preferences is not None else profile.read_preferences()
@@ -385,7 +385,7 @@ def top_wait() -> dict | None:
 
 def queue_depth(digest: str, *, compute: bool = True) -> int | None:
     """With compute=False, return the last count and let a worker refresh it."""
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         return 0
     cached = store.meta_get("queue_depth")
     if store.meta_get("queue_depth_digest") == digest and cached is not None:

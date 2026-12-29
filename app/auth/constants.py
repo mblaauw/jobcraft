@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import re
 
-from fastapi import APIRouter
-
 log = logging.getLogger("jobcraft.auth")
 
 
@@ -111,6 +109,3 @@ CREATE TABLE IF NOT EXISTS auth_events (
 CREATE INDEX IF NOT EXISTS auth_events_at ON auth_events(at);
 CREATE INDEX IF NOT EXISTS auth_events_user ON auth_events(user_id, id);
 """
-
-
-router = APIRouter()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 
 from app import vacancy_text
 
@@ -62,7 +62,7 @@ def test_a_line_that_introduces_a_list_keeps_its_colon():
     assert vacancy_text.summary(text) == "Je taken zijn onder meer: Post sorteren. Bezoekers ontvangen bij de balie."
 
 
-def test_a_list_between_two_paragraphs_stays_between_them_on_the_page(client, monkeypatch):  # noqa: F811
+def test_a_list_between_two_paragraphs_stays_between_them_on_the_page(client, monkeypatch):
     from bs4 import BeautifulSoup
 
     from app import store, vacancy_reader

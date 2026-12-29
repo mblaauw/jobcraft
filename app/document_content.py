@@ -87,7 +87,7 @@ class CriticReview(BaseModel):
 
 # What to tell someone whose own edit does not fit the shape above.
 SAVE_PROBLEM = {
-    "resume": "Dit kon niet worden opgeslagen. Een cv heeft een kop, een profiel van 60 tot 800 tekens en 2 tot 5 regels onder Voor deze rol. Elke regel bij Opleiding begint met de naam van de opleiding.",
+    "resume": "Dit kon niet worden opgeslagen. Een cv heeft een kop, een profiel van 60 tot 800 tekens en 2 tot 5 regels onder Voor deze rol. Vul de functienaam in of kies Rol weglaten. Elke regel bij Opleiding begint met de naam van de opleiding.",
     "motivatie": "Dit kon niet worden opgeslagen. Een brief heeft een aanhef en 2 tot 6 alinea's.",
 }
 
@@ -96,20 +96,39 @@ def _lines(raw: object) -> list[str]:
     return [line.strip() for line in str(raw or "").splitlines() if line.strip()]
 
 
+def edited_content(kind: str, original: dict, form) -> dict:
+    """Parse a revision against the exact saved version the user opened."""
+    if kind == "resume":
+        if int(form.get("rollen") or 0) != len(original.get("experience", [])):
+            raise ValueError("Ongeldig aantal functies")
+        return CvContent.model_validate(edited_cv(form)).model_dump()
+    return LetterContent(
+        salutation=str(form.get("aanhef") or "").strip(),
+        paragraphs=[
+            part.strip()
+            for part in str(form.get("tekst") or "").replace("\r\n", "\n").split("\n\n")
+            if part.strip()
+        ],
+    ).model_dump()
+
+
 def edited_cv(form) -> dict:
     """The CV as someone changed it by hand, from the fields of the edit form."""
     roles = []
-    for index in range(int(form.get("rollen") or 0)):
-        role = str(form.get(f"rol_{index}") or "").strip()
-        if role:
-            roles.append(
-                {
-                    "role": role,
-                    "organisation": str(form.get(f"organisatie_{index}") or "").strip(),
-                    "period": str(form.get(f"periode_{index}") or "").strip(),
-                    "bullets": _lines(form.get(f"punten_{index}")),
-                }
-            )
+    count = int(form.get("rollen") or 0)
+    if not 0 <= count <= 12:
+        raise ValueError("Ongeldig aantal functies")
+    for index in range(count):
+        if form.get(f"weglaten_{index}") == "1":
+            continue
+        roles.append(
+            {
+                "role": str(form.get(f"rol_{index}") or "").strip(),
+                "organisation": str(form.get(f"organisatie_{index}") or "").strip(),
+                "period": str(form.get(f"periode_{index}") or "").strip(),
+                "bullets": _lines(form.get(f"punten_{index}")),
+            }
+        )
     education = []
     for line in _lines(form.get("opleiding")):
         parts = [part.strip() for part in line.split("|")]

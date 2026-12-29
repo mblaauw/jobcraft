@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from contextlib import suppress
+from urllib.parse import urlsplit
 from zipfile import BadZipFile
 
 from docx import Document
@@ -79,7 +80,41 @@ def load() -> dict:
         "place": saved.get("place", "" if home == "Nog niet ingesteld" else home),
         "linkedin": saved.get("linkedin", known.get("linkedin", "")),
     }
+    link = str(contact["linkedin"] or "")
+    if _LINKEDIN.fullmatch(link) and "://" not in link:
+        contact["linkedin"] = f"https://{link}"
     return {key: str(contact.get(key) or "") for key in FIELDS}
+
+
+def validation_errors(values: dict[str, str]) -> dict[str, str]:
+    """Validate the contact editor before saving a plan or regenerating documents."""
+    errors = {}
+    email = values.get("email", "").strip()
+    local, _, domain = email.rpartition("@")
+    try:
+        labels = domain.encode("idna").decode("ascii").split(".")
+    except UnicodeError:
+        labels = []
+    if email and not (
+        re.fullmatch(r"[\w!#$%&'*+/=?^_`{|}~-]+(?:\.[\w!#$%&'*+/=?^_`{|}~-]+)*", local)
+        and len(labels) >= 2
+        and all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label) for label in labels)
+    ):
+        errors["email"] = "Vul een geldig e-mailadres in, bijvoorbeeld naam@voorbeeld.nl."
+    link = values.get("linkedin", "").strip()
+    if link:
+        try:
+            parts = urlsplit(link)
+            valid = parts.scheme in {"http", "https"} and parts.hostname and parts.username is None
+            valid = valid and parts.port != 0 and not re.search(r"[\s\\]", link)
+        except ValueError:
+            valid = False
+        if not valid:
+            errors["linkedin"] = "Vul een volledige link in die begint met https:// of http://."
+    for key in FIELDS:
+        if len(values.get(key, "").strip()) > 160:
+            errors[key] = "Gebruik maximaal 160 tekens."
+    return errors
 
 
 def save(values: dict[str, str]) -> None:

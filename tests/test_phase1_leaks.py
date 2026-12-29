@@ -6,10 +6,10 @@ from fastapi.testclient import TestClient
 
 from app import geo, matching, sources, store, systemone, tenancy, workflows
 from app.adapters.common import DETAIL_FAILURE_LIMIT, safe_detail_get
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 
 
-def test_travel_filter_counts_and_pages_are_computed_in_sql(client):  # noqa: F811
+def test_travel_filter_counts_and_pages_are_computed_in_sql(client):
     for number in range(25):
         add_job(f"Dichtbij {number}", rank=number)
     add_job("Ver weg", location="far", rank=99)
@@ -23,7 +23,7 @@ def test_travel_filter_counts_and_pages_are_computed_in_sql(client):  # noqa: F8
     assert "Ver weg" in soup(client.get("/jobs?within=0&per_page=10")).get_text()
 
 
-def test_travel_refresh_only_recomputes_changed_jobs(client):  # noqa: F811
+def test_travel_refresh_only_recomputes_changed_jobs(client):
     job_id = add_job()
     from app import ranking
 
@@ -37,7 +37,7 @@ def test_travel_refresh_only_recomputes_changed_jobs(client):  # noqa: F811
         assert ranking.refresh_travel() == 1
 
 
-def test_sql_and_python_travel_keys_agree(client):  # noqa: F811
+def test_sql_and_python_travel_keys_agree(client):
     job_id = add_job()
     with store.connect() as con:
         con.execute("UPDATE jobs SET lat=52.37000000000001, lon=4.25 WHERE id=?", (job_id,))
@@ -65,7 +65,7 @@ def test_place_lookup_prefers_the_longest_name():
     assert geo._find_place("Oostenrijk") is None
 
 
-def test_profile_offers_all_places_and_saves_canonical_label(client):  # noqa: F811
+def test_profile_offers_all_places_and_saves_canonical_label(client):
     options = soup(client.get("/profile?tab=zoek")).select("#home-places option")
     assert len(options) > 2500
     response = client.post("/profile/home", data={"place": "nijkerk"}, follow_redirects=False)
@@ -84,7 +84,7 @@ class FakeClient:
         return httpx.Response(200, text="ok")
 
 
-def test_one_bad_page_skips_only_that_vacancy(client):  # noqa: F811
+def test_one_bad_page_skips_only_that_vacancy(client):
     entry = {}
     fake = FakeClient({"https://a.test/bad"})
     assert safe_detail_get(fake, "https://a.test/bad", entry) is None
@@ -94,7 +94,7 @@ def test_one_bad_page_skips_only_that_vacancy(client):  # noqa: F811
     assert entry == {"details_skipped": 1, "failure_streak": 0}
 
 
-def test_repeated_failures_fail_the_source_so_nothing_expires(client):  # noqa: F811
+def test_repeated_failures_fail_the_source_so_nothing_expires(client):
     entry = {}
     fake = FakeClient({"https://a.test/bad"}, reason="connection reset")
     for _ in range(DETAIL_FAILURE_LIMIT - 1):
@@ -103,7 +103,7 @@ def test_repeated_failures_fail_the_source_so_nothing_expires(client):  # noqa: 
         safe_detail_get(fake, "https://a.test/bad", entry)
 
 
-def test_pages_that_redirect_to_themselves_never_fail_the_source(client):  # noqa: F811
+def test_pages_that_redirect_to_themselves_never_fail_the_source(client):
     # Unique, 2026-11-07: five of 785 vacancy pages answered a 308 to their own URL. On a
     # re-scan the healthy pages are skipped as recently fetched, so those five were the
     # only fetches and, counted as a streak, failed a source that was fine.
@@ -115,7 +115,7 @@ def test_pages_that_redirect_to_themselves_never_fail_the_source(client):  # noq
     assert safe_detail_get(fake, "https://a.test/good", entry).status_code == 200
 
 
-def test_seed_revision_updates_settings_but_keeps_on_off_state(client, tmp_path, monkeypatch):  # noqa: F811
+def test_seed_revision_updates_settings_but_keeps_on_off_state(client, tmp_path, monkeypatch):
     seed = tmp_path / "seed.yaml"
     seed.write_text("sources:\n  - {id: a, kind: rss, per_page: 500, revision: 2, enabled: true}\n")
     monkeypatch.setattr(sources, "SEED_FILE", seed)
@@ -134,7 +134,7 @@ def test_catalogue_limits_cover_the_published_vacancies():
     assert seed["defensie-civilian"]["per_page"] >= 294
 
 
-def test_rounds_stop_when_no_progress_and_at_budget(client, monkeypatch):  # noqa: F811
+def test_rounds_stop_when_no_progress_and_at_budget(client, monkeypatch):
     calls = []
 
     def fake_match(manager):
@@ -159,7 +159,7 @@ def test_rounds_stop_when_no_progress_and_at_budget(client, monkeypatch):  # noq
     assert store.meta_get("match_status").startswith("error")
 
 
-def test_jev_calls_stop_at_the_daily_ceiling(client, monkeypatch):  # noqa: F811
+def test_jev_calls_stop_at_the_daily_ceiling(client, monkeypatch):
     add_job()
     monkeypatch.setenv("SYSTEMONE_DAILY_LIMIT", "1")
     monkeypatch.setattr(systemone, "enabled", lambda: True)
@@ -178,7 +178,7 @@ def test_jev_calls_stop_at_the_daily_ceiling(client, monkeypatch):  # noqa: F811
     assert not decided
 
 
-def test_profile_change_queues_assessment_without_running_it(client, monkeypatch):  # noqa: F811
+def test_profile_change_queues_assessment_without_running_it(client, monkeypatch):
     from app.routers import profile as routes
 
     monkeypatch.setattr(routes.profile, "profile_exists", lambda: True)
@@ -189,7 +189,7 @@ def test_profile_change_queues_assessment_without_running_it(client, monkeypatch
     assert kinds == ["match"]
 
 
-def test_browser_errors_are_friendly_and_api_stays_json(client):  # noqa: F811
+def test_browser_errors_are_friendly_and_api_stays_json(client):
     page = client.get("/jobs/999999", headers={"accept": "text/html"})
     assert page.status_code == 404
     assert "unknown job" not in page.text
@@ -198,10 +198,10 @@ def test_browser_errors_are_friendly_and_api_stays_json(client):  # noqa: F811
     assert client.get("/jobs/999999").json() == {"detail": "unknown job"}
 
 
-def test_crash_shows_a_page_without_internals(client, monkeypatch):  # noqa: F811
+def test_crash_shows_a_page_without_internals(client, monkeypatch):
     from app import main
 
-    monkeypatch.setattr(main.store, "has_jobs", lambda: 1 / 0)
+    monkeypatch.setattr(store, "has_jobs", lambda: 1 / 0)
     quiet = TestClient(main.app, raise_server_exceptions=False, cookies=client.cookies)
     response = quiet.get("/jobs", headers={"accept": "text/html"})
     assert response.status_code == 500
@@ -209,7 +209,7 @@ def test_crash_shows_a_page_without_internals(client, monkeypatch):  # noqa: F81
     assert "Er ging aan onze kant iets mis" in response.text
 
 
-def test_costs_are_not_shown_to_job_seekers(client):  # noqa: F811
+def test_costs_are_not_shown_to_job_seekers(client):
     job_id = add_job()
     store.meta_set("match_summary", '{"matched": 1, "signals": 1, "cost_usd": 0.12}')
     for url in ("/jobs", f"/jobs/{job_id}", "/"):
@@ -217,14 +217,19 @@ def test_costs_are_not_shown_to_job_seekers(client):  # noqa: F811
         assert "0,003" not in text and "0.1200" not in text and "Kosten" not in text
 
 
-def test_document_failure_never_shows_internal_validation_text(client, monkeypatch):  # noqa: F811
+def test_document_failure_never_shows_internal_validation_text(client, monkeypatch):
     job_id = add_job()
-    from app import docs, runtime
+    from app import document_pipeline, runtime
 
     monkeypatch.setattr(runtime, "manager", object())
     monkeypatch.setattr(workflows, "get_manager", lambda: object())
-    monkeypatch.setattr(
-        docs, "generate_for_job", lambda *a: (_ for _ in ()).throw(ValueError("CV strong_points must be a JSON array"))
-    )
-    workflows._run_document(job_id, "resume")
+    calls = []
+
+    def fail(_manager, job, kinds, emit):
+        calls.append((job["id"], kinds))
+        raise ValueError("CV strong_points must be a JSON array")
+
+    monkeypatch.setattr(document_pipeline, "create_all", fail)
+    assert workflows._run_document(job_id, "resume")
+    assert calls == [(job_id, ("resume",))]
     assert "strong_points" not in store.meta_get(f"doc_status:{job_id}")

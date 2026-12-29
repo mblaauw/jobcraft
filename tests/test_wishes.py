@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from test_jobs_page import client  # noqa: F401
-
 from app import onboarding, profile, store
 
 
@@ -16,14 +14,14 @@ def _prefs_with_learned_words():
     profile.write_preferences(preferences)
 
 
-def test_the_tab_shows_learned_and_typed_words_together(client):  # noqa: F811
+def test_the_tab_shows_learned_and_typed_words_together(client):
     _prefs_with_learned_words()
     page = client.get("/profile?tab=zoek").text
-    assert 'action="/profile/zoek"' in page and 'action="/profile/home"' in page
+    assert 'action="/profile/zoek"' in page and 'action="/profile/home"' not in page
     assert 'value="buiten, groen"' in page and 'value="callcenter, nachtdienst"' in page
 
 
-def test_saving_keeps_learned_weights_and_ranks_again(client):  # noqa: F811
+def test_saving_keeps_learned_weights_and_ranks_again(client):
     _prefs_with_learned_words()
     answer = client.post("/profile/zoek", data={
         "roles": "Hovenier, Parkwachter", "hours": "24-32", "remote": "hybrid", "salary": "3000",
@@ -41,7 +39,7 @@ def test_saving_keeps_learned_weights_and_ranks_again(client):  # noqa: F811
         assert [row["kind"] for row in con.execute("SELECT kind FROM tasks")] == ["match"]
 
 
-def test_the_quick_start_never_drops_learned_dislikes(client):  # noqa: F811
+def test_the_quick_start_never_drops_learned_dislikes(client):
     _prefs_with_learned_words()
     preferences = profile.read_preferences()
 
@@ -54,7 +52,7 @@ def test_the_quick_start_never_drops_learned_dislikes(client):  # noqa: F811
     assert preferences["keywords"]["veto"] == ["zwaar"]
 
 
-def test_own_words_are_edited_here_too(client):  # noqa: F811
+def test_own_words_are_edited_here_too(client):
     profile.write_profile("## Zoekprofiel\nGroen en buiten.\n\n## Kern\nFeit.\n", "test")
     page = client.get("/profile?tab=zoek").text
     assert "In je eigen woorden" in page and "Groen en buiten." in page and "Feit." not in page
@@ -63,7 +61,7 @@ def test_own_words_are_edited_here_too(client):  # noqa: F811
     assert "Groen, buiten en rustig." in profile.read_profile()
 
 
-def test_more_about_you_shows_only_what_lives_nowhere_else(client):  # noqa: F811
+def test_more_about_you_shows_only_what_lives_nowhere_else(client):
     profile.write_profile("## Kern\nKernfeit.\n\n## Zoekprofiel\nGroen.\n\n## Werkervaring\n### Rol\n- Punt\n\n## Open vragen\nVraag.\n", "test")
     from bs4 import BeautifulSoup
 

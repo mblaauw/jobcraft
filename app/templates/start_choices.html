@@ -7,7 +7,7 @@
 {{ start.steps(step) }}
 <div class="page-head"><div>
   <h1>Wat moet je werk je geven?</h1>
-  <p class="lede">Tik aan wat telt. Je kunt dit altijd aanpassen, en dat kost niets.</p>
+  <p class="lede">Kies wat je belangrijk vindt. De extra vragen over reistijd, salaris en andere wensen zijn optioneel.</p>
 </div></div>
 <p class="start-count" role="status" aria-live="polite"><strong id="start-count">{{ count }}</strong> <span id="start-count-noun">{{ 'vacature kan' if count == 1 else 'vacatures kunnen' }} passen</span></p>
 <form method="post" action="/start/keuzes" class="panel form-stack" id="start-choices" data-pending-form>
@@ -16,8 +16,8 @@
   <div class="form-grid">
     <div class="field"><label for="choice-place">Woonplaats</label><input id="choice-place" name="place" list="start-places" autocomplete="off" value="{{ preferences.home.label if preferences.home.label != 'Nog niet ingesteld' else '' }}" placeholder="Begin te typen"><datalist id="start-places">{% for place in place_labels %}<option value="{{ place }}"></option>{% endfor %}</datalist><span class="hint" id="choice-place-note"></span></div>
   </div>
-  {% macro radios(legend, name, options, current) %}<fieldset class="choice-group"><legend>{{ legend }}</legend><div class="choice-grid">{% for value, label in options %}<label class="choice"><input type="radio" name="{{ name }}" value="{{ value }}" {% if value|string == current|string %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}</div></fieldset>{% endmacro %}
-  {% macro checks(legend, name, options, current) %}<fieldset class="choice-group"><legend>{{ legend }} <small>Meerdere keuzes mogelijk</small></legend><div class="choice-grid">{% for value, label in options %}<label class="choice"><input type="checkbox" name="{{ name }}" value="{{ value }}" {% if value in current %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}</div></fieldset>{% endmacro %}
+  {% from "_choices.html" import radios, checks %}
+
   {% set travel_options = [] %}{% for minutes in travel_choices %}{% set _ = travel_options.append((minutes, minutes ~ ' min')) %}{% endfor %}
   <p class="small muted">We verbergen vacatures die aantoonbaar buiten je uren of onder je minimumsalaris vallen. Onbekende waarden blijven meedoen. Bij Vacatures kun je ruimer zoeken.</p>
   {{ radios('Uren per week', 'hours', [('any','Maakt niet uit'),('tot24','Tot 24'),('24-32','24 tot 32'),('32-40','32 tot 40')], hours_choice) }}
@@ -50,4 +50,4 @@
   <div class="btn-row"><button class="button primary" type="submit">Volgende</button></div>
 </form>
 {% endblock %}
-{% block scripts %}<script src="/static/start.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/start.js?v={{ asset_version }}" defer></script>{% endblock %}

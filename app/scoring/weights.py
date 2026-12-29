@@ -1,8 +1,9 @@
 """Validated deterministic blend configuration; never part of paid cache keys."""
 
 import math
-import os
 from dataclasses import dataclass
+
+from ..config import env
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ def read_weights() -> Weights:
     defaults = Weights()
     return Weights(
         **{
-            key: float(os.environ.get(f"MATCH_WEIGHT_{key.upper()}", str(getattr(defaults, key))))
+            key: float(env(f"MATCH_WEIGHT_{key.upper()}", str(getattr(defaults, key))))
             for key in ("rule", "fit", "llm", "taste")
         }
     )

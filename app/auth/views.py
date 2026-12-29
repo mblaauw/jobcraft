@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 
 from fastapi import Request
 
-from .. import activity, ai_log, config, profile, store
+from .. import activity, ai_log, config, digest, profile, store
 from ..store import auth_events
 from ..web import templates
 from .activity import browser_label
@@ -68,7 +67,7 @@ def _cv_generated() -> bool:
 
 def _digest_view() -> dict:
     view = {
-        "smtp": bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM")),
+        "smtp": digest.smtp_configured(),
         "email": "",
         "enabled": False,
     }

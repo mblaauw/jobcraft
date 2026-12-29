@@ -6,13 +6,13 @@ import json
 
 from app import ranking, store, tasks, tenancy
 from app.store import job_walk
-from tests.test_jobs_page import add_job, client  # noqa: F401
-from tests.test_phase2_start import _add_jobs, _choices, flow  # noqa: F401
+from tests.test_jobs_page import add_job
+from tests.test_phase2_start import _add_jobs, _choices
 
 REAL_RERANK = ranking.rerank_all  # the client fixture swaps it for a stand-in
 
 
-def test_the_walk_takes_every_live_vacancy_and_says_when_its_cap_binds(client, monkeypatch):  # noqa: F811
+def test_the_walk_takes_every_live_vacancy_and_says_when_its_cap_binds(client, monkeypatch):
     ids = [add_job(f"Vacature {n}", date=f"2026-10-0{n}") for n in range(1, 5)]
     warnings = []
     monkeypatch.setattr(job_walk.log, "warning", lambda *args: warnings.append(args))
@@ -28,7 +28,7 @@ def test_the_walk_takes_every_live_vacancy_and_says_when_its_cap_binds(client, m
     assert len(warnings) == 1
 
 
-def test_a_partial_rerank_ranks_the_newest_and_leaves_routing_to_the_worker(client, monkeypatch):  # noqa: F811
+def test_a_partial_rerank_ranks_the_newest_and_leaves_routing_to_the_worker(client, monkeypatch):
     for n in range(1, 4):
         add_job(f"Vacature {n}", date=f"2026-10-0{n}")
     routed = []
@@ -40,7 +40,7 @@ def test_a_partial_rerank_ranks_the_newest_and_leaves_routing_to_the_worker(clie
     assert routed == [3]
 
 
-def test_onboarding_ranks_part_in_the_request_and_the_whole_in_the_worker(flow, monkeypatch):  # noqa: F811
+def test_onboarding_ranks_part_in_the_request_and_the_whole_in_the_worker(flow, monkeypatch):
     passes = []
     monkeypatch.setattr(ranking, "rerank_all", lambda *args, **kwargs: passes.append(kwargs.get("limit")) or 0)
     _add_jobs()

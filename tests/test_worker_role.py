@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app import config, runtime, runtime_lock, scheduler, store, tasks, worker
-from tests.test_jobs_page import client, soup  # noqa: F401
 
 
 @pytest.mark.parametrize(
@@ -125,7 +124,7 @@ def _admin_state(monkeypatch, seen):
     return pages._worker_state()
 
 
-def test_admin_knows_a_live_and_a_silent_worker(client, monkeypatch):  # noqa: F811
+def test_admin_knows_a_live_and_a_silent_worker(client, monkeypatch):
     assert _admin_state(monkeypatch, datetime.now(UTC))["alive"] is True
     late = datetime.now(UTC) - timedelta(minutes=10)
     assert _admin_state(monkeypatch, late)["alive"] is False

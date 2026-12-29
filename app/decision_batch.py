@@ -1,0 +1,175 @@
+"""Bounded System One decisions. Publish in rank order and keep the provider calls separate."""
+
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
+
+from . import profile, ranking, store, systemone, tasks, tenancy
+from .ai_budget import BudgetExceeded, budget_reached
+from .config import env
+from .scoring import eligibility
+
+SYSTEMONE_PARALLEL = 6
+
+
+def _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete):
+    """Keep the ranked walk lazy. A later wave observes the results of earlier ones."""
+    position = 0
+    for job, known in ranked:
+        if eligibility.conflicts(job, preferences) or ranking.excluded_from_matching(job):
+            continue
+        position += 1
+        key = systemone.job_signals_key(job, signal_digest)
+        fact_key = systemone.facts_key(job)
+        facts = known["answers"] if known and known.get("key") == fact_key else None
+        if incomplete and job["id"] in incomplete:
+            continue  # no second paid attempt within the same match run
+        if job["signals_key"] == key:
+            saved = ranking.signals_of(job) or {}
+            if facts is None:  # A combined answer from before facts were shared.
+                old = systemone.facts_from_signals(saved)
+                if old:
+                    store.save_job_facts(job["id"], fact_key, old)
+                    facts = old
+            if saved.get("fit") is not None:
+                continue
+        wants_fit = position <= fit_top
+        if facts is not None and not wants_fit and job["signals_key"] == f"facts:{fact_key}":
+            continue
+        yield job, key, fact_key, facts, wants_fit
+
+
+def run(
+    ranked, preferences, feedback_data, digest_base, summary, incomplete, *, ask_one, calls_remaining
+) -> str:
+    """Spend one batch of the daily calls on the most promising jobs first.
+
+    Facts about a vacancy are asked once for all accounts and survive profile edits; the
+    personal fit is only asked for the jobs ranked highest for this account. Returns
+    "covered" when every job above the fit line has its answer, "spent" when the batch
+    ran out, "budget" for the shared cap and "failed" on repeated errors.
+    """
+    excerpt = profile.read_public_excerpt(4000)
+    questions = systemone.questions_for(preferences)
+    batch = int(env("SYSTEMONE_BATCH"))
+    calls_left = max(0, min(batch, calls_remaining()))
+    fit_top = int(env("SYSTEMONE_FIT_TOP"))
+    top_waiting = False
+
+    ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
+    signal_digest = systemone.signals_digest(excerpt, preferences=preferences, questions=questions)
+    consecutive_failures = 0
+    pending = _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete)
+    slots = threading.Lock()
+    stopped = threading.Event()
+
+    def ask(job, state, questions):
+        nonlocal calls_left
+        if tasks.stopping():
+            raise tasks.Interrupted("De beoordeling is onderbroken door een herstart.")
+        # The wave already fits the batch count. The transport still reserves
+        # each real charge atomically against concurrent work and the daily cap.
+        if stopped.is_set() or budget_reached(jev=True) or not calls_remaining():
+            raise BudgetExceeded()
+        with slots:
+            calls_left -= 1
+        try:
+            return ask_one(job, state, questions)
+        except (systemone.SystemOneUnavailable, BudgetExceeded, tasks.Interrupted):
+            stopped.set()
+            raise
+
+    def assess(item, ask_fit):
+        job, key, fact_key, facts, _ = item
+        if facts is None:
+            facts = ask(job, systemone.compose_facts_state(job), systemone.facts_questions())
+            store.save_job_facts(job["id"], fact_key, facts)
+        answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
+        if ask_fit:
+            answers.update(ask(
+                job, systemone.compose_state(job, excerpt, preferences=preferences),
+                systemone.personal_questions(questions),
+            ))
+        return answers, key if ask_fit else f"facts:{fact_key}"
+
+    def publish(job, key, answers, new_key):
+        signals = systemone.signals_from_answers(answers, questions)
+        if new_key == key and signals["fit"] is None:
+            # Retain the actual personal question key, even for a partial
+            # answer. Only an answer with a score satisfies the fit gate.
+            if incomplete is not None:
+                incomplete.add(job["id"])
+            summary["failed"] = summary.get("failed", 0) + 1
+            summary["errors"].append(f"job {job['id']} systemone: ontbrekende score")
+            summary["incomplete_fit"] = True
+        raw = json.dumps(signals, ensure_ascii=False)
+        rank, _ = ranking.rank_for({**job, "typed_signals": raw}, preferences, feedback_data, signals, digest_base)
+        store.update_job_signals(
+            job["id"], rank, raw, new_key, float(signals["confidence"]),
+            expected_vote=int(job["vote"] or 0),
+        )
+
+    # Try the highest ranked job first. A broken provider must not receive a
+    # whole wave of calls before we have seen even one successful answer.
+    width = 1
+    with ThreadPoolExecutor(max_workers=SYSTEMONE_PARALLEL) as pool:
+        while True:
+            if tasks.stopping():
+                raise tasks.Interrupted("De beoordeling is onderbroken door een herstart.")
+            # At most two calls per job (facts then fit). If only one slot
+            # remains it belongs to the first eligible request in rank order.
+            size = min(width, max(1, calls_left // 2)) if calls_left else 100
+            wave = list(islice(pending, size))
+            if not wave:
+                break
+            work = []
+            available = calls_left
+            for item in wave:
+                job, key, _fact_key, facts, wants_fit = item
+                if not available:
+                    top_waiting |= wants_fit
+                    if facts is None or (wants_fit and ranking.signals_of(job)):
+                        continue
+                ask_fit = wants_fit and available > int(facts is None)
+                top_waiting |= wants_fit and not ask_fit
+                needed = facts is None or ask_fit
+                result = pool.submit(tenancy.capture(assess), item, ask_fit) if needed else None
+                work.append((item, result))
+            outcome = ""
+            for item, result in work:
+                job, key, *_ = item
+                try:
+                    answers, new_key = result.result() if result else assess(item, False)
+                    publish(job, key, answers, new_key)
+                    if result:
+                        summary["signals"] += 1
+                    consecutive_failures = 0
+                    if incomplete and len(incomplete) >= 3:
+                        outcome = "failed"
+                except tasks.Interrupted:
+                    stopped.set()
+                    raise
+                except BudgetExceeded:
+                    if not outcome:
+                        outcome = "budget" if budget_reached(jev=True) else "spent"
+                        summary["budget_reached"] = budget_reached()
+                except Exception as exc:
+                    if incomplete is not None:
+                        incomplete.add(job["id"])
+                    summary["incomplete_fit"] = True
+                    summary["failed"] = summary.get("failed", 0) + 1
+                    summary["errors"].append(f"job {job['id']} systemone: {type(exc).__name__}")
+                    consecutive_failures += 1
+                    if isinstance(exc, systemone.SystemOneUnavailable):
+                        outcome = "failed"
+                    elif consecutive_failures == 3:
+                        summary["errors"].append("systemone gestopt na 3 opeenvolgende fouten")
+                        outcome = "failed"
+            if outcome:
+                return outcome
+            if summary["signals"] and not consecutive_failures and not summary.get("incomplete_fit"):
+                width = SYSTEMONE_PARALLEL
+    return "spent" if top_waiting else "covered"

@@ -42,12 +42,12 @@
     {% if draft.stale %}
     <p role="alert">Dit voorstel is verouderd. Verwerp het en maak een nieuw voorstel met je huidige gegevens.</p>
     {% else %}
-    <p><strong>Er ligt een voorstel klaar.</strong> Hieronder zie je wat er verandert. Groen komt erbij, rood verdwijnt.</p>
+    <p><strong>Er ligt een voorstel klaar.</strong> Hieronder zie je wat er verandert. Een plus betekent toegevoegd, een min betekent verwijderd.</p>
     {% endif %}
-    <pre class="diff" tabindex="0" aria-label="Wijzigingen in je profiel">{% for line in (draft_diff or '').splitlines() %}{% if line.startswith('+++') or line.startswith('---') %}{% elif line.startswith('@@') %}<span class="hunk">…</span>{{ "\n" }}{% elif line.startswith('+') %}<span class="add">{{ line[1:] }}</span>{{ "\n" }}{% elif line.startswith('-') %}<span class="del">{{ line[1:] }}</span>{{ "\n" }}{% else %}{{ line[1:] }}{{ "\n" }}{% endif %}{% else %}Geen tekstuele verschillen.{% endfor %}</pre>
+    <pre class="diff" tabindex="0" aria-label="Wijzigingen in je profiel">{% for line in (draft_diff or '').splitlines() %}{% if line.startswith('+++') or line.startswith('---') %}{% elif line.startswith('@@') %}<span class="hunk">…</span>{{ "\n" }}{% elif line.startswith('+') %}<span class="add">+ {{ line[1:] }}</span>{{ "\n" }}{% elif line.startswith('-') %}<span class="del">− {{ line[1:] }}</span>{{ "\n" }}{% else %}{{ line[1:] }}{{ "\n" }}{% endif %}{% else %}Geen tekstuele verschillen.{% endfor %}</pre>
     <div class="btn-row">
       {% if not draft.stale %}
-      <form method="post" action="/profile/consolidate/accept"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">{% include '_csrf.html' %}<button class="button primary" type="submit">{{ ui.icon('check') }}Overnemen</button></form>
+      <form method="post" action="/profile/consolidate/accept"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">{% include '_csrf.html' %}<button class="button" type="submit">{{ ui.icon('check') }}Overnemen</button></form>
       {% endif %}
       <form method="post" action="/profile/consolidate/discard"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">{% include '_csrf.html' %}<button class="button" type="submit">{{ ui.icon('x') }}Verwerpen</button></form>
     </div>
@@ -58,13 +58,13 @@
       <summary><span>Voorstel eerst aanpassen</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
       <form method="post" action="/profile/consolidate/save-draft"><input type="hidden" name="draft_key" value="{{ draft.draft_key }}">
         {% include '_csrf.html' %}
-        <div class="field"><label for="draft_profile">Profieltekst</label><textarea id="draft_profile" class="prose-edit" name="profile_md" data-autogrow>{{ draft_profile_text }}</textarea></div>
+        <div class="field"><label for="draft_profile">Profieltekst</label><textarea id="draft_profile"{% if draft_error %} aria-invalid="true" aria-describedby="draft-error"{% endif %} class="prose-edit" name="profile_md" data-autogrow>{{ draft_profile_text }}</textarea></div>
         <details class="disclosure">
           <summary><span class="small">Voorkeuren als JSON (geavanceerd)</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
-          <div class="field"><label for="draft_preferences">Voorkeuren (JSON)</label><textarea id="draft_preferences" class="doc-edit" name="preferences">{{ draft_preferences_text }}</textarea></div>
+          <div class="field"><label for="draft_preferences">Voorkeuren (JSON)</label><textarea id="draft_preferences"{% if draft_error %} aria-invalid="true" aria-describedby="draft-error"{% endif %} class="doc-edit" name="preferences">{{ draft_preferences_text }}</textarea></div>
           <div class="grid two"><div><p class="small muted">Nu</p><pre class="doc">{{ preferences | tojson(indent=2) }}</pre></div><div><p class="small muted">Voorstel</p><pre class="doc">{{ draft_preferences_text }}</pre></div></div>
         </details>
-        {% if draft_error %}<p class="warn-text">{{ draft_error }}</p>{% endif %}
+        {% if draft_error %}<p id="draft-error" class="warn-text" role="alert">{{ draft_error }}</p>{% endif %}
         <div class="btn-row"><button class="button" type="submit">Aanpassingen bewaren</button></div>
       </form>
     </details>
@@ -72,17 +72,17 @@
   {% else %}
     <p>{% if new_answer_chars %}Je hebt sinds de laatste keer nieuwe antwoorden gegeven. Maak een voorstel om ze in je profiel te verwerken.{% else %}Er zijn geen nieuwe antwoorden sinds de laatste keer. Nieuwe antwoorden komen uit de <a href="/start/vragen">drie korte vragen</a> van de snelle start.{% endif %}</p>
     <div class="btn-row">
-      <form method="post" action="/profile/consolidate">
+      <form method="post" action="/profile/consolidate" data-pending-form>
         {% include '_csrf.html' %}
         <input type="hidden" name="full" value="0">
-        <button class="button primary" type="submit" {% if bootstrap_status == "running" %}disabled{% endif %}>{{ ui.icon('sparkles') }}Maak een voorstel</button>
+        <button class="button" type="submit" {% if bootstrap_status == "running" %}disabled{% endif %}>{{ ui.icon('sparkles') }}Maak een voorstel</button>
       </form>
     </div>
     <p class="small subtle">Duurt 20 tot 90 seconden. Je ziet eerst wat er verandert.</p>
     <details class="disclosure">
       <summary><span class="small">Meer opties</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
       <p class="small muted">Een volledige herziening leest al je antwoorden en bronmateriaal opnieuw. Gebruik dit als je profiel niet meer klopt.</p>
-      <form method="post" action="/profile/consolidate">
+      <form method="post" action="/profile/consolidate" data-pending-form>
         {% include '_csrf.html' %}
         <input type="hidden" name="full" value="1">
         <button class="button" type="submit" {% if bootstrap_status == "running" %}disabled{% endif %}>Volledige herziening maken</button>
@@ -94,37 +94,15 @@
 {% endif %}
 
 
-<section class="notes-part" id="versies" aria-labelledby="versies-title">
-  <h2 id="versies-title">Versies</h2>
-  <p class="small muted">Elke wijziging bewaart de tekst van daarvoor. Zo zie je wat er veranderde, en kun je altijd terug.</p>
-  <ol class="version-history">
-    {% for v in history %}
-    <li>
-      <details>
-        <summary>
-          <span class="version-when">{{ ui.nl_date(v.created_at, time=True) }}</span>
-          <span class="version-what">{{ v.note or 'Wijziging' }}</span>
-          <span class="version-count small">{% if v.added %}<span class="add">+{{ v.added }}</span>{% endif %}{% if v.removed %}<span class="del">−{{ v.removed }}</span>{% endif %}</span>
-          {{ ui.icon('chevron-down', 'chev') }}
-        </summary>
-        {% if v.lines %}<pre class="diff" tabindex="0" aria-label="Wat er veranderde">{% for kind, line in v.lines %}<span class="{{ kind }}">{{ line }}</span>{% endfor %}{% if v.more %}<span class="hunk">en nog {{ v.more }} regels</span>{% endif %}</pre>{% else %}<p class="small muted">Geen verschil in de tekst.</p>{% endif %}
-        <form method="post" action="/profile/restore/{{ v.id }}" class="inline-form" data-pending-form>{% include '_csrf.html' %}<button class="button small" type="submit">Zet de tekst van vóór deze wijziging terug</button></form>
-      </details>
-    </li>
-    {% else %}
-    <li class="subtle">Nog geen eerdere versies.</li>
-    {% endfor %}
-  </ol>
-</section>
-
 <section class="section" id="bewerken" aria-labelledby="bewerken-title">
   <details class="panel disclosure" {% if profile_error %}open{% endif %}>
     <summary><h2 id="bewerken-title">Je hele profiel in één keer bewerken</h2>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <form method="post" action="/profile/save">
       {% include '_csrf.html' %}
       <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een kop met <code>#</code> of <code>##</code> begint een nieuw onderdeel. Tekst onder <code>## Privé</code> of <code>## Open vragen</code> blijft privé tot het volgende onderdeel. Gebruik <code>###</code> voor tussenkopjes die privé moeten blijven.</p>
-      <textarea class="prose-edit prose-edit-full" id="profile-editor" name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text or profile_md }}</textarea>
-      <div class="btn-row"><button class="button primary" type="submit">Opslaan als nieuwe versie</button><span class="small subtle" id="editor-stats">{{ editor_chars }} tekens · {{ editor_lines }} regels</span></div>
+      <textarea class="prose-edit prose-edit-full" id="profile-editor"{% if profile_error %} aria-invalid="true" aria-describedby="profile-error"{% endif %} name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text or profile_md }}</textarea>
+      {% if profile_error %}<p id="profile-error" class="warn-text" role="alert">{{ profile_error }}</p>{% endif %}
+      <div class="btn-row"><button class="button" type="submit">Opslaan als nieuwe versie</button><span class="small subtle" id="editor-stats">{{ editor_chars }} tekens · {{ editor_lines }} regels</span></div>
     </form>
   </details>
 </section>

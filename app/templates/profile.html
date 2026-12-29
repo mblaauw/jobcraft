@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% block title %}Profiel · Jobcraft{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/cv.css">{% endblock %}
+{% block title %}{{ {'cv': 'Mijn cv', 'zoek': 'Wat ik zoek', 'positie': 'Mijn positie', 'notities': 'Notities', 'versies':'Versies'}.get(tab, 'Profiel') }} · Jobcraft{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/cv.css?v={{ asset_version }}">{% endblock %}
 
 
 {% block content %}
@@ -20,6 +20,7 @@
   <a href="?tab=zoek"{% if tab == 'zoek' %} aria-current="page"{% endif %}>Wat ik zoek</a>
   <a href="?tab=positie"{% if tab == 'positie' %} aria-current="page"{% endif %}>Hoe je overkomt</a>
   <a href="?tab=notities"{% if tab == 'notities' %} aria-current="page"{% endif %}>Notities{% if draft %} <span class="badge">1</span>{% endif %}</a>
+  <a href="?tab=versies"{% if tab == 'versies' %} aria-current="page"{% endif %}>Versies</a>
 </nav>
 
 {% if saved and saved not in ('zoek', 'home', 'woorden') %}
@@ -42,17 +43,21 @@
 {% elif error == "draft" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
 {% endif %}
-{% if profile_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>{{ profile_error }}</span></div>{% endif %}
 {% if pref_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Voorkeuren niet opgeslagen: {{ pref_error }}</span></div>{% endif %}
 {% if draft and not saved and not error and not draft.stale %}
   <div class="banner ok">{{ ui.icon('sparkles') }}<span>Er ligt een voorstel klaar om je profiel bij te werken. <a href="?tab=notities#bijwerken">Bekijk wat er verandert</a></span></div>
 {% endif %}
 {% if bootstrap_status == "running" %}
   <div class="banner" data-auto-refresh="5000">{{ ui.icon('clock') }}<span>Je profielvoorstel wordt gemaakt. Dit duurt 20 tot 90 seconden.</span></div>
-{% elif bootstrap_status == "interrupted" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het maken van een voorstel is onderbroken door een herstart. Probeer het opnieuw.</span></div>
-{% elif bootstrap_status.startswith("error") %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het voorstel kon niet worden gemaakt.</span><details><summary>Technische toelichting</summary>{{ bootstrap_status[7:] }}</details></div>
+{% elif bootstrap_status == "interrupted" or bootstrap_status.startswith("error") %}
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}
+    <span>{% if bootstrap_status == "interrupted" %}Het maken van je profielvoorstel is onderbroken.{% else %}Je profielvoorstel kon niet worden gemaakt. {{ proposal_failure }}{% endif %}</span>
+    <form action="/profile/consolidate" method="post" data-pending-form>
+      {% include '_csrf.html' %}
+      {% if proposal_full %}<input type="hidden" name="full" value="1">{% endif %}
+      <button type="submit" class="button small">Voorstel opnieuw maken</button>
+    </form>
+  </div>
 {% endif %}
 
 {% if tab == 'cv' %}
@@ -66,8 +71,10 @@
 </div>
 {% elif tab == 'positie' %}
 {% include "_profile_position.html" %}
+{% elif tab == 'versies' %}
+{% include "_versions.html" %}
 {% else %}
 {% include "_notes.html" %}
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if tab == 'zoek' %}<script src="/static/start.js" defer></script>{% endif %}{% endblock %}
+{% block scripts %}{% if tab == 'zoek' %}<script src="/static/start.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}

@@ -1,0 +1,22 @@
+<section class="notes-part" id="versies" aria-labelledby="versies-title">
+  <h2 id="versies-title">Versies</h2>
+  <p class="small muted">Elke wijziging bewaart de tekst van daarvoor. Zo zie je wat er veranderde, en kun je altijd terug.</p>
+  <ol class="version-history">
+    {% for v in history %}
+    <li>
+      <details>
+        <summary>
+          <span class="version-when">{{ ui.nl_date(v.created_at, time=True) }}</span>
+          <span class="version-what">{% if v.restored %}Teruggezet naar {{ ui.nl_date(v.restored, time=True) }}{% else %}{{ v.note or 'Wijziging' }}{% endif %}</span>
+          <span class="version-count small">{% if v.added %}<span class="add">+{{ v.added }}</span>{% endif %}{% if v.removed %}<span class="del">−{{ v.removed }}</span>{% endif %}</span>
+          {{ ui.icon('chevron-down', 'chev') }}
+        </summary>
+        {% if v.lines %}<pre class="diff" tabindex="0" aria-label="Wat er veranderde">{% for kind, line in v.lines %}<span class="{{ kind }}">{{ '+' if kind == 'add' else '−' }} {{ line }}</span>{% endfor %}{% if v.more %}<span class="hunk">en nog {{ v.more }} regels</span>{% endif %}</pre>{% else %}<p class="small muted">Geen verschil in de tekst.</p>{% endif %}
+        <form method="post" action="/profile/restore/{{ v.id }}" class="inline-form" data-pending-form>{% include '_csrf.html' %}<button class="button small" type="submit">Zet de tekst van vóór deze wijziging terug</button></form>
+      </details>
+    </li>
+    {% else %}
+    <li class="subtle">Nog geen eerdere versies.</li>
+    {% endfor %}
+  </ol>
+</section>

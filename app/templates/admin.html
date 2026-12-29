@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% block styles %}<link rel="stylesheet" href="/static/admin.css?v={{ asset_version | default('') }}">{% endblock %}
 {% block title %}Overzicht · Jobcraft{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -55,7 +56,7 @@
   {% if attention %}
   <ul class="attention">
     {% for item in attention %}
-    <li class="{{ item.level }}">{{ ui.icon('triangle-alert' if item.level == 'warn' else 'info') }}<span>{{ item.text }}</span>{% if item.href %}<a class="small" href="{{ item.href }}">{{ item.label }}</a>{% endif %}</li>
+    <li class="{{ item.level }}">{{ ui.icon('triangle-alert' if item.level == 'warn' else 'info') }}<div>{{ item.text }}{% if item.detail %}<details><summary>Details</summary><code>{{ item.detail }}</code></details>{% endif %}</div>{% if item.href %}<a class="small" href="{{ item.href }}">{{ item.label }}</a>{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}

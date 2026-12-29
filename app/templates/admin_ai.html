@@ -1,14 +1,21 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% block title %}AI · Jobcraft{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/admin.css?v={{ asset_version | default('') }}">{% endblock %}
+{% block title %}AI · {{ tab | capitalize }} · Jobcraft{% endblock %}
 {% block content %}
 <div class="page-head"><div>
   <h1>AI</h1>
-  <p class="lede">Welk model welke taak doet, wat dat kost, en wat elke aanroep kreeg en teruggaf.</p>
+  <p class="lede">Kies modellen per taak, volg het verbruik en bekijk eerdere aanvragen.</p>
+  <nav class="status-tabs users-tabs" aria-label="AI">
+    {% for key in ('modellen', 'gebruik', 'logboek') %}
+    <a href="?tab={{ key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ key | capitalize }}</a>
+    {% endfor %}
+  </nav>
 </div></div>
 {% if notice %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ notice }}</span></p>{% endif %}
 {% if failed %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>{{ failed }}</span></p>{% endif %}
 
+{% if tab == 'modellen' %}
 {% if not llm_bound or not jev_bound %}
 <div class="banner warn" role="status"><div>
   <strong>Controleer de maxima per aanvraag</strong>
@@ -18,15 +25,19 @@
 </div></div>
 {% endif %}
 <section class="panel" aria-labelledby="routes-title">
-  <h2 id="routes-title">Model per taak</h2>
+  <div class="model-save">
+    <h2 id="routes-title">Model per taak</h2>
+    <button class="button primary" type="submit" form="routes-form">Modelkeuze opslaan</button>
+  </div>
+  {% if overview.kinds | sum(attribute="held") %}<p class="small"><a href="?tab=gebruik">Bekijk openstaande reserveringen in Gebruik</a></p>{% endif %}
   {% if probe_ready %}<p class="small muted">Testen doet één aanvraag op je eigen AI-budget. Een nieuwe poging telt ook mee.</p>
   {% elif llm_bound %}<p class="small muted">Testen is uitgeschakeld. Controleer de AI-verbinding en of je daglimiet ruimte laat voor een aanvraag.</p>{% endif %}
-  <p class="small muted">Leeg betekent de standaard. De keuze geldt meteen voor nieuwe aanroepen, ook in de worker. Het tweede vak zegt hoe lang het model mag nadenken: korter maakt een denkend model vaak een paar keer sneller. Weigert een model die keuze, dan antwoordt het zonder.</p>
+  <p class="small muted">Laat het model leeg voor de standaardkeuze. Kies daarnaast hoeveel tijd het model mag nemen om na te denken. Sommige modellen bepalen die tijd zelf.</p>
   <form method="post" action="/admin/ai/modellen" id="routes-form" data-pending-form>{% include '_csrf.html' %}</form>
   <datalist id="known-models">{% for name in available %}<option value="{{ name }}"></option>{% endfor %}</datalist>
   {% for stage in stages %}
-  <div class="route-group">
-    <h3>{{ stage.label }}</h3>
+  <details class="route-group" name="ai-stage"{% if loop.first %} open{% endif %}>
+    <summary><h3>{{ stage.label }}</h3></summary>
     <div class="route-list">
       {% for role in stage.roles %}
       <div class="route-row">
@@ -37,12 +48,12 @@
       </div>
       {% endfor %}
     </div>
-  </div>
+  </details>
   {% endfor %}
-  <div class="btn-row"><button class="button primary" type="submit" form="routes-form">Modelkeuze opslaan</button></div>
   <p class="small muted">Test werkt met de opgeslagen keuze en kost één heel kleine aanroep. De snelle beoordeling (Jev) loopt via Runware en stel je in met <code>SYSTEMONE_MODEL</code>.</p>
 </section>
 
+{% elif tab == 'gebruik' %}
 <div class="grid two">
   <section class="panel" aria-labelledby="usage-title">
     <h2 id="usage-title">Gebruik per soort</h2>
@@ -66,15 +77,17 @@
   </section>
 </div>
 
+{% else %}
 <section class="panel panel-flush" aria-labelledby="log-title">
   <div class="padded">
     <h2 id="log-title">Logboek</h2>
     <p class="small muted">Bewaartermijn voor dit logboek is {{ retention }} {{ 'dag' if retention == 1 else 'dagen' }}. {% if log_content %}Diagnose staat aan. Invoer en uitvoer worden op de server opgeslagen en kunnen persoonlijke gegevens bevatten. Hier zie je alleen de inhoud van je eigen aanroepen.{% else %}Bij nieuwe aanroepen bewaren we alleen gebruiksgegevens. Eerdere diagnosegegevens blijven bewaard tot de termijn verloopt.{% endif %}</p>
     <form method="get" class="log-filters" data-autosubmit>
+      <input type="hidden" name="tab" value="logboek">
       <div class="field"><label for="f-agent">Taak</label><select id="f-agent" name="taak"><option value="">Alle</option>{% for role, label in labels.items() %}<option value="{{ role }}"{% if filter_agent == role %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="field"><label for="f-owner">Account</label><select id="f-owner" name="account"><option value="">Alle</option>{% for id, name in names.items() %}<option value="{{ id }}"{% if filter_owner == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="f-model">Model</label><input id="f-model" name="model" value="{{ filter_model }}" list="known-models" autocomplete="off"></div>
-      <noscript><button class="button small" type="submit">Filter</button></noscript>
+      <div class="field"><label for="f-model">Model</label><input id="f-model" name="model" value="{{ filter_model }}" autocomplete="off"></div>
+      <button class="button small" type="submit">Filter</button>
     </form>
   </div>
   <div class="table-scroll" role="region" aria-label="AI-aanroepen" tabindex="0">
@@ -98,5 +111,11 @@
       </tbody>
     </table>
   </div>
+  <nav class="padded btn-row" aria-label="Logboekpagina">
+    {% if previous %}<a class="button" rel="prev" href="{{ previous }}">Vorige</a>{% endif %}
+    <span aria-current="page">Pagina {{ page }}</span>
+    {% if following %}<a class="button" rel="next" href="{{ following }}">Volgende</a>{% endif %}
+  </nav>
 </section>
+{% endif %}
 {% endblock %}

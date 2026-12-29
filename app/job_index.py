@@ -30,10 +30,10 @@ from pathlib import Path
 import numpy as np
 
 from . import config, feedback, memory, store
+from .config import env
 
 log = logging.getLogger("jobcraft")
 
-DEFAULT_MODEL = "/opt/models/potion-multilingual-128M"
 COMMON_SHARE = 0.2
 MAX_WORDS = 300
 WORD = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\-]+")
@@ -46,13 +46,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def model_path() -> str:
-    return os.environ.get("EMBED_MODEL", DEFAULT_MODEL).strip()
+    return env("EMBED_MODEL").strip()
 
 
 def model_available() -> bool:
     """A local folder in a process that may run it: the web container has too little memory."""
     path = model_path()
-    if os.environ.get("APP_ROLE", "all").strip() == "web":
+    if env("APP_ROLE").strip() == "web":
         return False
     return bool(path) and path != "0" and Path(path, "model.safetensors").exists()
 

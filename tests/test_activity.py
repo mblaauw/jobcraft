@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from app import activity, auth, store
-from tests.test_jobs_page import add_job, client, soup  # noqa: F401
+from tests.test_jobs_page import add_job, soup
 from tests.test_route_permissions import ADMIN, USER
 
 
@@ -15,7 +15,7 @@ def _log(client_) -> list[dict]:
     return [json.loads(line) for path in sorted(activity._directory(owner).glob("*.jsonl")) for line in path.read_text().splitlines()]
 
 
-def test_views_and_actions_are_logged_by_kind_without_their_content(client, monkeypatch):  # noqa: F811
+def test_views_and_actions_are_logged_by_kind_without_their_content(client, monkeypatch):
     monkeypatch.setattr(activity, "_last", {})
     job_id = add_job("Geheime Vacature")
     before = len(_log(client))
@@ -33,7 +33,7 @@ def test_views_and_actions_are_logged_by_kind_without_their_content(client, monk
     assert rows[1]["route"] == "/jobs/{job_id}" and rows[2]["method"] == "POST"
 
 
-def test_a_page_that_reloads_itself_is_one_view_and_polls_are_none(client, monkeypatch):  # noqa: F811
+def test_a_page_that_reloads_itself_is_one_view_and_polls_are_none(client, monkeypatch):
     monkeypatch.setattr(activity, "_last", {})
     before = len(_log(client))
     for _ in range(4):
@@ -60,7 +60,7 @@ def test_old_days_are_removed(monkeypatch):
     assert [path.stem for path in directory.glob("*.jsonl")] != [] and not (directory / "2020-01-01.jsonl").exists()
 
 
-def test_only_an_administrator_reads_it_and_sees_who_was_active(client, monkeypatch):  # noqa: F811
+def test_only_an_administrator_reads_it_and_sees_who_was_active(client, monkeypatch):
     monkeypatch.setattr(activity, "_last", {})
     client.get("/sollicitaties")
     assert client.get("/users/gebruik").status_code == 403

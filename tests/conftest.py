@@ -37,7 +37,7 @@ _REAL_DATA_EXISTED = (REPO_ROOT / "data").exists()
 _REAL_RUNTIME_EXISTED = (REPO_ROOT / ".runtime").exists()
 _REAL_SEED_EXISTED = (REPO_ROOT / "seed").exists()
 
-from app import config, docs, feedback, interview_state, profile, sources, store, tenancy  # noqa: E402
+from app import config, docs, feedback, profile, sources, store, tenancy  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -61,9 +61,6 @@ def isolated_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(profile, "INTERVIEW_PLAN_FILE", profile_dir / "interview-plan.md")
     monkeypatch.setattr(profile, "HISTORY_DIR", profile_dir / "history")
     monkeypatch.setattr(profile, "DRAFTS_DIR", profile_dir / "drafts")
-    monkeypatch.setattr(interview_state, "STATE_FILE", profile_dir / "interview-state.json")
-    monkeypatch.setattr(interview_state, "PLAN_FILE", profile_dir / "interview-plan.md")
-    monkeypatch.setattr(interview_state, "ANSWER_LOG_FILE", profile_dir / "answer-log.md")
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", profile_dir / "feedback.json")
     monkeypatch.setattr(docs, "DOC_TEMPLATES_DIR", data / "templates")
     monkeypatch.setattr(docs, "CV_TEMPLATE", data / "templates" / "cv-template.docx")
@@ -104,3 +101,152 @@ def guard_real_workspace():
         current = (_REAL_DB.stat().st_size, _REAL_DB.stat().st_mtime_ns)
         assert current == _REAL_DB_STATE, "tests modified the real data/app.db"
     shutil.rmtree(SESSION_ROOT, ignore_errors=True)
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    from bs4 import BeautifulSoup
+    from fastapi.testclient import TestClient
+
+    from app import auth, feedback, geo, main, matching, ranking
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "app.db")
+    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path / "runtime")
+    monkeypatch.setattr(config, "APP_USER", "test")
+    monkeypatch.setattr(config, "APP_PASSWORD", "test-password")
+    store.init_db()
+    auth.init_auth()
+    monkeypatch.setattr(matching, "current_digest", lambda: "test")
+    monkeypatch.setattr(ranking, "queue_depth", lambda digest, **kwargs: 0)
+    monkeypatch.setattr(
+        feedback,
+        "load",
+        lambda: {"counts": {"up": 2, "down": 1}, "liked_keywords": [], "disliked_keywords": []},
+    )
+    monkeypatch.setattr(feedback, "rebuild", lambda: None)
+    monkeypatch.setattr(ranking, "rerank_all", lambda: None)
+    monkeypatch.setattr(
+        geo, "home", lambda: {"label": "Amsterdam", "lat": 52.37, "lon": 4.9, "bike_minutes": 30, "transit_minutes": 35}
+    )
+    monkeypatch.setattr(
+        geo,
+        "times",
+        lambda location, *args, **kwargs: {"transit_min": 99, "ebike_min": 99, "car_min": 60}
+        if location == "far"
+        else {"transit_min": None, "located": True},
+    )
+    # No lifespan: don't start the LLM client or initialise personal files.
+    client = TestClient(main.app)
+    token = BeautifulSoup(client.get("/login").text, "html.parser").select_one(
+        'input[name="_csrf"]'
+    )["value"]
+    response = client.post(
+        "/login",
+        data={"username": "test", "password": "test-password", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    token = BeautifulSoup(client.get("/jobs").text, "html.parser").select_one(
+        'input[name="_csrf"]'
+    )["value"]
+    client.headers["x-csrf-token"] = token
+    yield client
+    client.close()
+
+
+@pytest.fixture()
+def world(tmp_path, monkeypatch):
+    from app import job_index
+    from tests.embedding_helpers import fake_embed
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "app.db")
+    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path / "runtime")
+    store.init_db()
+    monkeypatch.setattr(job_index, "model_available", lambda: True)
+    monkeypatch.setattr(job_index, "embed", fake_embed)
+    job_index._cache.clear()
+    yield
+    job_index._cache.clear()
+
+
+@pytest.fixture()
+def flow(client, monkeypatch):
+    from app import ranking
+    from app.routers import start as start_routes
+
+    """The jobs-page fixture replaces ranking pieces; this flow needs the real rerank."""
+    monkeypatch.setattr(ranking, "rerank_all", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(start_routes.feedback, "rebuild", lambda: None)
+    return client
+
+
+@pytest.fixture()
+def two_accounts():
+    from docx import Document
+    from pypdf import PdfWriter
+
+    from app import auth
+
+    auth.init_auth()
+    auth._insert_user("member", "member", "Lid", "user", "member-password-1")
+    job_id, _ = store.upsert_job({
+        "source_id": "test", "url": "https://example.test/1", "title": "Adviseur",
+        "description": "Maak een advies.", "content_hash": "job",
+    })
+    for owner in ("legacy", "member"):
+        with tenancy.scope({"id": owner}):
+            folder = config.jobs_dir() / "application"
+            folder.mkdir(parents=True)
+            docx = folder / "resume-v1.docx"
+            pdf = folder / "resume-v1.pdf"
+            doc = Document()
+            doc.add_paragraph(owner)
+            doc.save(docx)
+            with PdfWriter() as writer:
+                writer.add_blank_page(width=200, height=300)
+                writer.add_metadata({"/Title": owner})
+                writer.write(pdf)
+            store.add_document(
+                job_id, "resume", 1, str(docx.relative_to(config.DATA_DIR)),
+                str(pdf.relative_to(config.DATA_DIR)), "{}",
+            )
+            root = config.workspace_dir()
+            (root / "templates" / ".cv-previews").mkdir(parents=True)
+            (root / "templates" / ".cv-previews" / "pending.json").write_text("pending")
+            (root / "templates" / "identity.json").write_text(owner)
+    return config.DATA_DIR
+
+
+@pytest.fixture()
+def make_env(tmp_path, monkeypatch):
+    from app import auth
+    from app.auth import rate_limit
+    from tests.auth_helpers import Env, _build_app
+
+    def factory(app_user="owner", app_password="test-password", suffix="default"):
+        root = tmp_path / suffix
+        monkeypatch.setattr(config, "DATA_DIR", root / "data")
+        monkeypatch.setattr(config, "DB_PATH", root / "data" / "app.db")
+        monkeypatch.setattr(config, "RUNTIME_DIR", root / "runtime")
+        monkeypatch.setattr(config, "APP_USER", app_user)
+        monkeypatch.setattr(config, "APP_PASSWORD", app_password)
+        monkeypatch.delenv("APP_COOKIE_SECURE", raising=False)
+        monkeypatch.setattr(rate_limit, "_failures", {})
+        auth.init_auth()
+        return Env(_build_app(), root)
+
+    return factory
+
+
+@pytest.fixture()
+def env(make_env):
+    return make_env()
+
+
+@pytest.fixture()
+def known_provider_caps(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALL_USD", "0.05")
+    monkeypatch.setenv("LLM_MAX_CALL_TOKENS", "4096")
+    monkeypatch.setenv("SYSTEMONE_MAX_CALL_USD", "0.001")

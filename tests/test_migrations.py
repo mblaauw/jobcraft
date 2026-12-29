@@ -5,7 +5,7 @@ from contextlib import closing
 
 import pytest
 
-from app import config, feedback, interview_state, profile, sources, store
+from app import config, feedback, profile, sources, store
 from app.migrations import MIGRATIONS
 from app.store import schema
 
@@ -68,7 +68,7 @@ def test_runtime_state_reads_from_sqlite_not_removed_files():
     profile.write_profile("## Werk\nDatabase profile", "fixture")
     profile.write_preferences({"notes": "database preferences"})
     profile.append_answer("Vraag?", "Antwoord.")
-    interview_state.ensure_state()
+    store.set_interview_state({"topics": [{"id": "historical"}]})
     feedback.rebuild()
     config.user_path(profile.PROFILE_FILE).unlink()
     config.user_path(profile.PREFERENCES_FILE).unlink()
@@ -76,7 +76,7 @@ def test_runtime_state_reads_from_sqlite_not_removed_files():
     assert profile.read_preferences()["notes"] == "database preferences"
     assert store.list_answers()[0]["answer"] == "Antwoord."
     assert "**Antwoord:** Antwoord." in profile.read_answer_log()
-    assert interview_state.summary()["topics"]
+    assert store.get_interview_state()["topics"] == [{"id": "historical"}]
     assert feedback.load()["counts"] == {"up": 0, "down": 0}
 
 

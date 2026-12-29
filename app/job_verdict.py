@@ -50,7 +50,7 @@ def route_for(job, digest: str | None = None) -> Route:
 
 
 def _can_ask() -> bool:
-    if tenancy.user_id() != tenancy.LEGACY_ID and not profile.profile_exists():
+    if profile.needs_start():
         return False
     return getattr(runtime.manager, "client", None) is not None and not budget_reached()
 
@@ -67,7 +67,7 @@ def state(job) -> dict:
     since = task.get("started_at") or task.get("created_at") or ""
     pending = task["status"] in ("queued", "running")
     failed = task["status"] == "error" and _age(task.get("finished_at")) < RETRY_AFTER_SECONDS
-    return {"pending": pending, "since": since, "failed": failed}
+    return {"pending": pending, "since": since, "failed": failed, "retry": str(task["id"]) if failed else ""}
 
 
 def _enqueue(job, retry: bool = False) -> bool:
@@ -89,6 +89,15 @@ def request(job, decision: Route | None = None) -> bool:
     if decision.outcome not in ("wait", "escalate"):
         return False
     return _enqueue(job)
+
+
+def retry(job, failed_task: str) -> bool:
+    """Retry the exact failed request without turning a quick check into a paid escalation."""
+    if not failed_task or state(job).get("retry") != failed_task or not _can_ask():
+        return False
+    if route_for(job).outcome not in ("wait", "escalate"):
+        return False
+    return _enqueue(job, retry=True)
 
 
 def deeper(job) -> bool:
@@ -115,9 +124,11 @@ def context(job) -> dict:
             reason = {"why": job["match_reason"]}
     decision = None if job["match_score"] is not None else route_for(job, digest)
     asked = request(job, decision) if decision else False
+    current = state(job)
     return {
         "reason": reason,
-        "verdict": {**state(job), "asked": asked},
+        "verdict": {**current, "asked": asked},
+        "can_retry": bool(current["failed"] and decision and decision.outcome in ("wait", "escalate") and _can_ask()),
         "route": decision,
         "grade": systemone.fit_grade(ranking.signals_of(job)),
         "can_deepen": decision is not None and decision.outcome == "act" and _can_ask(),

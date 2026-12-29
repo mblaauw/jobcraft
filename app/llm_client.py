@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import random
 import time
 from collections.abc import Iterator
@@ -17,6 +16,7 @@ from typing import Any
 import httpx
 
 from . import ai_budget
+from .config import env
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -24,6 +24,7 @@ log = logging.getLogger("jobcraft.llm")
 # short JSON verdict is most of the wait: measured on the matcher, 80% of its output tokens.
 REASONING_EFFORTS = ("low", "medium", "high")
 REASONING_OFF = "off"
+RETRY_CAP_SECONDS = 30
 
 
 def reasoning_body(reasoning: str | None) -> dict[str, Any]:
@@ -80,7 +81,7 @@ def _retry_delay(header: str | None, attempt: int) -> float:
         else:
             if math.isfinite(seconds) and seconds >= 0:
                 delay = seconds
-    return min(30, delay + random.uniform(0, 0.25))
+    return min(RETRY_CAP_SECONDS, delay + random.uniform(0, 0.25))
 
 
 class OpenAICompatClient:
@@ -110,7 +111,7 @@ class OpenAICompatClient:
             timeout=httpx.Timeout(timeout, connect=10.0),
             headers={
                 "authorization": f"Bearer {api_key}",
-                "user-agent": f"jobcraft/{os.environ.get('JOBCRAFT_VERSION', '0.1.0')}",
+                "user-agent": f"jobcraft/{env('JOBCRAFT_VERSION')}",
             },
         )
 
@@ -244,26 +245,27 @@ class OpenAICompatClient:
                 else:
                     try:
                         payload = response.json()
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         payload = None
                     if not isinstance(payload, dict):  # a proxy's error page with status 200
                         raise LLMError("LLM response is not JSON")
                     usage = reservation.settle(payload.get("usage"))
-                    try:
-                        choice = payload["choices"][0]
-                        cut_off = choice.get("finish_reason") == "length"
-                        text = (choice.get("message") or {}).get("content")  # a cut-off answer may carry no message
-                    except (KeyError, IndexError, TypeError, AttributeError):
-                        raise LLMError("LLM response has no choices") from None
-                    if cut_off:
+                    choices = payload.get("choices") or []
+                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                        raise LLMError("LLM response has no choices")
+                    if choices[0].get("finish_reason") == "length":
                         # Half an answer: asking again would buy the same half twice more.
                         raise LLMSchemaError("Het antwoord paste niet binnen de limiet per aanroep (LLM_MAX_CALL_TOKENS).", usage)
+                    message = choices[0].get("message")
+                    if message is not None and not isinstance(message, dict):
+                        raise LLMError("LLM response has no text message")
+                    text = message.get("content") if message else None
                     if not isinstance(text, str | None):
                         raise LLMError("LLM response has no text")
-                    # No text at all stays an empty answer, as before: the caller sets that vacancy aside.
+                    # An empty answer is a verdict failure, unlike a malformed provider envelope.
                     return Completion(text=text or "", usage=usage, model=body["model"])
             if attempt < self.max_retries:
-                time.sleep((2**attempt) + random.uniform(0, 0.25))
+                time.sleep(_retry_delay("", attempt))
         raise LLMError(str(last_error or "LLM request failed"))
 
 

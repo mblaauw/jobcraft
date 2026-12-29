@@ -11,13 +11,12 @@ from pathlib import Path
 import pytest
 
 from app import account_data, ai_log, config, store, tenancy, vacancy_reader
-from tests.test_jobs_page import client  # noqa: F401
 
 SENSITIVE = "sensitive-private-history"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_admin_diagnostics_can_be_disabled_after_recording(client, monkeypatch):  # noqa: F811
+def test_admin_diagnostics_can_be_disabled_after_recording(client, monkeypatch):
     from test_auth_events import _bootstrap_password, _full_app_client
 
     admin = _full_app_client("admin", _bootstrap_password("admin"))

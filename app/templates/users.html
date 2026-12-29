@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% block styles %}<link rel="stylesheet" href="/static/admin.css?v={{ asset_version | default('') }}">{% endblock %}
 {% block title %}Gebruikers · Jobcraft{% endblock %}
+{% block scripts %}<script defer src="/static/admin-menu.js?v={{ asset_version | default('') }}"></script>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -8,7 +10,7 @@
     <p class="lede">Wie toegang heeft tot deze werkruimte. Je ziet alleen accountgegevens, nooit de profielen, gesprekken of documenten van anderen.</p>
     {% set users_tab = 'accounts' %}{% include '_users_tabs.html' %}
   </div>
-  <a class="button primary page-actions" href="#nieuw">{{ ui.icon('plus') }}Account toevoegen</a>
+  <a class="button{{ ' primary' if not confirm else '' }} page-actions" href="#nieuw">{{ ui.icon('plus') }}Account toevoegen</a>
 </div>
 
 {% if notice %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>{{ notice }}</span></p>{% endif %}
@@ -59,9 +61,9 @@
           <td class="nowrap" data-label="Rol">{{ 'Beheerder' if user.role == 'admin' else 'Gebruiker' }}</td>
           <td data-label="Status"><span>{% if user.active %}<span class="chip chip-ok">actief</span>{% else %}<span class="chip chip-warn">gedeactiveerd</span>{% endif %}{% if user.failed_today %}<br><span class="small warn-text">{{ user.failed_today }} mislukte poging{{ 'en' if user.failed_today != 1 }} in 24 uur</span>{% endif %}</span></td>
           <td class="small" data-label="Laatst ingelogd"><span>{{ user.last_login_label }}{% if user.last_ip %}<br><span class="subtle">vanaf <code>{{ user.last_ip }}</code>, {{ user.last_browser }}</span>{% endif %}</span></td>
-          <td class="small" data-label="Apparaten"><span>{% if user.sessions %}ingelogd op {{ user.sessions }} apparaat{{ 'en' if user.sessions != 1 }}<br><span class="subtle">{{ user.browsers | join(', ') }}</span>{% else %}<span class="subtle">nu nergens ingelogd</span>{% endif %}</span></td>
+          <td class="small" data-label="Apparaten"><span>{% if user.sessions %}ingelogd op {{ user.sessions }} {{ 'apparaat' if user.sessions == 1 else 'apparaten' }}<br><span class="subtle">{{ user.browsers | join(', ') }}</span>{% else %}<span class="subtle">nu nergens ingelogd</span>{% endif %}</span></td>
           <td class="card-actions">
-            <details class="row-menu">
+            <details class="row-menu" data-menu>
               <summary class="button small" aria-label="Acties voor {{ user.display_name }}">Acties{{ ui.icon('chevron-down', 'chev') }}</summary>
               <div class="row-menu-pop">
                 <form method="post" action="/users/{{ user.id }}/reset-password">{{ csrf_input(request) }}<button type="submit">Nieuw wachtwoord</button></form>
@@ -89,7 +91,7 @@
 
 <section class="panel" id="nieuw" aria-labelledby="new-title">
   <h2 id="new-title">Account toevoegen</h2>
-  <form method="post" action="/users/uitnodiging" class="btn-row">{{ csrf_input(request) }}<button class="button primary" type="submit">Maak een uitnodigingslink</button><span class="small subtle">Makkelijkst: de ander kiest zelf een wachtwoord. Altijd een gewone gebruiker.</span></form>
+  <form method="post" action="/users/uitnodiging" class="btn-row">{{ csrf_input(request) }}<button class="button" type="submit">Maak een uitnodigingslink</button><span class="small subtle">Makkelijkst: de ander kiest zelf een wachtwoord. Altijd een gewone gebruiker.</span></form>
   <h3>Of maak het account zelf aan</h3>
   <form method="post" action="/users" class="form-grid users-form">
     {{ csrf_input(request) }}
@@ -97,7 +99,7 @@
     <div class="field"><label for="new-display-name">Naam <span class="subtle">(optioneel)</span></label><input id="new-display-name" name="display_name" type="text"></div>
     <div class="field"><label for="new-role">Rol</label><select id="new-role" name="role"><option value="user">Gebruiker</option><option value="admin">Beheerder</option></select></div>
     <div class="field"><label for="new-password">Wachtwoord <span class="subtle">(optioneel)</span></label><input id="new-password" name="password" type="text" autocomplete="new-password" minlength="10"><span class="hint">Leeg laten maakt een sterk wachtwoord aan</span></div>
-    <div class="span-2"><button class="button primary" type="submit">Account aanmaken</button></div>
+    <div class="span-2"><button class="button" type="submit">Account aanmaken</button></div>
   </form>
   <p class="small subtle">De nieuwe gebruiker kan het wachtwoord daarna zelf wijzigen bij Account.</p>
 </section>

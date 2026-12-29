@@ -8,6 +8,7 @@ import re
 
 from . import geo, profile, ranking, reach, runtime, store, systemone
 from .ai_budget import record_result
+from .preference_models import Wishes
 from .scoring import eligibility, rules, signals, wishes
 from .store.jobs import cached_recommendations
 from .workflows import _budget_reached
@@ -60,16 +61,22 @@ def _keywords(role: str) -> list[str]:
 def tracks_for(roles: list[str], existing: list[dict]) -> list[dict]:
     known = {track["name"].casefold(): track for track in existing}
     tracks: list[dict] = []
-    used: set[str] = set()
+    used = {"overig", *(track["id"] for track in existing)}
+    seen = set()
     for role in roles:
+        if role.casefold() in seen:
+            continue
+        seen.add(role.casefold())
         kept = known.get(role.casefold())
         if kept:
             tracks.append(kept)
-            used.add(kept["id"])
             continue
-        slug = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "functie"
-        if slug == "overig" or slug in used:
-            slug = f"{slug}-{len(tracks) + 1}"
+        base = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "functie"
+        slug = base
+        suffix = len(tracks) + 1
+        while slug in used:
+            slug = f"{base}-{suffix}"
+            suffix += 1
         used.add(slug)
         tracks.append({"id": slug, "name": role, "weight": CHOSEN_ROLE_WEIGHT, "keywords": _keywords(role)})
     return tracks
@@ -128,7 +135,7 @@ def hours_choice(preferences: dict) -> str:
 
 
 def minutes_from(raw: object) -> int:
-    return int(raw) if str(raw).isdigit() else 30
+    return int(raw) if re.fullmatch(r"[0-9]{1,3}", str(raw)) else 30
 
 
 TRAVEL_MODES = tuple((value, label) for value, label, _ in reach.MODES)
@@ -303,20 +310,22 @@ def apply_choices(preferences: dict, form) -> tuple[list[str], bool]:
     Shared by the quick start and Wat ik zoek, so both always mean the same thing.
     """
     roles = _words(form.get("roles"))
+    tracks = tracks_for(roles, preferences["tracks"])
+    roles = [track["name"] for track in tracks]
     tracks_changed = [t["name"] for t in preferences["tracks"]] != roles
-    preferences["tracks"] = tracks_for(roles, preferences["tracks"])
+    preferences["tracks"] = tracks
     low, high = HOURS.get(str(form.get("hours") or "any"), HOURS["any"])
     filters = preferences["hard_filters"]
     filters.update(hours_min=low, hours_max=high)
     for key, _label in DEALBREAKERS:
         filters[key] = form.get(key) == "1"
     salary = str(form.get("salary") or "")
-    preferences["wishes"] = {
-        "salary_min": int(salary) if salary.isdigit() else None,
+    preferences["wishes"] = Wishes.model_validate({
+        "salary_min": salary or None,
         "remote": str(form.get("remote") or "any"),
         "contracts": [str(item) for item in form.getlist("contract")],
         "seniority": [str(item) for item in form.getlist("seniority")],
-    }
+    }).model_dump()
     if "likes" in form:  # Wat ik zoek shows learned and typed words together, so it edits both
         _keep_weighted(preferences, "likes", ("keywords", "boost"), _words(form.get("likes")))
         _keep_weighted(preferences, "dislikes", ("keywords", "veto"), _words(form.get("veto")))

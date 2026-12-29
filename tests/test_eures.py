@@ -8,7 +8,6 @@ import pytest
 
 from app import store
 from app.adapters import eures
-from tests.test_jobs_page import client  # noqa: F401
 from tests.test_source_http import transport
 
 
@@ -42,7 +41,7 @@ class FakeEures:
         return httpx.Response(200, json=self.details[job_id], request=httpx.Request("GET", url))
 
 
-def test_eures_reads_dutch_vacancies_once_and_skips_ones_another_source_has(client):  # noqa: F811
+def test_eures_reads_dutch_vacancies_once_and_skips_ones_another_source_has(client):
     store.sync_sources([{"id": "eures", "kind": "eures-json"}, {"id": "bureau", "kind": "sitemap-jsonld"}])
     store.upsert_job({"source_id": "bureau", "url": "https://bureau.test/vacatures/7", "title": "Planner", "description": "x" * 500})
     details = {
@@ -67,7 +66,7 @@ def test_eures_reads_dutch_vacancies_once_and_skips_ones_another_source_has(clie
     assert fake.asked == [] and entry["updated"] == 1
 
 
-def test_a_round_reads_only_its_cap_of_new_vacancies(client):  # noqa: F811
+def test_a_round_reads_only_its_cap_of_new_vacancies(client):
     store.sync_sources([{"id": "eures", "kind": "eures-json"}])
     details = {f"j{n}": _detail(f"Functie {n}", "Delft") for n in range(5)}
     fake = FakeEures([{"id": key} for key in details], details)
@@ -78,7 +77,7 @@ def test_a_round_reads_only_its_cap_of_new_vacancies(client):  # noqa: F811
 
 
 
-def test_a_round_reads_the_newest_created_first_and_never_old_stock(client):  # noqa: F811
+def test_a_round_reads_the_newest_created_first_and_never_old_stock(client):
     # The search lists by last change: werk.nl touches old vacancies every night, so they
     # come first. The reads go to what was created most recently, across all the pages.
     store.sync_sources([{"id": "eures", "kind": "eures-json"}])
@@ -105,7 +104,7 @@ def test_a_round_reads_the_newest_created_first_and_never_old_stock(client):  # 
     assert asked == ["today", "two", "week"]  # the week-old one next; the 40-day-old one never
 
 
-def test_a_vacancy_read_long_ago_stays_listed_without_a_new_read(client):  # noqa: F811
+def test_a_vacancy_read_long_ago_stays_listed_without_a_new_read(client):
     store.sync_sources([{"id": "eures", "kind": "eures-json"}])
     details = {"open": _detail("Functie open", "Delft")}
     fake = FakeEures([{"id": "open"}], details)
@@ -124,7 +123,7 @@ def test_a_vacancy_read_long_ago_stays_listed_without_a_new_read(client):  # noq
         seen = con.execute("SELECT last_seen FROM jobs WHERE url=?", (url,)).fetchone()[0]
     assert fake.asked == [] and entry["updated"] == 1 and "too_old" not in entry and seen > before
 
-def test_a_round_never_asks_past_the_searchs_first_ten_thousand(client):  # noqa: F811
+def test_a_round_never_asks_past_the_searchs_first_ten_thousand(client):
     # The search answers 400 past result 10,000, so a larger `pages` stops at page 200.
     store.sync_sources([{"id": "eures", "kind": "eures-json"}])
 

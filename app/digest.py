@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import os
 import smtplib
 import ssl
 from email.message import EmailMessage
 from html import escape
 
 from . import ranking, store, tenancy
+from .config import env
 from .util import now_local
 
 
 def smtp_configured() -> bool:
-    return bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM"))
+    return bool(env("SMTP_HOST") and env("SMTP_FROM"))
 
 
 def settings() -> dict:
@@ -32,10 +32,10 @@ def top_jobs(limit: int = 5) -> list[dict]:
 
 
 def compose(jobs: list[dict], to_address: str) -> EmailMessage:
-    base = os.environ.get("APP_BASE_URL", "").rstrip("/")
+    base = env("APP_BASE_URL").rstrip("/")
     message = EmailMessage()
-    message["Subject"] = f"{len(jobs)} nieuwe vacatures voor je"
-    message["From"] = os.environ["SMTP_FROM"]
+    message["Subject"] = "1 nieuwe vacature voor je" if len(jobs) == 1 else f"{len(jobs)} nieuwe vacatures voor je"
+    message["From"] = env("SMTP_FROM")
     message["To"] = to_address
     # Without a public address a link could only point nowhere.
     lines = [
@@ -61,28 +61,36 @@ def compose(jobs: list[dict], to_address: str) -> EmailMessage:
 
 
 def deliver(message: EmailMessage) -> None:
-    host, port = os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587"))
-    with smtplib.SMTP(host, port, timeout=30) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        if os.environ.get("SMTP_USER"):
-            smtp.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
-        smtp.send_message(message)
+    host, port = env("SMTP_HOST"), int(env("SMTP_PORT"))
+    accepted = False
+    try:
+        with smtplib.SMTP(host, port, timeout=30) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            if env("SMTP_USER"):
+                smtp.login(env("SMTP_USER"), env("SMTP_PASSWORD"))
+            smtp.send_message(message)
+            accepted = True
+    except OSError:
+        # SMTP may reject QUIT after accepting DATA. Retrying would duplicate delivery.
+        if not accepted:
+            raise
 
 
 def send_if_due() -> str:
     """Runs inside the owner's scope; never sends twice a day or an empty message."""
     today = now_local().date().isoformat()
-    config = settings()
-    if not (config["enabled"] and config["email"] and smtp_configured()):
+    preferences = settings()
+    if not (preferences["enabled"] and preferences["email"] and smtp_configured()):
         return "off"
     if store.meta_get("digest_last_date") == today:
         return "already"
     ranking.refresh_travel()
     jobs = top_jobs()
-    store.meta_set("digest_last_date", today)
     if not jobs:
+        store.meta_set("digest_last_date", today)
         return "empty"
-    deliver(compose(jobs, config["email"]))
+    deliver(compose(jobs, preferences["email"]))
+    store.meta_set("digest_last_date", today)
     store.meta_set("digest_last_sent", max(job["first_seen"] or "" for job in jobs))
     store.count_event("digests_sent")
     return f"sent:{tenancy.user_id()}"

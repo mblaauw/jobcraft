@@ -1,6 +1,5 @@
 """Profile text as people read it: safe, formatted, without interview bookkeeping."""
 
-from test_jobs_page import client  # noqa: F401
 
 from app import profile_view
 
@@ -27,7 +26,7 @@ def test_a_teaser_skips_the_label_and_keeps_points_apart():
     assert profile_view.teaser("woord " * 80).endswith(" …")
 
 
-def test_one_part_of_the_profile_can_be_changed_on_its_own(client):  # noqa: F811
+def test_one_part_of_the_profile_can_be_changed_on_its_own(client):
     from app import profile, store
 
     profile.write_profile("## Kern\nOud feit.\n\n## Werkvoorkeuren\nBuiten werken.\n", "test")
@@ -124,7 +123,7 @@ def test_notes_move_out_of_the_profile_and_lost_parts_come_back():
     assert profile_check.warnings(back, before) == []
 
 
-def test_the_one_click_fixes_save_a_new_version(client, monkeypatch):  # noqa: F811
+def test_the_one_click_fixes_save_a_new_version(client, monkeypatch):
     from app import profile
 
     profile.write_profile("## Kern\nFeit.\n\n## Zoekprofiel\nGroen.\n", "test")

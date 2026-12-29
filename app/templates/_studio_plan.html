@@ -53,7 +53,7 @@
     <div class="field plan-question">
       <label for="q-{{ question.id }}">{{ question.question }}</label>
       <span class="hint">{{ question.why }}</span>
-      <textarea id="q-{{ question.id }}" name="antwoord_{{ question.id }}" rows="3"{% if not can_write %} readonly{% endif %}>{{ (plan.answers or {}).get(question.id, '') }}</textarea>
+      <textarea id="q-{{ question.id }}" name="antwoord_{{ question.id }}" rows="3" maxlength="1500"{% if not can_write %} readonly{% endif %}>{{ (plan.answers or {}).get(question.id, '') }}</textarea>
     </div>
     {% endfor %}
   </section>
@@ -81,7 +81,7 @@
     <div class="field">
       <label for="plan-note">Nog iets dat we moeten weten voor deze sollicitatie?</label>
       <span class="hint">Bijvoorbeeld waarom juist deze organisatie, of een ervaring die niet in je cv staat. Dit mag in je brief terechtkomen.</span>
-      <textarea id="plan-note" name="toelichting" rows="3">{{ plan.note or '' }}</textarea>
+      <textarea id="plan-note" name="toelichting" rows="3" maxlength="2000">{{ plan.note or '' }}</textarea>
     </div>
   </section>
 
@@ -103,12 +103,12 @@
 
 {% endif %}
 <div class="plan-columns plan-extras">
-  {% if not contact_missing %}<details class="plan-contact-saved"><summary><h2>Jouw gegevens</h2></summary>{% include "_studio_contact.html" %}</details>{% endif %}
+  {% if not contact_missing %}<details class="plan-contact-saved"{% if contact_errors %} open{% endif %}><summary><h2>Jouw gegevens</h2></summary>{% include "_studio_contact.html" %}</details>{% endif %}
   <section aria-labelledby="stories-title">
     <h2 id="stories-title">Wat je ons eerder vertelde</h2>
     {% if stories %}
     <ul class="plain-list">{% for story in stories %}<li><span class="small muted">{{ story.question }}</span><br>{{ story.answer }}
-      <details class="doc-remove"><summary>Verwijderen</summary><form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="story_key" value="{{ story.key }}"><span>Dit verhaal verdwijnt en het advies in al je sollicitatieplannen vervalt. Die maak je daarna opnieuw.</span><button class="button small danger" type="submit">Verwijder verhaal</button></form></details></li>{% endfor %}</ul>
+      <details class="doc-remove" data-menu><summary>Verwijderen</summary><form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/verhaal/{{ loop.index0 }}/verwijderen" data-carry="plan-form" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="story_key" value="{{ story.key }}"><span>Dit verhaal verdwijnt en het advies in al je sollicitatieplannen vervalt. Die maak je daarna opnieuw.</span><button class="button small danger" type="submit">Verwijder verhaal</button></form></details></li>{% endfor %}</ul>
     {% else %}<p class="muted">Nog niets. Je antwoorden op de vragen hierboven komen hier te staan.</p>{% endif %}
   </section>
 </div>

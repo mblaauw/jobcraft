@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from .config import env
+
 
 def _soffice() -> str | None:
     candidates = [
-        os.environ.get("SOFFICE_BIN"),
+        env("SOFFICE_BIN"),
         shutil.which("soffice"),
         "/Applications/LibreOffice.app/Contents/MacOS/soffice",
     ]
@@ -46,7 +47,7 @@ def convert_pdf(docx_path: Path) -> Path | None:
         pdf = docx_path.with_suffix(".pdf")
         return pdf if pdf.exists() else None
     if shutil.which("docker"):
-        image = os.environ.get("DOC_PDF_IMAGE", "jobcraft:local")
+        image = env("DOC_PDF_IMAGE")
         subprocess.run(
             [
                 "docker",

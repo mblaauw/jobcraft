@@ -6,7 +6,7 @@ import json
 
 import httpx
 import pytest
-from test_jobs_page import add_job, client  # noqa: F401
+from test_jobs_page import add_job
 
 from app import auth, config, job_import, main, store
 from app.auth.credentials import verify_password
@@ -27,7 +27,7 @@ def test_a_hosted_site_without_app_password_gets_no_known_password(tmp_path, mon
     assert verify_password(handed_over["password"], stored)
 
 
-def test_a_form_without_a_length_is_read_only_up_to_the_limit(client):  # noqa: F811
+def test_a_form_without_a_length_is_read_only_up_to_the_limit(client):
     def endless():
         for _ in range(64):
             yield b"x" * 65536  # 4 MB in all, sent chunked
@@ -40,7 +40,7 @@ def test_a_form_without_a_length_is_read_only_up_to_the_limit(client):  # noqa: 
     assert response.status_code in (400, 403, 413)
 
 
-def test_a_small_form_without_a_length_still_arrives(client):  # noqa: F811
+def test_a_small_form_without_a_length_still_arrives(client):
     from bs4 import BeautifulSoup
 
     token = BeautifulSoup(client.get("/jobs/toevoegen").text, "html.parser").select_one('input[name="_csrf"]')["value"]
@@ -75,14 +75,14 @@ def test_import_judges_the_address_it_actually_reached(monkeypatch, landed, bloc
             assert job_import._get(fake, "https://rebinding.test/job").status_code == 200
 
 
-def test_a_vacancy_link_that_is_not_a_web_address_is_not_shown(client):  # noqa: F811
+def test_a_vacancy_link_that_is_not_a_web_address_is_not_shown(client):
     job_id = add_job("Rare bron")
     with store.connect() as con:
         con.execute("UPDATE jobs SET url='javascript:alert(1)' WHERE id=?", (job_id,))
     assert 'id="detail-original"' not in client.get(f"/jobs/{job_id}").text
 
 
-def test_the_generated_api_pages_are_off(client):  # noqa: F811
+def test_the_generated_api_pages_are_off(client):
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/docs").status_code == 404
     assert main.app.openapi_url is None
