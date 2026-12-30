@@ -156,8 +156,8 @@ def job_insight(job_id: int, kind: str, url: str = Form("", alias="next")):
     query = [(k, v) for k, v in parse_qsl(parts.query) if k == "return_to"]
     if problem := insights.request(kind, job):
         query.append(("inzicht_fout", f"{problem}-{kind}"))
-    target = parts._replace(path=f"/jobs/{job_id}", query=urlencode(query), fragment="inzicht")
-    return RedirectResponse(url=target.geturl(), status_code=303)
+    location = parts._replace(path=f"/jobs/{job_id}", query=urlencode(query), fragment="inzicht")
+    return RedirectResponse(url=location.geturl(), status_code=303)
 
 
 @router.post("/jobs/{job_id}/oordeel/dieper")

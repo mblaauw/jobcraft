@@ -35,7 +35,7 @@ def _backfill(con: sqlite3.Connection) -> None:
         if job_id not in known or not isinstance(data, dict):
             continue
         if key.startswith("application:"):
-            since = data.get("since") if isinstance(data.get("since"), dict) else {}
+            since = data["since"] if isinstance(data.get("since"), dict) else {}
             for status, day in sorted(since.items(), key=lambda item: str(item[1])):
                 if (at := _at(day)) is not None:
                     rows.append((owner, job_id, "status", str(status), at))

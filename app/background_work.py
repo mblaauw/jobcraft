@@ -57,7 +57,8 @@ def _entries():
 
 def overview() -> dict:
     """{running: [...], done: [...]}. Done means finished lately and not looked at yet."""
-    running, done = [], []
+    running: list[dict[str, str | bool]] = []
+    done: list[dict[str, str | bool]] = []
     for raw, job_id, insight, what, href in _entries():
         try:
             status = json.loads(raw)

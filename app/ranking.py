@@ -26,6 +26,7 @@ from .scoring.freshness import for_display as for_display
 from .scoring.route import (
     HANDLED_STATUSES,
     OUTCOMES,
+    Outcome,
     Route,
     RouteSummary,
     Thresholds,
@@ -203,11 +204,10 @@ def rerank_all(
         summary = RouteSummary(TOP_OF_LIST) if route and not limit else None
         if summary:
             quick, thresholds = systemone.enabled(), read_thresholds()
-        with ranking_inputs(limit) as (pairs, labels, jobs):
+        with ranking_inputs(limit) as (pairs, labels, rows):
             calibration = fit_calibration(pairs, digest, signal_digest)
             tastes = taste.scores(labels, prefs, lambda job: verdict_is_fresh(job, digest))
-            if limit:
-                jobs = prepare_travel(list(jobs))
+            jobs = prepare_travel(list(rows)) if limit else rows
             for job in jobs:
                 signals = current_signals(job, signal_digest)
                 known = facts(job, prefs, travel(job), stored=True)
@@ -246,7 +246,7 @@ def rerank_all(
 TOP_OF_LIST = 200  # the vacancies a person actually scrolls through
 
 
-def _remember_routes(digest: str, decided) -> dict[str, int]:
+def _remember_routes(digest: str, decided) -> dict[Outcome, int]:
     """Queue depth and route counts from one routed pass, cached until the digest changes."""
     summary = RouteSummary(TOP_OF_LIST)
     for decision, rank, job in decided:
@@ -254,7 +254,7 @@ def _remember_routes(digest: str, decided) -> dict[str, int]:
     return _publish_routes(digest, summary)
 
 
-def _publish_routes(digest: str, summary: RouteSummary) -> dict[str, int]:
+def _publish_routes(digest: str, summary: RouteSummary) -> dict[Outcome, int]:
     counts = summary.counts
     store.meta_set("top_wait", json.dumps(summary.gap()))
     store.record_routes(summary.history)
@@ -362,7 +362,7 @@ def routes(
     return [decision for decision, _, _ in routed(digest, preferences, feedback_data)]
 
 
-def route_counts(digest: str) -> dict[str, int]:
+def route_counts(digest: str) -> dict[Outcome, int]:
     """How many vacancies sit on each route now; cached by the last rerank for this digest."""
     if store.meta_get("queue_depth_digest") == digest:
         try:

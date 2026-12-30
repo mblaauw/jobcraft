@@ -22,6 +22,7 @@ _CATALOGUE = threading.RLock()
 _thread = threading.local()
 _task_threads = False  # set once this process runs task threads (APP_ROLE worker or all)
 
+_libc: ctypes.CDLL | None
 try:
     _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
     _libc.malloc_trim  # glibc only; macOS and musl have no such call  # noqa: B018

@@ -150,7 +150,7 @@ def _deadline(card: dict, today: date) -> dict | None:
 
 def board() -> list[dict]:
     today = now_local().date()
-    columns = {
+    columns: dict[str, dict] = {
         status: {"status": status, "label": label, "hint": HINTS[status], "cards": []}
         for status, label in COLUMNS if status not in OUTCOMES
     }

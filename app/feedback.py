@@ -287,7 +287,8 @@ def negative_reasons() -> dict[int, str]:
 
 
 def revision() -> str:
-    return store.meta_get("feedback_revision", "0")
+    value = store.meta_get("feedback_revision")
+    return value if value is not None else "0"
 
 
 def rebuild() -> dict:

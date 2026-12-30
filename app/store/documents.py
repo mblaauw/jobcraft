@@ -25,6 +25,7 @@ def add_document(
             "VALUES (?,?,?,?,?,?,?,?)",
             (job_id, kind, version, docx_path, pdf_path, meta_json, now(), tenancy.user_id()),
         )
+        assert cursor.lastrowid is not None  # successful INSERT into a rowid table
         return cursor.lastrowid
 
 
