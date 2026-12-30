@@ -58,7 +58,6 @@ def isolated_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(profile, "PROFILE_FILE", profile_dir / "profile.md")
     monkeypatch.setattr(profile, "PREFERENCES_FILE", profile_dir / "preferences.json")
     monkeypatch.setattr(profile, "ANSWER_LOG_FILE", profile_dir / "answer-log.md")
-    monkeypatch.setattr(profile, "INTERVIEW_PLAN_FILE", profile_dir / "interview-plan.md")
     monkeypatch.setattr(profile, "HISTORY_DIR", profile_dir / "history")
     monkeypatch.setattr(profile, "DRAFTS_DIR", profile_dir / "drafts")
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", profile_dir / "feedback.json")

@@ -47,14 +47,3 @@ class FakeLLM:
         if not self.replies:
             raise RuntimeError("FakeLLM has no queued reply")
         return self.replies.popleft()
-
-def fake_decide(answers: dict | None = None):
-    calls: list[dict] = []
-    payload = answers or {"fit": {"type": "score", "score": 3, "confidence": 0.9}}
-
-    def decide(state: str, *args, **kwargs):
-        calls.append({"state": state})
-        return {"answers": payload}, {}, 1
-
-    decide.calls = calls  # type: ignore[attr-defined]
-    return decide

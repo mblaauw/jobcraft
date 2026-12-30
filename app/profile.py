@@ -38,30 +38,10 @@ from .workspace_paths import ensure_directory
 PROFILE_FILE = config.PROFILE_DIR / "profile.md"
 PREFERENCES_FILE = config.PROFILE_DIR / "preferences.json"
 ANSWER_LOG_FILE = config.PROFILE_DIR / "answer-log.md"
-INTERVIEW_PLAN_FILE = config.PROFILE_DIR / "interview-plan.md"
 HISTORY_DIR = config.PROFILE_DIR / "history"
 DRAFTS_DIR = config.PROFILE_DIR / "drafts"
 
 HIDDEN_HEADINGS = ("Open vragen", "Privé")
-CONSOLIDATION_COST_NOTE = "~$0.005–0.018 · 20–90 s"
-
-INTERVIEW_PLAN_DEFAULT = """# Interview plan
-
-Topic clusters to cover over time. The interviewer updates coverage by asking;
-this file is a human-readable map, not a script.
-
-- [ ] Dagelijkse werkzaamheden die energie geven
-- [ ] Werkzaamheden en omstandigheden die energie kosten
-- [ ] Uren, ritme en voorspelbaarheid
-- [ ] Binnen/buiten, lawaai, sociale intensiteit
-- [ ] Autonomie versus begeleiding
-- [ ] Fysieke belasting
-- [ ] Reistijd, fiets/OV, bedrijfsauto
-- [ ] Inkomen en zekerheid
-- [ ] Leren, groei en ontwikkelpad
-- [ ] Persoonlijke grenzen en afknappers
-- [ ] Betekenis, teamcultuur en leiderschap
-"""
 
 
 def ensure_dirs() -> None:

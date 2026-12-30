@@ -75,8 +75,6 @@ def _profile_context(**extra) -> dict:
             json.dumps(draft["preferences"], indent=2, ensure_ascii=False) if draft else ""
         ),
         "new_answer_chars": len(profile.new_answer_log()),
-        "consolidation_cost_note": profile.CONSOLIDATION_COST_NOTE,
-        "private_note": "De privésectie wordt nooit naar documenten of matching gestuurd.",
     }
     context.update(extra)
     context["position"] = career_position.load()

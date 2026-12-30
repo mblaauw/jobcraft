@@ -49,7 +49,6 @@ def isolated(tmp_path, monkeypatch):
                 "PROFILE_FILE",
                 "PREFERENCES_FILE",
                 "ANSWER_LOG_FILE",
-                "INTERVIEW_PLAN_FILE",
                 "HISTORY_DIR",
                 "DRAFTS_DIR",
             ],

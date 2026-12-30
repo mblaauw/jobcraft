@@ -58,7 +58,7 @@
 .plan-contact-saved summary { cursor: pointer; }
 .plan-contact-saved summary h2 { display: inline; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; max-width: 900px; position: sticky; bottom: 0; margin-top: var(--sp-6); padding: 14px 0; background: var(--paper); border-top: 1px solid var(--line); z-index: 2; }
-.plan-actions .button.primary { min-height: 44px; padding-inline: 20px; }
+.plan-actions .button.primary { min-height: var(--touch); padding-inline: 20px; }
 .contact-form { display: grid; gap: 12px; margin-top: 10px; }
 
 /* ---------------------------------------------------------------- the desk */
@@ -74,8 +74,8 @@
 .desk-rail summary { cursor: pointer; }
 .desk-rail summary h2 { margin: 0; }
 .rail-get { display: flex; gap: 8px; }
-.rail-get .primary { flex: 1; justify-content: center; min-height: 44px; }
-.rail-get .button { min-height: 44px; }
+.rail-get .primary { flex: 1; justify-content: center; min-height: var(--touch); }
+.rail-get .button { min-height: var(--touch); }
 .rail-check { background: var(--clay-soft); border: 1px solid color-mix(in srgb, var(--clay) 40%, transparent) !important; border-radius: var(--r); padding: 14px; }
 .rail-check h2 { color: var(--clay); }
 .rail-check ul { margin: 8px 0 0; padding-left: 18px; font-size: var(--fs-sm); }
