@@ -92,3 +92,12 @@ def test_temporary_with_a_view_to_permanent_is_one_chip():
 def test_a_profile_title_is_not_a_first_name():
     assert cv_text.contact_of("# Profiel Sam Jansen\n\n## Kern\nSam Jansen (38) is")["name"] == "Sam Jansen"
     assert "name" not in cv_text.contact_of("# Profiel\n\n## Kern\nTekst")
+
+
+def test_pay_is_shown_in_the_forms_the_ranking_reads():
+    shown = {text: dict(vacancy_text.facts_of(text)).get("Salaris") for text in (
+        "Salaris EUR 3.000 - 4.000 bruto per maand",
+        "Salaris € 3 000 tot € 4 200 per maand",
+        "De directeur leidt 2000 mensen",
+    )}
+    assert list(shown.values()) == ["€ 3.000 – € 4.000", "€ 3 000 – € 4 200", None]

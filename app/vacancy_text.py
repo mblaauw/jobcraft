@@ -72,10 +72,13 @@ _INLINE_BULLET = re.compile(r"\s+[•·]\s+")
 _MONTHS = "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october|december"
 _DATE = rf"(?:\d{{1,2}}[-/.]\d{{1,2}}[-/.]\d{{2,4}}|\d{{1,2}}\s+(?:{_MONTHS})(?:\s+\d{{4}})?)"
 _TO = r"(?:-|–|~|tot en met|tot maximaal|tot|to|t/m|en maximaal|en)"
+# What the ranking reads as pay is shown as pay: "EUR 3.000" and "€ 3 000" too.
+_CUR = r"(?:€|\bEUR)"
+_AMT = r"(?:\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|[\d.,]+)"
 FACT_PATTERNS = (
     ("Uren", wishes.HOURS),  # which of the matches is the job's own: wishes.working_hours
     # "tussen € 3.100 en € 4.200" and "minimaal € 3.100 en maximaal € 4.200" are ranges too.
-    ("Salaris", re.compile(rf"€\s?[\d.,]+[-,]*(?:\s*(?:bruto\s+)?{_TO}\s*€?\s?[\d.,]+[-,]*)?|\b(?:salaris)?schaal\s+\d+(?:\s*(?:-|t/m)\s*\d+)?", re.I)),
+    ("Salaris", re.compile(rf"{_CUR}\s?{_AMT}[-,]*(?:\s*(?:bruto\s+)?{_TO}\s*(?:{_CUR})?\s?{_AMT}[-,]*)?|\b(?:salaris)?schaal\s+\d+(?:\s*(?:-|t/m)\s*\d+)?", re.I)),
     ("Niveau", re.compile(r"\b(?:WO|HBO|MBO|Master(?:'s)?|Bachelor|PhD|universitair|academisch)\b(?:[- ](?:werk- en )?denkniveau)?")),
     ("Contract", re.compile(r"\b(?:vaste aanstelling|vast contract|onbepaalde tijd|bepaalde tijd|tijdelijke? (?:aanstelling|contract)|uitzicht op vast|zicht op vast|detachering|interim|stage|freelance|fixed[- ]term|permanent)\b", re.I)),
     ("Reageer voor", re.compile(rf"(?:sluitingsdatum|(?:solliciteer|solliciteren) (?:voor|vóór|uiterlijk)|reageer (?:voor|vóór|uiterlijk)|reageren (?:kan )?(?:tot|voor)|deadline|closing date|apply before)\W{{0,4}}(?:op\s+)?({_DATE})", re.I)),
@@ -227,6 +230,7 @@ def summary(description: str, limit: int = 320) -> str:
 
 def _salary_text(value: str) -> str:
     """One way to write a range, whatever words the vacancy put between the two amounts."""
+    value = re.sub(r"\bEUR\s?", "€ ", value, flags=re.I)
     parts = re.split(rf"\s*(?:bruto\s+)?(?<![\d.,]){_TO}\s*(?=€|\d)", re.sub(r",-+", "", value), maxsplit=1, flags=re.I)
     if len(parts) != 2 or "€" not in parts[0]:
         return value.rstrip(",-.")
