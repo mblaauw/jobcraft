@@ -82,10 +82,10 @@ def stopping() -> bool:
     return _STOP.is_set() and bool(_WORKERS)
 
 
-def run_one(*, resolve_owner: Callable[[str], dict | None] | None = None) -> bool:
+def run_one(*, resolve_owner: Callable[[str], dict | None] | None = None, background_room: int | None = None) -> bool:
     if stopping():  # a round requeued at shutdown waits for the next start
         return False
-    task = claim_next()
+    task = claim_next(background_room)
     if task is None:
         return False
     try:
@@ -140,7 +140,8 @@ def start_workers(
         memory.mark_task_thread()
         while not _STOP.is_set():
             try:
-                worked = run_one(resolve_owner=resolve_owner)
+                # Leave a worker free for what a person asks for on screen: rounds for several accounts took them all.
+                worked = run_one(resolve_owner=resolve_owner, background_room=max(1, count - 1))
             except sqlite3.OperationalError:
                 log.warning("Task queue temporarily unavailable; retrying.")
                 worked = False

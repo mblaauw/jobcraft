@@ -457,3 +457,13 @@ def test_a_spent_budget_still_updates_the_order_for_free(monkeypatch):
     monkeypatch.setattr(workflows.matching, "match_jobs", _broken)
     assert workflows._run_match() is None
     assert ranked == [1] and store.meta_get("match_status") == "budget"
+
+
+def test_background_rounds_leave_a_worker_free_for_what_someone_asked_for(client):
+    for owner in ("a", "b", "c"):
+        tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}")
+    assert [tasks.claim_next(2)["kind"] for _ in range(2)] == ["match", "match"]
+    assert tasks.claim_next(2) is None  # the third round waits
+    tasks.enqueue("document", owner="d", dedupe_key="document:d")
+    assert tasks.claim_next(2)["kind"] == "document"
+    assert tasks.claim_next()["kind"] == "match"  # no limit asked: as before
