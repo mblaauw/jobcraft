@@ -263,16 +263,48 @@ def test_a_closed_vacancy_that_redirects_to_its_overview_is_not_stored_as_a_vaca
         if path == "/vacatures/gesloten":
             return httpx.Response(302, headers={"location": "https://example.test/vacatures"})
         heading = "Alle vacatures" if path == "/vacatures" else "Planner"
-        return httpx.Response(200, text=f"<html><h1>{heading}</h1><p>Tekst over het werk.</p></html>")
+        # The list page shows another job's data: that must not be stored under the closed address.
+        other = '<script type="application/ld+json">{"@type": "JobPosting", "title": "Andere baan", "description": "x"}</script>'
+        return httpx.Response(200, text=f"<html><h1>{heading}</h1><p>Tekst over het werk.</p>{other if path == '/vacatures' else ''}</html>")
 
     with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
         _scan(client, source)
     assert [row["title"] for row in store.list_jobs()] == ["Planner"]
 
 
-def test_structured_data_with_a_raw_line_break_is_still_read():
-    page = '<script type="application/ld+json">{"@type": "JobPosting", "title": "Planner", "description": "Regel een\nregel twee"}</script>'
-    assert [item["title"] for item in jsonld.jsonld_jobs(page)] == ["Planner"]
+def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_another_site():
+    from app.adapters.common import overview_instead
+
+    def landed(asked, got):
+        return overview_instead(httpx.Response(200, request=httpx.Request("GET", got)), asked)
+
+    assert landed("https://example.test/vacatures/gesloten", "https://www.example.test/vacatures")  # www added on the way
+    assert landed("https://example.test/vacatures/gesloten", "https://example.test/")
+    assert not landed("https://example.test/vacature/123/planner", "https://example.test/vacature/123")  # the same vacancy
+    assert not landed("https://example.test/vacatures/open", "https://example.test/vacatures/open")
+    assert not landed("https://example.test/vacatures/a", "https://elders.test/vacatures")
+
+
+def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_dropped(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    page = ('<html><h1>Paginatitel</h1><script type="application/ld+json">{"@type": "JobPosting", "title": "Planner", '
+            '"description": "Regel een\nregel twee over het werk in het team."}</script></html>')
+    # Read strictly it gives nothing, as before: where a fallback text was stored, that vacancy keeps its text.
+    assert jsonld.jsonld_jobs(page) == [] and [item["title"] for item in jsonld.jsonld_jobs(page, lenient=True)] == ["Planner"]
+    titles = {}
+    for name, extra in (("zonder", {}), ("met", {"html_fallback": True})):
+        source = {"id": name, "kind": "sitemap-jsonld", "sitemap_url": f"https://example.test/{name}/index", **extra}
+        store.sync_sources([source])
+
+        def handler(request, name=name):
+            if request.url.path.endswith("/index"):
+                return httpx.Response(200, text=f"<loc>https://example.test/{name}/vacature</loc>")
+            return httpx.Response(200, text=page)
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            _scan(client, source)
+        titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
+    assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
 
 
 def test_one_malformed_link_skips_that_page_only():
@@ -311,8 +343,8 @@ def test_a_detail_service_that_is_down_is_not_asked_for_every_item(monkeypatch):
     from app.adapters import defensie
 
     monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
-    asked = []
-    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: asked.append(path) or [])
+    asked, answer = [], [None]  # None: the service failed; an empty list: this vacancy simply has no details
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: asked.append(path) or answer[0])
     items = "".join(
         f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
         for n in range(9)
@@ -321,4 +353,9 @@ def test_a_detail_service_that_is_down_is_not_asked_for_every_item(monkeypatch):
     store.sync_sources([source])
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=f"<source><items>{items}</items></source>"))) as client:
         defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
-    assert len(asked) == defensie.DETAIL_FAILURE_LIMIT and len(store.list_jobs()) == 9  # the feed itself is still read
+        assert len(asked) == defensie.DETAIL_FAILURE_LIMIT and len(store.list_jobs()) == 9  # the feed itself is still read
+        # Vacancies without details are no outage: they must not keep the ones after them from being read.
+        asked.clear()
+        answer[0] = []
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+        assert len(asked) == 9

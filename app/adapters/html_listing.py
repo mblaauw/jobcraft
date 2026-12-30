@@ -69,6 +69,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         if page is None or page.status_code >= 400:
             continue
         legacy = legacy_extraction(link)
+        if overview_instead(page, link):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
         items = jsonld_jobs(page.text, link, legacy=legacy)
         title = company = location = ""
         if items:
@@ -79,8 +81,6 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
                 company = ""  # The board named itself instead of the employer.
             location, _lat, _lon = jsonld_location(data, legacy=legacy)
             description = best_description(strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy)
-        elif overview_instead(page, link):
-            continue
         else:
             soup = BeautifulSoup(page.text, "html.parser")
             heading = soup.find("h1")

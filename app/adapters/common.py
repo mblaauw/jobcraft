@@ -38,7 +38,10 @@ def overview_instead(page, url: str) -> bool:
     except RuntimeError:  # a response built without a request
         return False
     here, there = asked.path.rstrip("/"), got.path.rstrip("/")
-    return asked.netloc == got.netloc and here != there and f"{here}/".startswith(f"{there}/")
+    if asked.netloc.removeprefix("www.") != got.netloc.removeprefix("www."):
+        return False
+    # "/vacature/123/planner" sent on to "/vacature/123" is the same vacancy under a shorter address.
+    return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", there.rsplit("/", 1)[-1])
 
 
 def safe_detail_get(client, url: str, entry: dict):

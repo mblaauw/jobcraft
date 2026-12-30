@@ -23,16 +23,20 @@ from .common import (
 DEFENSIE_HOST = "https://werkenbijdefensie.nl"
 
 
-def _defensie_component_payloads(client, href: str) -> list[dict]:
+def _defensie_component_payloads(client, href: str) -> list[dict] | None:
     """Fetch the CMS components of one vacancy page (public JSON API)."""
     # One vacancy whose details cannot be read keeps its feed text; the feed's other
     # vacancies are still read. Only a stopping server ends the round here.
     try:
         route = client.get(f"{DEFENSIE_HOST}/api/v1/routing/route", params={"href": href})
+        if route.status_code == 429 or route.status_code >= 500:
+            return None  # the service itself is in trouble; an empty or missing page is not
         if route.status_code >= 400:
             return []
         components = ((route.json() or {}).get("data") or {}).get("components") or []
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except httpx.HTTPError:
+        return None
+    except (ValueError, AttributeError):
         return []
     payloads: list[dict] = []
     for component in components[:8]:
@@ -136,7 +140,7 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
     items = [element for element in root.iter() if element.tag == "item"]
     limit = limit_per_source or int(source.get("per_page", 20))
     enrich = bool(source.get("enrich_details", True))
-    misses = 0  # detail pages in a row that gave nothing: the detail service is down, so stop asking this round
+    misses = 0  # detail requests in a row that failed: the detail service is down, so stop asking this round
     for item in items[:limit]:
         job = normalize_defensie(source, item)
         if not job:
@@ -145,9 +149,9 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
             continue
         if enrich:
             path = re.sub(r"^https?://[^/]+", "", job["url"]) or "/"
-            payloads = _defensie_component_payloads(client, path) if misses < DETAIL_FAILURE_LIMIT else []
-            details, location = _defensie_details(payloads, legacy=legacy_extraction(job["url"]))
-            misses = 0 if details else misses + 1
+            payloads = _defensie_component_payloads(client, path) if misses < DETAIL_FAILURE_LIMIT else None
+            details, location = _defensie_details(payloads or [], legacy=legacy_extraction(job["url"]))
+            misses = misses + 1 if payloads is None else 0
             if details:
                 store.record_detail_fetch(job["url"])
                 job["description"] = f"{job['description']}\n\n{details}"[:20000]

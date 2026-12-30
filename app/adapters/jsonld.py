@@ -33,21 +33,23 @@ def _decode_fields(node: dict) -> dict:
     return node
 
 
-def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[dict]:
-    """All schema.org JobPosting objects on a page (handles @graph and arrays)."""
+def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: bool = False) -> list[dict]:
+    """All schema.org JobPosting objects on a page (handles @graph and arrays).
+
+    lenient: also accept a raw line break inside a text. Only for a page that would otherwise
+    give nothing: where a fallback text was stored, another reading would change that vacancy."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            # strict=False: a raw line break inside a description is common and harmless.
-            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields, strict=False)
+            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields, strict=not lenient)
         except ValueError:
             if legacy:
                 continue
             # Some sites entity-encode even JSON field delimiters.
             try:
-                node = json.loads(unescape(block), strict=False)
+                node = json.loads(unescape(block), strict=not lenient)
             except ValueError:
                 continue
         stack = [node]
@@ -212,7 +214,11 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         if page is None or page.status_code >= 400:
             continue
         legacy = legacy_extraction(url)
+        if overview_instead(page, url):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
         items = jsonld_jobs(page.text, url, legacy=legacy)
+        if not items and not legacy and not source.get("html_fallback"):
+            items = jsonld_jobs(page.text, url, lenient=True)  # this page was dropped until now
         if items:
             data = items[0]
             location, lat, lon = jsonld_location(data, legacy=legacy)
@@ -225,7 +231,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
                 ),
                 "posted_at": str(data.get("datePosted") or ""),
             }
-        elif source.get("html_fallback") and not overview_instead(page, url):  # boards without structured data
+        elif source.get("html_fallback"):  # boards that render vacancies without structured data
             posting, lat, lon = html_posting(page.text, source, legacy=legacy), None, None
         else:
             continue
