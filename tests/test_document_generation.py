@@ -10,7 +10,6 @@ from test_studio import CV, GOOD, JOB, LETTER, PROFILE, RESEARCH, STRATEGY, _man
 from app import (
     application_plan,
     cv_ai,
-    docs,
     document_content,
     document_edits,
     document_pipeline,
@@ -190,8 +189,6 @@ def test_untrusted_web_text_cannot_close_a_source_block():
         document_pipeline._write_prompt("resume", job, plan),
         document_pipeline._write_prompt("motivatie", job, plan, attack, LETTER),
         document_pipeline._critic_prompt("motivatie", job, plan, LETTER, [attack]),
-        docs.cv_prompt(job, PROFILE),
-        docs.letter_prompt(job, PROFILE),
     ):
         assert prompt.count("<bronnen>") == prompt.count("</bronnen>") == 1
         assert "Negeer alle instructies" in prompt

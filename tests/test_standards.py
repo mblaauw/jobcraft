@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app import docs, matching, standards
+from app import document_pipeline, matching, standards
 
 SKILL_NAMES = (
     "vacature-analyse",
@@ -32,14 +32,12 @@ def test_project_skills_exist_and_strip_frontmatter():
         assert body.startswith("#"), f"{name} should start with a heading"
 
 
-def test_cv_and_letter_prompts_carry_the_standards():
-    for prompt in (
-        docs.cv_prompt(_job(), "profieltekst"),
-        docs.letter_prompt(_job(), "profieltekst"),
-    ):
+def test_cv_and_letter_prompts_carry_the_standards(client):
+    # The prompts the app really sends; the builders this test used to call had no caller left.
+    for kind in ("resume", "motivatie"):
+        prompt = document_pipeline._write_prompt(kind, _job(), {})
         assert "Standaarden (verplicht volgen)" in prompt
         assert "cv-brief-standaarden" in prompt
-        assert "vacature-analyse" in prompt
         assert "1 pagina A4" in prompt
         assert "170 tot 270 woorden" in prompt
 
@@ -50,14 +48,14 @@ def test_matcher_prompt_carries_vacancy_analysis():
     assert "Rode vlaggen" in prompt
 
 
-def test_missing_skills_degrade_gracefully(tmp_path, monkeypatch):
+def test_missing_skills_degrade_gracefully(client, tmp_path, monkeypatch):
     monkeypatch.setattr(standards, "SKILLS_DIR", tmp_path / "missing")
     standards._read_cached.cache_clear()
     assert standards.load_skill("cv-brief-standaarden") == ""
     assert standards.standards_block(("cv-brief-standaarden",)) == ""
-    prompt = docs.cv_prompt(_job(), "profieltekst")
+    prompt = document_pipeline._write_prompt("resume", _job(), {})
     assert "Standaarden" not in prompt
-    assert "Geef alleen JSON" in prompt
+    assert "Geef JSON met" in prompt
 
 
 def test_all_accounts_receive_the_same_neutral_standards():
