@@ -4,8 +4,11 @@
   <p class="small muted">Alleen voor jou. Deze tekst staat los van je profiel en gaat nooit naar de AI: handig voor bronnen, wat je nog moet nakijken, of iets wat je liever niet in je cv ziet.</p>
   <form method="post" action="/profile/notities" class="notes-form" data-pending-form>
     {% include '_csrf.html' %}
+    <input type="hidden" name="original" value="{{ notes.updated_at or '' }}">
     <label class="visually-hidden" for="notes-text">Je notities</label>
-    <textarea id="notes-text" class="prose-edit" name="tekst" data-autogrow spellcheck="true" placeholder="Bijvoorbeeld: nog navragen welk jaar mijn diploma is.">{{ notes.text }}</textarea>
+    <textarea id="notes-text" class="prose-edit" name="tekst" data-autogrow spellcheck="true"{% if notes_error %} aria-invalid="true" aria-describedby="notes-error"{% endif %} placeholder="Bijvoorbeeld: nog navragen welk jaar mijn diploma is.">{{ notes_typed if notes_error else notes.text }}</textarea>
+    {% if notes_error %}<p id="notes-error" class="warn-text" role="alert">{{ notes_error }}</p>
+    {% if notes.text and notes.text != notes_typed %}<details class="disclosure"><summary><span>Wat er nu is opgeslagen</span>{{ ui.icon('chevron-down', 'chev') }}</summary><pre class="doc" tabindex="0">{{ notes.text }}</pre></details>{% endif %}{% endif %}
     <div class="btn-row"><button class="button primary small" type="submit">Opslaan</button>{% if notes.updated_at %}<span class="small subtle">Laatst opgeslagen {{ ui.nl_date(notes.updated_at, time=True) }}</span>{% endif %}</div>
   </form>
 </section>
@@ -101,6 +104,7 @@
     <summary><h2 id="bewerken-title">Je hele profiel in één keer bewerken</h2>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <form method="post" action="/profile/save">
       {% include '_csrf.html' %}
+      <input type="hidden" name="original" value="{{ section_revision([profile_md]) }}">
       <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een kop met <code>#</code> of <code>##</code> begint een nieuw onderdeel. Tekst onder <code>## Privé</code> of <code>## Open vragen</code> blijft privé tot het volgende onderdeel. Gebruik <code>###</code> voor tussenkopjes die privé moeten blijven.</p>
       <textarea class="prose-edit prose-edit-full" id="profile-editor"{% if profile_error %} aria-invalid="true" aria-describedby="profile-error"{% endif %} name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text or profile_md }}</textarea>
       {% if profile_error %}<p id="profile-error" class="warn-text" role="alert">{{ profile_error }}</p>{% endif %}

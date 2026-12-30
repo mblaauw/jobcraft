@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import secrets
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +25,8 @@ KEY = "cv_data"
 PREVIOUS_KEY = "cv_previous"
 SECTIONS = ("Over mij", "Werkervaring", "Opleiding", "Vaardigheden", "Talen", "Aanvullend", "Interesses")
 LISTS = {"skills": "Vaardigheden", "languages": "Talen", "extras": "Aanvullend", "interests": "Interesses"}
+_KEYS = {"Over mij": "summary", "Werkervaring": "roles", "Opleiding": "education", **{label: key for key, label in LISTS.items()}}
+_ODD_BREAKS = dict.fromkeys(map(ord, "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"), " ")  # line ends only splitlines() knows
 SOURCES = {"cv": "Uit je cv", "eigen": "Door jou", "antwoord": "Jouw antwoord", "coach": "Herschreven"}
 
 
@@ -153,11 +156,15 @@ def load() -> Snapshot | None:
     if data is None:
         return None
     current = _profile_sections()
+    before = json.loads(store.meta_get(PREVIOUS_KEY) or "null")
+    was = sections(before) if before else {}
     for heading, prior in sections(data).items():
         text = current.get(heading, "")
         if text == prior:
             continue
-        if heading == "Werkervaring":
+        if text == was.get(heading):
+            data[_KEYS[heading]] = before[_KEYS[heading]]  # an earlier version put back: its parts as they were
+        elif heading == "Werkervaring":
             data["roles"] = _plain_roles(text, data.get("roles") or [])
         elif heading == "Over mij":
             data["summary"] = text
@@ -165,8 +172,7 @@ def load() -> Snapshot | None:
             data["education"] = [{"id": f"e{i}", "title": line, "school": "", "period": ""}
                                  for i, line in enumerate(lines(text))]
         else:
-            key = next(k for k, label in LISTS.items() if label == heading)
-            data[key] = lines(text)
+            data[_KEYS[heading]] = lines(text)
     return Snapshot(data)
 
 
@@ -194,7 +200,8 @@ def sections(data: dict) -> dict[str, str]:
     texts = {"Over mij": data.get("summary") or "", "Werkervaring": work, "Opleiding": education}
     for key, heading in LISTS.items():
         texts[heading] = "\n".join(f"- {item}" for item in data.get(key) or [])
-    return {heading: texts[heading].strip() for heading in SECTIONS}
+    # The profile stores composed accents and plain line ends; compare and write the same, or every load differs.
+    return {heading: unicodedata.normalize("NFC", texts[heading]).translate(_ODD_BREAKS).strip() for heading in SECTIONS}
 
 
 def _last_id(data: dict) -> str:
@@ -224,8 +231,7 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
         if "Werkervaring" in updates and _last_id(data) != _last_id(previous) and _tail_mid_job():
             raise StaleEdit("Onder je laatste functie staat tekst die Jobcraft verborgen houdt. Verplaats of "
                             "verwijder die functie niet hier: pas eerst die tekst aan bij Notities.")
-        headings = {"summary": "Over mij", "roles": "Werkervaring", "education": "Opleiding", **LISTS}
-        data = {**previous, **{key: data[key] for key, heading in headings.items() if heading in updates}}
+        data = {**previous, **{key: data[key] for heading, key in _KEYS.items() if heading in updates}}
     data = {**data, "updated_at": now_iso()}
     if previous and digest(previous) != digest(data):
         store.meta_set(PREVIOUS_KEY, json.dumps(previous, ensure_ascii=False))

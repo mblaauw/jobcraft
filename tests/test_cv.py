@@ -314,3 +314,26 @@ def test_new_section_text_never_uncovers_what_was_hidden_under_it(client, old, n
     profile.merge_sections({"Over mij": new})
     text = profile.read_profile()
     assert "GEHEIM" in text and "GEHEIM" not in profile.public_excerpt(text, 5000)
+
+
+def test_accents_pasted_in_separate_parts_do_not_flatten_the_cv(cv):
+    import unicodedata
+
+    role = cv["roles"][0]
+    role["title"] = unicodedata.normalize("NFD", "Coördinator café")  # as a PDF or a Mac pastes it
+    role["points"][0]["text"] = "Eerste regel\u2028tweede regel"
+    cv_model.save(cv, note="test")
+    loaded = cv_model.load()["roles"][0]
+    assert loaded["organisation"] == "Voorbeeldbedrijf" and loaded["period"] == "jun 2024 – heden"
+    assert [point["source"] for point in loaded["points"]] == ["cv", "cv"]
+
+
+def test_putting_back_the_version_before_a_job_was_removed_brings_its_parts_back(cv):
+    before = profile.read_profile()
+    cv["roles"] = cv["roles"][:1]
+    cv_model.save(cv, note="test")
+    assert len(cv_model.load()["roles"]) == 1
+    profile.write_profile(before, "teruggezet")  # what Versies does
+    roles = cv_model.load()["roles"]
+    assert [role["organisation"] for role in roles] == ["Voorbeeldbedrijf", "Rondvaart BV"]
+    assert roles[1]["period"] == "2023 – 2024" and roles[1]["points"][0]["source"] == "cv"

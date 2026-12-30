@@ -196,3 +196,44 @@ def test_the_page_names_what_keeps_profile_text_from_ai(client):
     profile.write_profile(rewritten, "test")
     assert "Accountmanager bij een loterij" in profile.read_public_excerpt() and "Bestuurslid" in profile.read_public_excerpt()
     assert not BeautifulSoup(client.get("/profile?tab=cv").text, "html.parser").select_one("[data-unread]")
+
+
+def test_notes_are_never_overwritten_from_an_older_tab_or_cut_short(client):
+    from app import private_notes, profile
+
+    client.post("/profile/notities", data={"tekst": "Eerste versie", "original": ""})
+    opened = private_notes.load()["updated_at"]
+    private_notes.save("Getypt in een ander tabblad")
+    stale = client.post("/profile/notities", data={"tekst": "Getypt in dit tabblad", "original": opened})
+    assert private_notes.load()["text"] == "Getypt in een ander tabblad"  # nothing overwritten
+    assert "Getypt in dit tabblad" in stale.text and "Getypt in een ander tabblad" in stale.text  # nothing lost
+    assert "op een andere plek opgeslagen" in stale.text
+    long = client.post("/profile/notities", data={"tekst": "x" * (private_notes.MAX_CHARS + 1)})
+    assert "te lang" in long.text and private_notes.load()["text"] == "Getypt in een ander tabblad"
+    # Moving working notes that do not fit leaves the profile as it was.
+    private_notes.save("y" * (private_notes.MAX_CHARS - 10))
+    profile.write_profile(PASTED, "test")
+    moved = client.post("/profile/aantekeningen-apart", follow_redirects=False)
+    assert "error=notes-full" in moved.headers["location"] and profile.read_profile().strip() == PASTED.strip()
+    assert 'data-guard-typed' in client.get("/profile?tab=notities").text
+
+
+def test_the_full_profile_editor_does_not_save_over_a_newer_edit(client):
+    from app import profile
+
+    text = "# Profiel\n\n## Kern\n" + "Feit over werk. " * 5 + "\n"
+    profile.write_profile(text, "test")
+    from bs4 import BeautifulSoup
+
+    def soup(html):
+        return BeautifulSoup(html, "html.parser")
+
+    page = soup(client.get("/profile?tab=notities").text)
+    original = page.select_one('form[action="/profile/save"] input[name="original"]')["value"]
+    profile.write_profile(text + "\n## Talen\nNederlands\n", "elders")
+    refused = client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": original})
+    assert "intussen op een andere plek gewijzigd" in refused.text and "Mijn eigen regel." in refused.text
+    assert "Mijn eigen regel." not in profile.read_profile()
+    again = soup(refused.text).select_one('form[action="/profile/save"] input[name="original"]')["value"]
+    client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": again})
+    assert "Mijn eigen regel." in profile.read_profile()

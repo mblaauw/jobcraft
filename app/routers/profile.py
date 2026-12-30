@@ -278,9 +278,13 @@ def _save_profile_wishes(request: Request, form):
 
 
 @router.post("/profile/save")
-def profile_save(request: Request, content: str = Form(...)):
+def profile_save(request: Request, content: str = Form(...), original: str = Form("")):
     if len(content.strip()) < 50:
         return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
+    if original and original != preference_forms.revision([profile.read_profile()]):
+        return _render_profile(request, profile_text=content, profile_error=(
+            "Je profiel is intussen op een andere plek gewijzigd. Er is niets opgeslagen. Jouw tekst staat hierboven: "
+            "sla opnieuw op om die te gebruiken. De andere wijziging vind je daarna terug bij Versies."))
     profile.write_profile(content, note=profile_check.MANUAL_NOTE)
     _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=profile#bewerken", status_code=303)
@@ -309,10 +313,20 @@ def profile_section(heading: str = Form(...), text: str = Form(""), terug: str =
     return RedirectResponse(url="/profile?tab=cv&opgeslagen=deel#overzicht", status_code=303)
 
 
+NOTES_FULL = "Je notities zijn te lang om op te slaan (meer dan 50.000 tekens). Er is niets opgeslagen. Maak ze korter."
+
+
 @router.post("/profile/notities")
-def profile_notes(tekst: str = Form("")):
+def profile_notes(request: Request, tekst: str = Form(""), original: str | None = Form(None)):
     """Notities live outside the profile text, so nothing ever sends them to the AI."""
-    private_notes.save(tekst)
+    if original is not None and original != private_notes.load().get("updated_at", ""):
+        return _render_profile(request, notes_typed=tekst, notes_error=(
+            "Je notities zijn intussen op een andere plek opgeslagen. Er is niets overschreven. Hieronder staat wat "
+            "je net typte, en daaronder wat er nu is opgeslagen. Sla opnieuw op om jouw tekst te bewaren."))
+    try:
+        private_notes.save(tekst)
+    except private_notes.TooLong:
+        return _render_profile(request, notes_typed=tekst, notes_error=NOTES_FULL)
     return RedirectResponse(url="/profile?tab=notities&saved=notes#notities", status_code=303)
 
 
@@ -322,7 +336,10 @@ def profile_notes_apart():
     current = profile.read_profile()
     updated, moved = profile_check.notes_apart(current)
     if moved:
-        private_notes.append(moved)
+        try:
+            private_notes.append(moved)  # first: a refusal must leave the profile as it was
+        except private_notes.TooLong:
+            return RedirectResponse(url="/profile?tab=notities&error=notes-full#notities", status_code=303)
         profile.write_profile(updated, note="aantekeningen naar Notities")
         _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=notes#notities", status_code=303)
