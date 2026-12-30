@@ -298,3 +298,11 @@ def test_profile_change_stops_later_requests_and_publication(monkeypatch, stage)
             document_pipeline.retone(manager, job, "motivatie", LETTER, meta, "korter")
     assert len(manager.client.calls) == (2 if stage == "plan" else 1)
     assert not store.list_documents(job["id"]) and not application_plan.load(job["id"])
+
+
+def test_a_check_that_fails_keeps_the_finished_text_as_unchecked():
+    profile.write_profile(PROFILE, "test")
+    job = dict(store.get_job(add_job()))
+    manager = _manager([LETTER, "geen json", "nog steeds niet", "weer niet"])
+    content, review = document_pipeline.write_reviewed(manager, job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] is None and "warnings" in review

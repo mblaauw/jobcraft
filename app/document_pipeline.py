@@ -38,6 +38,7 @@ from .document_content import (
 from .document_content import (
     hard_problems as _hard_problems,
 )
+from .llm_client import LLMError
 from .util import now_iso, now_local
 from .workspace_edits import editing
 
@@ -127,10 +128,20 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
     hard = _hard_problems(kind, content, source, employer, final=False)
     if budget_reached():
         return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
-    emit("review")
-    review = call(
-        mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref
-    )
+    def critique() -> dict | None:
+        """None when the check itself failed: the finished text is kept and shown as not checked."""
+        emit("review")
+        try:
+            return call(mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref)
+        except application_plan.Outdated:
+            raise
+        except (ValueError, LLMError):
+            log.warning("document check failed for job %s; the text is kept unchecked", job["id"])
+            return None
+
+    review = critique()
+    if review is None:
+        return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
     if (hard or review["unsupported"] or review["score"] < ACCEPT_SCORE) and not budget_reached():
         emit("revise")
         notes = "\n".join(f"- {item}" for item in [*hard, *review["unsupported"], *review["fixes"]])
@@ -142,14 +153,7 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
             content, hard = better, better_hard
             review = {"score": None}  # the previous review applied to a different draft
             if not budget_reached():
-                emit("review")
-                review = call(
-                    mgr,
-                    _critic_prompt(kind, job, plan, content, hard),
-                    agent="doc_critic",
-                    model=CriticReview,
-                    ref=ref,
-                )
+                review = critique() or review
     return content, {**review, "warnings": _hard_problems(kind, content, source, employer)}
 
 
