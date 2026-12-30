@@ -442,6 +442,12 @@
     };
     search.addEventListener("input", apply);
     if (troubleOnly) troubleOnly.addEventListener("change", apply);
+    // Switching a source on or off reloads the page: keep what was typed, for this tab only.
+    try {
+      search.value = sessionStorage.getItem("jobcraft-source-search") || "";
+      search.addEventListener("input", () => sessionStorage.setItem("jobcraft-source-search", search.value));
+      if (search.value) apply();
+    } catch (_error) { /* storage is off: the search simply starts empty */ }
   }
 
   // Menus that open in place (the phone's "Meer"): close on a tap elsewhere or on Escape.

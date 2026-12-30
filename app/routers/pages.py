@@ -72,6 +72,7 @@ def dashboard(request: Request):
             "week": today.week(columns),
             "tip": today.tip(),
             "has_jobs": store.has_jobs(),
+            "just_saved": bool(request.query_params.get("bewaard")),
         },
     )
 

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% block title %}{{ {'cv': 'Mijn cv', 'zoek': 'Wat ik zoek', 'positie': 'Mijn positie', 'notities': 'Notities', 'versies':'Versies'}.get(tab, 'Profiel') }} · Jobcraft{% endblock %}
+{% block title %}{{ {'cv': 'Mijn cv', 'zoek': 'Wat ik zoek', 'positie': 'Hoe je overkomt', 'notities': 'Notities', 'versies':'Versies'}.get(tab, 'Profiel') }} · Jobcraft{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/cv.css?v={{ asset_version }}">{% endblock %}
 
 

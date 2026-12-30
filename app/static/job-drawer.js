@@ -99,7 +99,7 @@
       if (use) use.setAttribute("href", use.getAttribute("href").replace(/#i-.*$/, "#i-" + (saved ? "bookmark-check" : "bookmark")));
       hide.value = hidden ? "new" : "ignored";
       hide.setAttribute("aria-pressed", String(hidden));
-      hide.title = hidden ? "Terugzetten" : "Negeren";
+      hide.title = hidden ? "Terugzetten" : "Verbergen";
       hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Negeer: ") + jobTitle);
       save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn"].includes(status);
       row.classList.toggle("is-dimmed", hidden);

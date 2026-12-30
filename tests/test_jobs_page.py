@@ -597,3 +597,18 @@ def test_document_outcome_sits_in_the_part_the_drawer_swaps(client):
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "both", "error": "Mislukt."}))
     notice = soup(client.get(f"/jobs/{job_id}")).select_one("[data-document-notice]:not([hidden])")
     assert "Mislukt." in notice.get_text()
+
+
+def test_the_way_back_keeps_the_list_filters_and_the_board_is_a_way_back(client):
+    job_id = add_job("Planner", rank=80)
+    filtered = "/jobs?q=planner&status=new"
+    first = client.get(f"/jobs/{job_id}", params={"return_to": filtered})
+    assert f'href="{filtered.replace("&", "&amp;")}"' in first.text
+    # Back from the studio or after an action there is no address in the link: the same list is still offered.
+    assert f'href="{filtered.replace("&", "&amp;")}"' in client.get(f"/jobs/{job_id}").text
+    board = client.get(f"/jobs/{job_id}", params={"return_to": "/sollicitaties"})
+    assert 'href="/sollicitaties"' in board.text and "Terug naar sollicitaties" in board.text
+    client.cookies.delete("jobs_return")
+    client.cookies.set("jobs_return", "https%3A%2F%2Fevil.test%2F")
+    elsewhere = client.get(f"/jobs/{job_id}").text
+    assert "evil.test" not in elsewhere and 'class="detail-back"><a href="/jobs"' in elsewhere  # never somewhere else

@@ -51,7 +51,7 @@
     const salary = form.elements.salary?.value;
     const pay = document.getElementById("salary-summary");
     const travel = document.getElementById("travel-summary");
-    if (pay) pay.textContent = salary ? "· vanaf € " + salary : "";
+    if (pay) pay.textContent = salary ? "· vanaf € " + (Number(salary) ? Number(salary).toLocaleString("nl-NL") : salary) : "";
     if (travel && form.elements.minutes) travel.textContent = Number(form.elements.minutes.value) ? form.elements.minutes.value + " min" : "Alle reistijden";
     window.clearTimeout(timer);
     count.textContent = "…";

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (
@@ -17,6 +17,7 @@ from fastapi.responses import (
 from .. import (
     application_plan,
     applications,
+    config,
     document_contact,
     document_edits,
     feedback,
@@ -265,8 +266,9 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         title=item.get("title"),
     )
     signals = ranking.signals_of(item)
-    list_return = _jobs_return_target(return_to)
-    if list_return != "/#vijf" and urlsplit(list_return).path != "/jobs":
+    # No address in the link (back from the studio, after an action): the list this person last came from.
+    list_return = _jobs_return_target(return_to or unquote(request.cookies.get("jobs_return", "")))
+    if list_return != "/#vijf" and urlsplit(list_return).path not in ("/jobs", "/sollicitaties"):
         list_return = "/jobs"
     detail_return = f"/jobs/{job_id}?" + urlencode({"return_to": list_return})
     vacancy_reader.request(item)
@@ -280,7 +282,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         missing.append("uren per week")
     if wishes.monthly_salary(text, include_starting=True) is None:
         missing.append("maandsalaris")
-    return templates.TemplateResponse(
+    page = templates.TemplateResponse(
         request,
         "job_detail.html",
         {
@@ -306,6 +308,9 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
             **insights.context(job, request.query_params.get("inzicht_fout", "")),
         },
     )
+    page.set_cookie("jobs_return", quote(list_return, safe=""), max_age=6 * 3600, httponly=True, samesite="lax", path="/jobs",
+                    secure=config.cookie_secure())
+    return page
 
 
 @router.post("/jobs/{job_id}/documents")

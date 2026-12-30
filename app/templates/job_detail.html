@@ -8,7 +8,7 @@
 {% set next_url = detail_return or ('/jobs/' ~ job['id']) %}
 {% set running = doc_status and doc_status.state == "running" %}
 <div data-job-detail data-job-id="{{ job['id'] }}" data-job-vote="{{ job['vote'] or 0 }}" data-job-status="{{ job['status'] }}" data-job-score="{{ job['rank_score'] if job['rank_score'] is not none else '' }}" data-job-provisional="{{ 'true' if job['match_score'] is none else 'false' }}" data-document-state="{{ doc_status.state if doc_status else '' }}">
-<p class="detail-back"><a href="{{ list_return or '/jobs' }}">{{ ui.icon('arrow-left') }}{% if list_return == '/#vijf' %}Terug naar je dagelijkse ronde{% else %}Terug naar vacatures{% endif %}</a></p>
+<p class="detail-back"><a href="{{ list_return or '/jobs' }}">{{ ui.icon('arrow-left') }}{% if list_return == '/#vijf' %}Terug naar je dagelijkse ronde{% elif list_return.startswith('/sollicitaties') %}Terug naar sollicitaties{% else %}Terug naar vacatures{% endif %}</a></p>
 
 <header class="job-head">
   <div>
