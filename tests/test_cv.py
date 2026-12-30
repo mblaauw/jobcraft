@@ -390,3 +390,16 @@ def test_the_coach_prompt_leaves_out_an_address_like_every_other_prompt(cv):
     compact = cv_ai._compact(cv)
     assert "Proefstraat" not in compact and "1234 AB" not in compact
     assert f"[{cv['roles'][0]['id']}]" in compact and "Stelt offertes op" in compact
+
+
+def test_a_cv_file_above_five_megabytes_is_refused_with_a_reason(client):
+    client.headers.pop("x-csrf-token", None)  # as a browser sends it: the token travels in the form
+    from bs4 import BeautifulSoup
+
+    token = BeautifulSoup(client.get("/profile?tab=cv").text, "html.parser").select_one('input[name="_csrf"]')["value"]
+    answer = client.post(
+        "/profile/cv/inlezen",
+        data={"_csrf": token, "bron": "bestand"},
+        files={"bestand": ("cv.pdf", b"x" * 6_000_000, "application/pdf")},
+    )
+    assert answer.status_code == 200 and "maximaal 5 MB" in answer.text

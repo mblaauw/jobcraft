@@ -28,6 +28,7 @@ from app import (
     profile,
     runtime,
     store,
+    tenancy,
     vacancy_reader,
     vacancy_text,
     workflows,
@@ -291,8 +292,11 @@ def test_a_stuck_task_does_not_lock_the_page(client):
 
 def test_another_account_cannot_reach_a_document(client, monkeypatch):
     job_id = add_job()
+    with tenancy.scope({"id": "someone-else", "username": "ander"}):  # a real document, of another account
+        theirs = store.add_document(job_id, "resume", 1, "a.docx", "a.pdf", '{"content": {}}')
+        assert store.get_document(theirs) is not None
     answer = client.post(
-        f"/jobs/{job_id}/sollicitatie/documenten/999/opmaak", data={"design": "blok", "colour": "petrol"}
+        f"/jobs/{job_id}/sollicitatie/documenten/{theirs}/opmaak", data={"design": "blok", "colour": "petrol"}
     )
     assert answer.status_code == 404
 
