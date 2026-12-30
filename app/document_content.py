@@ -297,7 +297,11 @@ def hard_problems(kind: str, content: dict, source: str, employer: str = "", *, 
     """The broader name and first-person checks are warnings only, never a reason to pay."""
     if kind == "resume":
         lines = cv_lines(content)
-        return style_problems(lines) + unsupported_facts(lines, source, include_first=final) + roles_changed(content, source)
+        # Titles, employers and periods are copied as they are: a dash there is the person's own, and no rewrite may change it.
+        copied = {f"{item.get('role') or item.get('title')}, {item['organisation']}, {item['period']}"
+                  for item in [*content.get("experience", []), *content.get("education", [])]}
+        prose = [line for line in lines if line not in copied]
+        return style_problems(prose) + unsupported_facts(lines, source, include_first=final) + roles_changed(content, source)
     problems = style_problems(letter_lines(content)) + letter_evidence(content, source, employer, final=final)
     if problem := letter_length_problem(content):
         problems.append(problem)

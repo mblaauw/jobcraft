@@ -383,3 +383,10 @@ def test_the_editor_only_removes_a_list_marker_never_part_of_the_text(cv):
     cv["roles"][0]["points"] = points
     cv_model.save(cv, note="test")
     assert [point["text"] for point in cv_model.load()["roles"][0]["points"]] == ["-5 graden gewerkt", "**Vet** punt"]
+
+
+def test_the_coach_prompt_leaves_out_an_address_like_every_other_prompt(cv):
+    cv["roles"][0]["points"].append({"id": "px1", "text": "Bereikbaar op Proefstraat 67, 1234 AB Utrecht", "source": "eigen"})
+    compact = cv_ai._compact(cv)
+    assert "Proefstraat" not in compact and "1234 AB" not in compact
+    assert f"[{cv['roles'][0]['id']}]" in compact and "Stelt offertes op" in compact

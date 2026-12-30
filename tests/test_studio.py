@@ -790,3 +790,11 @@ def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, mon
         retry = client.post(form["action"], data={**values, "plan_key": before[1], "toelichting": "oud"})
         assert "al afgehandeld" in retry.text and tasks.open_count() == 0
         assert before == application_plan.snapshot(job_id)
+
+
+def test_a_dash_in_a_copied_title_is_no_reason_to_pay_for_a_rewrite():
+    source = "## Werkervaring\nAdviseur — binnendienst, Gemeente Utrecht, 2019 - heden\n- Vergunningtijd van 14 naar 8 weken.\n"
+    copied = {**CV, "headline": "Adviseur", "experience": [{**CV["experience"][0], "role": "Adviseur — binnendienst"}]}
+    assert not any("Gedachtestreepjes" in problem for problem in document_content.hard_problems("resume", copied, source))
+    aside = {**copied, "profile": "Adviseur — met oog voor detail — bij Gemeente Utrecht."}
+    assert any("Gedachtestreepjes" in problem for problem in document_content.hard_problems("resume", aside, source))

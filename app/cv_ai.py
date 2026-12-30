@@ -174,7 +174,7 @@ def _compact(data: dict) -> str:
         out.append(f"[{item['id']}] Opleiding: {item['title']}, {item.get('school', '')}, {item.get('period', '')}")
     for key, heading in cv_model.LISTS.items():
         out.append(f"[{key}] {heading}: " + "; ".join(data.get(key) or []))
-    return cv_text.strip_contact("\n".join(out))
+    return application_plan.public_facts("\n".join(out))  # as every other prompt: no names, addresses or contact details
 
 
 def _other_sources() -> str:
