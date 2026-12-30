@@ -234,14 +234,17 @@ def test_insight_refusal_names_the_requested_action_and_keeps_retry_available(cl
     location = urlsplit(failed.headers["location"])
     assert location.path == f"/jobs/{job_id}" and location.fragment == "inzicht"
     page = _page(client.get(failed.headers["location"]))
-    button = page.select_one(f"#detail-insight-{kind}")
-    alert = button.find_parent(class_="insight").select_one('[role="alert"]')
+    alert = page.select_one(f"#insight-{kind}-title").find_parent(class_="insight").select_one('[role="alert"]')
     assert insights.FAILURES[kind] in alert.text and insights.PROBLEMS["ai"] in alert.text
     assert len(page.select('#inzicht [role="alert"]')) == 1
+    assert not page.select_one(f"#detail-insight-{kind}")  # no AI: nothing to press
     assert not tasks.claim_next()
     monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
+    button = _page(client.get(failed.headers["location"])).select_one(f"#detail-insight-{kind}")
     monkeypatch.setattr(insights, "_budget_reached", lambda: False)
     for _ in range(2):
         client.post(button.find_parent("form")["action"], follow_redirects=False)
-    assert tasks.claim_next()["kind"] == "insight"
-    assert not tasks.claim_next()
+    kinds = []
+    while task := tasks.claim_next():  # opening the page with AI on also asks for an assessment
+        kinds.append(task["kind"])
+    assert kinds.count("insight") == 1

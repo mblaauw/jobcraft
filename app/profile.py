@@ -186,6 +186,8 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
         if existing:
             # Generated updates replace only the public portion of a mixed section.
             hidden = "" if private else partition_body(existing["text"])[1]
+            if hidden and hidden in partition_body(text)[1]:
+                hidden = ""  # a CV read in again brings the same hidden text itself; never drop only a part
             existing["text"] = "\n\n".join(filter(None, (text, hidden)))
         else:
             at = len(sections)

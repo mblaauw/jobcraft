@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -104,17 +105,32 @@ def profile_digest() -> str:
     return digest(_profile_sections())
 
 
-def _plain_roles(text: str) -> list[ProfileRole]:
-    """Free text from a replacement or restore. Never infer employers or dates."""
+def _plain_roles(text: str, stored: list[ProfileRole] = ()) -> list[ProfileRole]:
+    """Free text from a replacement or restore. Never infer employers or dates.
+
+    A job whose heading is unchanged keeps its stored parts: a line the privacy rules
+    hide further down changes the visible text without the person editing anything."""
+    known: dict[str, list[ProfileRole]] = {}
+    for item in stored:
+        known.setdefault(f"### {role_line(item)}", []).append(item)  # two jobs can share a heading
+    if re.search(r"^### ", text, re.M):
+        blocks = re.split(r"\n+(?=### )", text)
+    elif "\n\n" in text.strip():
+        blocks = text.split("\n\n")
+    else:  # shortcut: a CV pasted without blank lines; only a line that starts with a year opens a job
+        blocks = re.split(r"\n(?=(?:19|20)\d{2}\b)", text)
     roles = []
-    for block in text.split("\n\n"):
+    for block in blocks:
         items = [line.strip() for line in block.splitlines() if line.strip()]
         if not items:
             continue
         uid = hashlib.sha256(f"{len(roles)}:{block}".encode()).hexdigest()[:10]
-        points = [{"id": f"p{uid}{i}", "text": line.lstrip("-• "), "source": "eigen"}
+        role = known[items[0]].pop(0) if known.get(items[0]) else None
+        kept = {point["text"]: point for point in role["points"]} if role else {}
+        points = [kept.get(line.lstrip("-• ")) or {"id": f"p{uid}{i}", "text": line.lstrip("-• "), "source": "eigen"}
                   for i, line in enumerate(items[1:])]
-        roles.append({"id": "r" + uid, "title": items[0].removeprefix("### "),
+        roles.append({**role, "points": points} if role else
+                     {"id": "r" + uid, "title": items[0].removeprefix("### "),
                       "organisation": "", "place": "", "period": "", "points": points})
     return roles
 
@@ -142,7 +158,7 @@ def load() -> Snapshot | None:
         if text == prior:
             continue
         if heading == "Werkervaring":
-            data["roles"] = _plain_roles(text)
+            data["roles"] = _plain_roles(text, data.get("roles") or [])
         elif heading == "Over mij":
             data["summary"] = text
         elif heading == "Opleiding":
@@ -181,6 +197,18 @@ def sections(data: dict) -> dict[str, str]:
     return {heading: texts[heading].strip() for heading in SECTIONS}
 
 
+def _last_id(data: dict) -> str:
+    return (data.get("roles") or [{}])[-1].get("id", "")
+
+
+def _tail_mid_job() -> bool:
+    """Hidden text that continues the last visible job would end up under another one."""
+    work = next((item for item in profile.split_sections(profile.read_profile())
+                 if item["heading"] == "Werkervaring" and not item.get("private")), None)
+    tail = profile.partition_body(work["text"])[1].strip() if work else ""
+    return bool(tail) and not tail.startswith("### ")
+
+
 @editing()
 def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None:
     """Store the CV and write its sections into the profile text as a new version."""
@@ -193,6 +221,9 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
         updates = {key: value for key, value in updates.items() if value != before[key]}
         if any(current[key] not in (before[key], value) for key, value in updates.items()):
             raise StaleEdit
+        if "Werkervaring" in updates and _last_id(data) != _last_id(previous) and _tail_mid_job():
+            raise StaleEdit("Onder je laatste functie staat tekst die Jobcraft verborgen houdt. Verplaats of "
+                            "verwijder die functie niet hier: pas eerst die tekst aan bij Notities.")
         headings = {"summary": "Over mij", "roles": "Werkervaring", "education": "Opleiding", **LISTS}
         data = {**previous, **{key: data[key] for key, heading in headings.items() if heading in updates}}
     data = {**data, "updated_at": now_iso()}

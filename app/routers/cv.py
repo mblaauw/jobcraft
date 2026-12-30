@@ -33,7 +33,7 @@ def _cv(base: str = "") -> dict:
 
 
 def edit_conflict(request: Request, exc: cv_model.StaleEdit) -> RedirectResponse:
-    return _back(probleem="Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
+    return _back(probleem=str(exc) or "Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
 
 
 def _anchor(data: dict, target: str) -> str:

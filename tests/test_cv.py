@@ -251,3 +251,66 @@ def test_blocked_cv_replacement_stays_editable_and_stale_retry_needs_review(clie
     page = client.post(url, data={**saved, "actie": "delen", "tekst": "stale " * 60})
     assert "al afgehandeld" in page.text and cv_ai.pending_import()["text"] == "Andere tekst"
     assert not tasks.open_count()
+
+
+HIDDEN = {**READ, "roles": [
+    {"title": "Adviseur", "organisation": "Alfa BV", "place": "Utrecht", "period": "2019 – 2021",
+     "points": ["Plant de week.", "Adres controleren bij klanten", "Sluit de dag af."]},
+    {"title": "Kok", "organisation": "Gamma", "place": "", "period": "2015 – 2019", "points": ["Kookt."]},
+]}
+
+
+def test_a_line_the_privacy_rules_hide_does_not_flatten_or_move_the_jobs(client):
+    """The hiding rules stay as they are (issue 185); the editor must not lose its parts over them."""
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    data = cv_model.load()
+    assert [(role["title"], role["organisation"], role["period"]) for role in data["roles"]] == [("Adviseur", "Alfa BV", "2019 – 2021")]
+    assert "Gamma" not in json.dumps(data, ensure_ascii=False)  # the coach reads load(): hidden text stays out
+    data["summary"] = "Nieuwe samenvatting."
+    cv_model.save(data, note="edit")
+    assert cv_model.load()["roles"][0]["organisation"] == "Alfa BV"
+    text = profile.read_profile()
+    assert text.count("Kok | Gamma") == 1 and "Adres controleren bij klanten" in text
+
+    # The hidden lines continue the last visible job: removing that job would hand them to another one.
+    client.get("/profile")
+    gone = client.post(f"/profile/cv/functie/{data['roles'][0]['id']}/verwijderen", data={"base": cv_model.digest(cv_model.load())})
+    assert "verborgen houdt" in gone.text and "Alfa BV" in profile.read_profile()
+
+    # Reading the same CV in again brings those jobs itself, so they are not added a second time.
+    cv_model.save(cv_model.from_read(HIDDEN), note="opnieuw", replacing=True)
+    text = profile.read_profile()
+    assert text.count("Kok | Gamma") == 1 and text.count("Adres controleren bij klanten") == 1
+
+
+def test_a_blank_line_under_a_job_heading_keeps_its_points_with_the_job(cv):
+    profile.merge_sections({"Werkervaring": "### 2019 — Adviseur | Alfa BV\n\n- a1\n- a2\n\n### 2015 — Kok | Zeta\n- k1"})
+    assert [(role["title"], [point["text"] for point in role["points"]]) for role in cv_model.load()["roles"]] == [
+        ("2019 — Adviseur | Alfa BV", ["a1", "a2"]), ("2015 — Kok | Zeta", ["k1"])]
+
+
+def test_a_replaced_cv_without_blank_lines_still_shows_one_job_per_period(cv):
+    profile.merge_sections({"Werkervaring": "2019 - 2021 Adviseur bij Alfa\n- Plant de week.\n2015 - 2019 Kok bij Zeta\n- Kookt."})
+    assert [(role["title"], len(role["points"])) for role in cv_model.load()["roles"]] == [
+        ("2019 - 2021 Adviseur bij Alfa", 1), ("2015 - 2019 Kok bij Zeta", 1)]
+
+
+def test_two_jobs_with_the_same_heading_keep_their_own_ids(cv):
+    twice = {**READ, "roles": [{"title": "Vrijwilliger", "organisation": "", "place": "", "period": "", "points": [text]}
+                               for text in ("Eerste.", "Tweede.")]}
+    cv_model.save(cv_model.from_read(twice), note="twee", replacing=True)
+    profile.merge_sections({"Werkervaring": "### Vrijwilliger\n- Eerste.\n- Erbij.\n\n### Vrijwilliger\n- Tweede."})
+    roles = cv_model.load()["roles"]
+    assert len({role["id"] for role in roles}) == 2 and [len(role["points"]) for role in roles] == [2, 1]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Oud\n\nPrivé\n\nGEHEIM medisch", "Gaf jarenlang Privélessen."),
+    ("Oud\n\nAdres\n\nGEHEIM straat", "Hield Adressen bij."),
+])
+def test_new_section_text_never_uncovers_what_was_hidden_under_it(client, old, new):
+    profile.write_profile(f"# Profiel\n\n## Over mij\n{old}\n", "test")
+    profile.merge_sections({"Over mij": new})
+    text = profile.read_profile()
+    assert "GEHEIM" in text and "GEHEIM" not in profile.public_excerpt(text, 5000)

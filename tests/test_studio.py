@@ -513,6 +513,8 @@ def test_cv_checks_count_what_is_really_there():
 
 def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):
     profile.write_profile(PROFILE, "test")
+    assert "Laat me zien hoe ik overkom" not in client.get("/profile?tab=positie").text  # no AI: nothing to press
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     assert "Laat me zien hoe ik overkom" in client.get("/profile?tab=positie").text
     from app.routers import profile as profile_routes
 
