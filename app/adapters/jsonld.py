@@ -252,9 +252,9 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 def _closed(valid_through) -> bool:
     """The posting's own end date has passed. The day is the one in the Netherlands (midnight there is often
-    written as 23:00 UTC the day before), it counts through its end, and a placeholder such as 0001-01-01 is none."""
+    written as 23:00 UTC the day before), it counts through its end, and a placeholder such as 0001-01-01 or 9999-12-31 is none."""
     end = store.parse_job_date(str(valid_through or ""))
-    if not end or end.year < 2000:
+    if not end or not 2000 <= end.year < 9999:  # 9999 is "never": moving it to another zone would overflow
         return False
     local = ZoneInfo("Europe/Amsterdam")
     return end.astimezone(local).date() < datetime.now(local).date()

@@ -213,8 +213,8 @@ def _place_text(text: str, spellings: bool = False) -> str:
     if spellings:  # for travel only: what is stored as a vacancy's place keeps the earlier reading (it is assessed on it)
         text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
         # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
-        rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,]+(?:nl|(?:the )?netherlands))?$", "", text)
-        text = rest if rest != text and _find_place(rest, True) else text
+        rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
+        text = rest if rest not in (text, "heel") and _find_place(rest, True) else text
     return text
 
 

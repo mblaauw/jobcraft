@@ -47,7 +47,8 @@ def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date(monkeyp
     assert jsonld._closed(f"{yesterday}") and jsonld._closed(f"{yesterday}T12:00:00Z")
     assert not jsonld._closed(f"{today}") and not jsonld._closed(f"{today}T00:00:00+01:00")  # its last day
     assert not jsonld._closed(f"{yesterday}T23:30:00.000Z")  # midnight in the Netherlands, written in UTC
-    for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, ["2020-01-01"]):
+    for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, ["2020-01-01"],
+                    "9999-12-31T23:59:59Z", "9999-12-31T23:59:59.9999999", "9999-12-31", "0001-01-01T00:00:00-12:00"):
         assert not jsonld._closed(nothing), nothing
 
 
