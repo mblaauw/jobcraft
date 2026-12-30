@@ -16,6 +16,7 @@ from .. import (
     career_position,
     cv_ai,
     cv_model,
+    cv_text,
     document_contact,
     onboarding,
     private_notes,
@@ -71,7 +72,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     tab = tab if tab in TABS else "cv"
     data = cv_model.load()
     current = profile.read_profile()
-    wishes = {}
+    wishes: dict = {}
     if tab == "versies":
         wishes["history"] = profile_versions.history()
     if tab == "notities":
@@ -104,6 +105,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
             error=error,
             tab=tab,
             section_revision=preference_forms.revision,
+            filtered_lines=cv_text.filtered_lines(profile.read_document_excerpt()) if tab == "cv" else [],
             **wishes,
             **edits,
             elsewhere=(*cv_model.SECTIONS, *WISH_HEADINGS, onboarding.ROLES_HEADING, *profile.HIDDEN_HEADINGS),
@@ -277,8 +279,14 @@ def _save_profile_wishes(request: Request, form):
 
 
 
+STALE_EDIT = "Er is intussen iets gewijzigd. Kopieer je tekst en vergelijk die met de nieuwste versie voordat je opslaat."
+
+
 @router.post("/profile/save")
-def profile_save(request: Request, content: str = Form(...)):
+@editing()
+def profile_save(request: Request, content: str = Form(...), original: str = Form(""), reviewed: str = Form("")):
+    if original and (reviewed or original) != preference_forms.revision([profile.read_profile()]):
+        return _render_profile(request, profile_text=content, profile_error=STALE_EDIT, profile_conflict=original)
     if len(content.strip()) < 50:
         return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
     profile.write_profile(content, note=profile_check.MANUAL_NOTE)
@@ -310,25 +318,36 @@ def profile_section(heading: str = Form(...), text: str = Form(""), terug: str =
 
 
 @router.post("/profile/notities")
-def profile_notes(tekst: str = Form("")):
+@editing()
+def profile_notes(request: Request, tekst: str = Form(""), original: str = Form(""), reviewed: str = Form("")):
     """Notities live outside the profile text, so nothing ever sends them to the AI."""
-    private_notes.save(tekst)
+    if original and (reviewed or original) != preference_forms.revision(private_notes.load()):
+        return _render_profile(request, notes_text=tekst, notes_error=STALE_EDIT, notes_conflict=original)
+    try:
+        private_notes.save(tekst)
+    except private_notes.TooLong as exc:
+        return _render_profile(request, notes_text=tekst, notes_error=str(exc))
     return RedirectResponse(url="/profile?tab=notities&saved=notes#notities", status_code=303)
 
 
 @router.post("/profile/aantekeningen-apart")
-def profile_notes_apart():
+@editing()
+def profile_notes_apart(request: Request):
     """Working notes move to Notities, where the AI never reads them as facts."""
     current = profile.read_profile()
     updated, moved = profile_check.notes_apart(current)
     if moved:
-        private_notes.append(moved)
+        try:
+            private_notes.append(moved)
+        except private_notes.TooLong as exc:
+            return _render_profile(request, notes_error=f"Er is niets verplaatst. {exc}")
         profile.write_profile(updated, note="aantekeningen naar Notities")
         _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=notes#notities", status_code=303)
 
 
 @router.post("/profile/contact-apart")
+@editing()
 def profile_contact_apart():
     """Phone, e-mail and LinkedIn go to Jouw gegevens, for documents only, and out of what the AI reads."""
     found = profile_check.contact_apart(profile.read_profile())[1]  # before anything is removed
@@ -345,6 +364,7 @@ def profile_contact_apart():
 
 
 @router.post("/profile/onderdelen-terug")
+@editing()
 def profile_parts_back():
     """Add back the parts the last change dropped, from the version before it."""
     current = profile.read_profile()

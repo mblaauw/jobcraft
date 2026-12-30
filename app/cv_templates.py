@@ -85,8 +85,15 @@ def require_public(document) -> None:
         if root is None:
             continue
         for paragraph in root.iter(qn("w:p")):
-            text = "".join(node.text or "" for node in paragraph.iter(qn("w:t")))
-            if profile_sections.is_hidden_heading(text):
+            # Keep runs together but respect manual breaks inside one Word paragraph.
+            separators = {qn("w:br"), qn("w:cr"), qn("w:tab")}
+            text = "".join(
+                "\n" if node.tag in separators else node.text or ""
+                for node in paragraph.iter() if node.tag in separators or node.tag == qn("w:t")
+            )
+            if any(profile_sections.is_conversation(line) for line in text.splitlines()):
+                raise ValueError("Verwijder Uit het gesprek uit het Word-sjabloon.")
+            if any(profile_sections.is_hidden_heading(line) for line in text.splitlines()):
                 raise ValueError("Verwijder Privé en Open vragen uit het Word-sjabloon.")
 
 

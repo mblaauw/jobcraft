@@ -98,7 +98,7 @@ def render(text: str | None) -> Markup:
                 close_list()
                 out.append(f"<{kind}>")
                 open_list = kind
-            out.append(f"<li>{_inline(stripped[2:] if bullet else numbered.group(2))}</li>")
+            out.append(f"<li>{_inline(numbered.group(2) if numbered else stripped[2:])}</li>")
         elif not stripped:
             close_paragraph()
             close_list()

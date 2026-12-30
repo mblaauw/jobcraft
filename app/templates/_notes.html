@@ -2,10 +2,14 @@
 <section class="notes-part" id="notities" aria-labelledby="notes-title">
   <h2 id="notes-title">{{ ui.icon('lock') }}Je notities</h2>
   <p class="small muted">Alleen voor jou. Deze tekst staat los van je profiel en gaat nooit naar de AI: handig voor bronnen, wat je nog moet nakijken, of iets wat je liever niet in je cv ziet.</p>
-  <form method="post" action="/profile/notities" class="notes-form" data-pending-form>
+  <form method="post" action="/profile/notities" class="notes-form" data-pending-form{% if notes_text is defined %} data-unsaved{% endif %}>
     {% include '_csrf.html' %}
+    <input type="hidden" name="original" value="{{ notes_conflict or section_revision(notes) }}">
+    {% if notes_error %}<p class="warn-text" role="alert" id="notes-error">{{ notes_error }}</p>{% endif %}
+    {% if notes_conflict %}<p>Laatst opgeslagen notities</p><pre class="profile-text">{{ notes.text }}</pre>
+    <label><input type="checkbox" name="reviewed" value="{{ section_revision(notes) }}" required> Ik heb de laatste notities vergeleken en wil ze vervangen.</label>{% endif %}
     <label class="visually-hidden" for="notes-text">Je notities</label>
-    <textarea id="notes-text" class="prose-edit" name="tekst" data-autogrow spellcheck="true" placeholder="Bijvoorbeeld: nog navragen welk jaar mijn diploma is.">{{ notes.text }}</textarea>
+    <textarea id="notes-text"{% if notes_error %} aria-invalid="true" aria-describedby="notes-error"{% endif %} class="prose-edit" name="tekst" data-autogrow spellcheck="true" placeholder="Bijvoorbeeld: nog navragen welk jaar mijn diploma is.">{{ notes_text | default(notes.text) }}</textarea>
     <div class="btn-row"><button class="button primary small" type="submit">Opslaan</button>{% if notes.updated_at %}<span class="small subtle">Laatst opgeslagen {{ ui.nl_date(notes.updated_at, time=True) }}</span>{% endif %}</div>
   </form>
 </section>
@@ -99,10 +103,13 @@
 <section class="section" id="bewerken" aria-labelledby="bewerken-title">
   <details class="panel disclosure" {% if profile_error %}open{% endif %}>
     <summary><h2 id="bewerken-title">Je hele profiel in één keer bewerken</h2>{{ ui.icon('chevron-down', 'chev') }}</summary>
-    <form method="post" action="/profile/save">
+    <form method="post" action="/profile/save"{% if profile_text is defined %} data-unsaved{% endif %}>
+      <input type="hidden" name="original" value="{{ profile_conflict or section_revision([profile_md]) }}">
       {% include '_csrf.html' %}
-      <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een kop met <code>#</code> of <code>##</code> begint een nieuw onderdeel. Tekst onder <code>## Privé</code> of <code>## Open vragen</code> blijft privé tot het volgende onderdeel. Gebruik <code>###</code> voor tussenkopjes die privé moeten blijven.</p>
-      <textarea class="prose-edit prose-edit-full" id="profile-editor"{% if profile_error %} aria-invalid="true" aria-describedby="profile-error"{% endif %} name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text or profile_md }}</textarea>
+      <p class="small muted">Voor gevorderden: je hele profieltekst in één vak. Meestal is het makkelijker om in Mijn cv of Wat ik zoek per onderdeel te werken. Een kop met <code>#</code> of <code>##</code> begint een nieuw onderdeel. Tekst onder <code>## Privé</code> of <code>## Open vragen</code> blijft privé tot een herkenbare openbare kop van hetzelfde of een hoger niveau, zoals <code>## Werkervaring</code>. Gebruik <code>###</code> voor tussenkopjes die privé moeten blijven.</p>
+      {% if profile_conflict %}<p>Laatst opgeslagen profiel</p><pre class="profile-text">{{ profile_md }}</pre>
+      <label><input type="checkbox" name="reviewed" value="{{ section_revision([profile_md]) }}" required> Ik heb het laatste profiel vergeleken en wil het vervangen.</label>{% endif %}
+      <textarea class="prose-edit prose-edit-full" id="profile-editor"{% if profile_error %} aria-invalid="true" aria-describedby="profile-error"{% endif %} name="content" aria-label="Profieltekst" spellcheck="true" data-autogrow>{{ profile_text | default(profile_md) }}</textarea>
       {% if profile_error %}<p id="profile-error" class="warn-text" role="alert">{{ profile_error }}</p>{% endif %}
       <div class="btn-row"><button class="button" type="submit">Opslaan als nieuwe versie</button><span class="small subtle" id="editor-stats">{{ editor_chars }} tekens · {{ editor_lines }} regels</span></div>
     </form>
