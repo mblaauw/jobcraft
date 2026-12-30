@@ -233,3 +233,28 @@ assert.equal(field.value, 'private draft');
 """
     for mode in ("timer", "poll"):
         subprocess.run(["node", "-e", harness, str(script), mode], check=True, timeout=10)
+
+
+def test_a_password_reset_lifts_the_wait_after_wrong_guesses(env):
+    target = user_id(env, "test-user")
+    browser = env.other_client()
+    token = csrf_of(browser.get("/login").text)
+    for _ in range(auth._FAILURE_MAX):
+        token = csrf_of(browser.post("/login", data={"username": "test-user", "password": "fout", "_csrf": token}).text)
+    assert browser.post("/login", data={"username": "test-user", "password": "fout", "_csrf": token}).status_code == 429
+    link = f"/wachtwoord-herstellen/{resets.issue_reset(target)}"
+    form = csrf_of(browser.get(link).text)
+    done = browser.post(link, data={"_csrf": form, "new_password": "een-nieuw-wachtwoord", "confirm_password": "een-nieuw-wachtwoord"},
+                        follow_redirects=False)
+    assert done.headers["location"] == "/login?reset=1"
+    assert login(browser, "test-user", "een-nieuw-wachtwoord").status_code == 303
+
+
+def test_wrong_current_passwords_on_account_forms_are_slowed_down_per_account(env):
+    login(env.client, "test-user", env.password("test-user"))
+    token = csrf_of(env.client.get("/account").text)
+    form = {"_csrf": token, "current_password": "fout", "new_password": "een-nieuw-wachtwoord", "confirm_password": "een-nieuw-wachtwoord"}
+    assert [env.client.post("/account/password", data=form).status_code for _ in range(auth._FAILURE_MAX)] == [400] * auth._FAILURE_MAX
+    assert env.client.post("/account/password", data={**form, "current_password": env.password("test-user")}).status_code == 429
+    other = env.other_client()  # the same address, another account: not held up
+    assert login(other, "owner", "test-password").status_code == 303

@@ -4,9 +4,10 @@ from __future__ import annotations
 import threading
 import time
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from ..store.auth_events import failure_tag
+from .credentials import verify_password
 
 _FAILURE_WINDOW_SECONDS = 900.0
 
@@ -76,3 +77,17 @@ def _clear_failures(key: str) -> None:
     with _failures_lock:
         _failures.pop(key, None)
 
+
+
+def current_password_ok(user_id: str, password: str, stored: str | None) -> bool:
+    """Signed-in forms that ask the current password slow down wrong guesses as sign-in does.
+
+    Counted per account, not per address: people behind one address must not lock each other out."""
+    key = f"account|{user_id}"
+    if _rate_limit_wait(key):
+        raise HTTPException(status_code=429, detail="Te veel pogingen met een verkeerd wachtwoord. Probeer het over een kwartier opnieuw.")
+    if verify_password(password, stored):
+        _clear_failures(key)
+        return True
+    _record_failure(key)
+    return False

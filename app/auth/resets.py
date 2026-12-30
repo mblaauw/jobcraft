@@ -16,9 +16,11 @@ from .bootstrap import clear_bootstrap_password
 from .constants import ANONYMOUS_TTL_SECONDS, CSRF_FIELD, MIN_PASSWORD_LENGTH
 from .credentials import hash_password
 from .http import router
+from .rate_limit import _clear_failures, _failure_key
 from .security import csrf_token, current_user
 from .sessions import _hash_token, _set_session_cookie
 from .timestamps import _iso
+from .users import _get_user_by_id
 from .views import _password_problem, _start_anonymous_session
 
 
@@ -96,4 +98,6 @@ def reset_submit(
         if not _consume(token, owner, new_password):
             return _page(request, token)
         activity.record(request, "password_changed", user_id=owner)
+    if user := _get_user_by_id(owner):  # the wrong guesses before the reset must not keep the person out now
+        _clear_failures(_failure_key(request, user["username"]))
     return RedirectResponse("/login?reset=1", status_code=303)

@@ -27,7 +27,7 @@ from .. import (
     vacancy_text,
 )
 from ..auth import require_user
-from ..auth.credentials import verify_password
+from ..auth.rate_limit import current_password_ok
 from ..auth.users import _get_user_by_id
 from ..scoring import reasons
 from ..submitted_form import SubmittedForm
@@ -307,7 +307,7 @@ def account_delete(request: Request, password: str = Form(""), confirm: str = Fo
     row = _get_user_by_id(user["id"])
     if tenancy.user_id() == tenancy.LEGACY_ID or row is None:
         raise HTTPException(status_code=409, detail="Dit account kan hier niet worden verwijderd.")
-    if confirm.strip().upper() != "VERWIJDER" or not verify_password(password, row["password_hash"]):
+    if confirm.strip().upper() != "VERWIJDER" or not current_password_ok(row["id"], password, row["password_hash"]):
         raise HTTPException(
             status_code=400, detail="Vul je wachtwoord in en typ VERWIJDER om te bevestigen."
         )
