@@ -29,10 +29,10 @@ def links(params: dict, status_totals: dict, source_names: dict, within: bool, s
         ("ruimer", "Ook buiten mijn uren en minimumsalaris"),
         ("remote", "Thuiswerken genoemd"),
         ("auto", "Met bedrijfsauto"),
-        ("contract", _CHIP.get(params.get("contract"), f"Contract: {params.get('contract')}")),
+        ("contract", _CHIP.get(params.get("contract") or "", f"Contract: {params.get('contract')}")),
         ("salaris", "Salaris genoemd"),
-        ("dagen", _CHIP.get(params.get("dagen"), f"Laatste {params.get('dagen')} dagen")),
-        ("uren", _CHIP.get(params.get("uren"), f"Uren: {params.get('uren')}")),
+        ("dagen", _CHIP.get(params.get("dagen") or "", f"Laatste {params.get('dagen')} dagen")),
+        ("uren", _CHIP.get(params.get("uren") or "", f"Uren: {params.get('uren')}")),
     ):
         if params.get(key):
             chips.append({"label": label, "url": url(**{key: ""})})

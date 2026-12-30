@@ -148,9 +148,14 @@ def test_job_seeking_administrator_lands_on_today_and_other_admin_keeps_existing
     password = _bootstrap_password("admin")
     browser = TestClient(main.app)
     assert login(browser, "admin", password).headers["location"] == "/admin"
+    assert browser.get("/").url.path == "/admin"
     assert '/account/contact' not in browser.get("/account").text
     store.set_profile("Synthetic profile", owner=admin["id"])
-    assert login(TestClient(main.app), "admin", password).headers["location"] == "/"
+    returning = TestClient(main.app)
+    home = login(returning, "admin", password).headers["location"]
+    assert home == "/"
+    today = returning.get(home, follow_redirects=False)
+    assert today.status_code == 200 and "Vandaag" in today.text
     assert '/account/contact' in browser.get("/account").text
 
 

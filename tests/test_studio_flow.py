@@ -12,6 +12,7 @@ from app import (
     application_plan,
     auth,
     docs,
+    document_contact,
     document_pipeline,
     insights,
     job_verdict,
@@ -151,6 +152,86 @@ def test_bad_contact_details_reopen_the_editor_with_associated_messages(client, 
     assert page.select_one(".studio-tabs a")["href"] == link + "?tab=plan"
 
 
+def test_first_complete_contact_is_kept_on_write_even_when_ai_is_off(client, studio_job, monkeypatch):
+    from app.routers import studio
+
+    monkeypatch.setattr(studio, "ai_available", lambda: False)
+    link = f"/jobs/{studio_job['id']}/sollicitatie"
+    page = _page(client.get(link + "?tab=plan"))
+    form = {i["name"]: i.get("value", "") for i in page.select("#contact-form input")}
+    form.update(name="Test Naam", email="nieuw@example.org")
+    response = client.post(link + "/schrijven", data=form, follow_redirects=False)
+    assert response.status_code == 303
+    assert document_contact.for_document()["email"] == "nieuw@example.org"
+
+
+def test_changed_contact_requires_confirmation_before_writing(client, studio_job, monkeypatch):
+    from app.routers import studio
+
+    link = f"/jobs/{studio_job['id']}/sollicitatie"
+    old = {"name": "Test Naam", "email": "oud@example.org"}
+    document_contact.save(old)
+    called = []
+    monkeypatch.setattr(studio, "_enqueue", lambda *args: called.append(args) or "")
+    monkeypatch.setitem(studio.templates.env.globals, "ai_available", lambda: True)
+    monkeypatch.setattr(studio, "ai_available", lambda: True)
+    monkeypatch.setattr(studio, "budget_reached", lambda: False)
+    original = _page(client.get(link + "?tab=plan"))
+    form = {i["name"]: i.get("value", "") for i in original.select("#contact-form input")}
+    form.update(email="nieuw@example.org", toelichting="Mijn plan", plan_key=application_plan.snapshot(studio_job["id"])[1])
+    response = client.post(link + "/schrijven", data=form, follow_redirects=False)
+    assert response.status_code == 422 and not called
+    assert document_contact.for_document()["email"] == old["email"]
+    page = BeautifulSoup(response.text, "html.parser")
+    assert page.select_one(".plan-contact-saved[open] #c-email")["value"] == "nieuw@example.org"
+    assert "Gegevens opslaan" in page.select_one("[role=alert]").text
+    assert page.select_one("#plan-note").text == "Mijn plan"
+    assert page.select_one(".studio-tabs a")["href"] == link + "?tab=plan"
+    saved = client.post(link + "/gegevens", data=form, follow_redirects=False)
+    assert saved.status_code == 303 and document_contact.for_document()["email"] == "nieuw@example.org"
+    assert application_plan.load(studio_job["id"])["note"] == "Mijn plan"
+    current = _page(client.get(link + "?tab=plan"))
+    ready = {i["name"]: i.get("value", "") for i in current.select("#contact-form input")}
+    assert client.post(link + "/schrijven", data=ready, follow_redirects=False).status_code == 303
+    assert len(called) == 1
+
+
+@pytest.mark.parametrize("endpoint", ["gegevens", "schrijven"])
+def test_stale_contact_cannot_repopulate_cleared_address(client, studio_job, endpoint):
+    document_contact.save({"name": "Test Naam", "email": "oud@example.org"})
+    link = f"/jobs/{studio_job['id']}/sollicitatie"
+    page = _page(client.get(link + "?tab=plan"))
+    form = {i["name"]: i.get("value", "") for i in page.select("#contact-form input")}
+    document_contact.save({})
+    response = client.post(link + "/" + endpoint, data=form, follow_redirects=False)
+    assert response.status_code == 422 and "intussen" in response.text
+    assert not document_contact.for_document()["email"]
+
+
+def test_preview_only_embeds_available_pages_and_links_full_pdf(client, studio_job, monkeypatch):
+    from app.routers import studio
+
+    result = _letter(studio_job)
+    original = studio._versions
+
+    def long_letter(job_id, kind):
+        rows = original(job_id, kind)
+        for item in rows:
+            item["row"] = dict(item["row"]) | {"pdf_path": "test.pdf"}
+            item["meta"]["pages"] = 6
+        return rows
+
+    monkeypatch.setattr(studio, "_versions", long_letter)
+    monkeypatch.setattr(studio.shutil, "which", lambda _: "pdftoppm")
+    link = f"/jobs/{studio_job['id']}/sollicitatie"
+    page = _page(client.get(link + "?tab=brief"))
+    pages = page.select("img.sheet")
+    assert len(pages) == 4 and pages[-1]["src"].endswith("/voorbeeld/4.png")
+    assert "eerste 4 van 6" in page.select_one(".desk-paper").get_text()
+    assert page.select_one("#studio-pdf")["href"].endswith(f"/documents/{result['id']}/pdf")
+    assert client.get(link + f"/documenten/{result['id']}/voorbeeld/5.png").status_code == 404
+
+
 @pytest.fixture()
 def admin(client):
     auth._insert_user("admin-fixture", "beheer", "Beheer", auth.ROLE_ADMIN, "fixture-password")
@@ -245,3 +326,11 @@ def test_insight_refusal_names_the_requested_action_and_keeps_retry_available(cl
         client.post(button.find_parent("form")["action"], follow_redirects=False)
     assert tasks.claim_next()["kind"] == "insight"
     assert not tasks.claim_next()
+
+
+def test_incomplete_contact_edit_is_retained_before_write(client, studio_job):
+    link = f"/jobs/{studio_job['id']}/sollicitatie"
+    response = client.post(link + "/schrijven", data={"name": "Test Naam"}, follow_redirects=False)
+    assert response.status_code == 422
+    assert BeautifulSoup(response.text, "html.parser").select_one("#c-name")["value"] == "Test Naam"
+    assert not document_contact.for_document()["name"]

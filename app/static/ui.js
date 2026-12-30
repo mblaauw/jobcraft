@@ -111,7 +111,7 @@
     const form = event.target;
     const area = form.closest("[data-guard-typed]");
     if (!area) return;
-    const typed = (other) => [...other.elements].some((field) => {
+    const typed = (other) => other.hasAttribute("data-unsaved") || [...other.elements].some((field) => {
       if (field.disabled || field.matches("button, [type=hidden], [type=submit]")) return false;
       if (field.matches("input[type=checkbox], input[type=radio]")) return field.checked !== field.defaultChecked;
       if (field.matches("select")) {
@@ -356,7 +356,7 @@
               if (field.matches("[type=checkbox],[type=radio]")) return field.checked !== field.defaultChecked;
               return field.value !== field.defaultValue;
             });
-          if (editing || document.querySelector("form[aria-busy=true]")) {
+          if (editing || window.jobcraftStudioDirty?.() || document.querySelector("form[aria-busy=true]")) {
             waiting.removeAttribute("data-auto-refresh");
             waiting.setAttribute("role", "status");
             const message = document.createElement("p");
@@ -402,7 +402,7 @@
   window.jobcraftStartClocks = startClocks;
   startClocks();
 
-  // Theme toggle on Account: persist the choice in a cookie and reload.
+  // Apply the saved theme without discarding changes elsewhere on Account.
   const themeSelect = document.getElementById("theme-select");
   if (themeSelect) {
     themeSelect.addEventListener("change", () => {
@@ -412,7 +412,9 @@
       } else {
         document.cookie = "theme=" + encodeURIComponent(value) + "; path=/; max-age=31536000; SameSite=Lax";
       }
-      window.location.reload();
+      if (value === "system") delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = value;
+      for (const option of themeSelect.options) option.defaultSelected = option.value === value;
     });
   }
 

@@ -3,6 +3,7 @@
 {% block title %}Vacatures{% if status_filter %} · {% for t in status_links %}{% if t.value == status_filter %}{{ t.label }}{% endif %}{% endfor %}{% endif %} · Jobcraft{% endblock %}
 {% block content %}
 {% set list_filters = list_filters or {} %}
+{% set can_save_reach = reach and reach.changed and reach.modes %}
 <div class="page-head">
   <div>
     <h1>Vacatures</h1>
@@ -67,7 +68,11 @@
       <input type="hidden" name="within" value="0">
       <label class="switch"><input type="checkbox" name="within" value="1" {% if within == '1' %}checked{% endif %}> Verberg wat te ver is</label>
       {% if reach.changed %}
+      {% if can_save_reach %}
       <button class="button small primary" type="submit" form="reach-save">Bewaar als mijn reisbereik</button>
+      {% else %}
+      <span class="small">Kies een vervoermiddel om je reisbereik op te slaan.</span>
+      {% endif %}
       <a class="small" href="{{ reach_reset_url }}">Terug naar mijn reisbereik</a>
       {% else %}
       <a class="small" href="/profile?tab=zoek#reisbereik">Per vervoermiddel instellen</a>
@@ -103,11 +108,11 @@
   <input type="hidden" name="status" value="{{ status_filter }}">
   <input type="hidden" name="per_page" value="{{ per_page }}">
   <input type="hidden" name="stale" value="{{ stale }}">
-  <button class="button{{ ' primary' if not (reach and reach.changed) else '' }} filters-submit" type="submit">{{ ui.icon('search') }}Zoeken</button>
+  <button class="button{{ ' primary' if not can_save_reach else '' }} filters-submit" type="submit">{{ ui.icon('search') }}Zoeken</button>
 </form>
 
 <div class="jobs-results">
-{% if reach and reach.changed %}
+{% if can_save_reach %}
 <form method="post" action="/jobs/reisbereik" id="reach-save" hidden>
   {% include '_csrf.html' %}
   <input type="hidden" name="reis" value="{{ reach.minutes }}">

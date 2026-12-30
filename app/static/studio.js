@@ -8,15 +8,21 @@
   const error = document.getElementById("studio-tab-error");
   const active = () => panel.dataset.studioPanel;
   const panes = new Map([[active(), { panel, title: document.title }]]);
-  const changed = pane => [...pane.querySelectorAll("textarea, input:not([type=hidden])")].some(
+  const changed = pane => !!pane.querySelector("input[name=review_contact]") || [...pane.querySelectorAll("textarea, input:not([type=hidden])")].some(
     field => field.matches("[type=radio],[type=checkbox]") ?
       field.checked !== field.defaultChecked : field.value !== field.defaultValue
   );
 
+  // A parked tab is detached, so page-wide session and reload guards cannot inspect it.
+  window.jobcraftStudioDirty = () => [...panes.values()].some(entry => changed(entry.panel));
+
   // An unrelated save navigates away from the whole workbench.
   document.addEventListener("submit", event => {
-    if ([...panes.values()].some(entry => entry.panel !== panel && changed(entry.panel)) &&
-        !confirm("Je hebt nog wijzigingen op een ander tabblad van je sollicitatie. Wil je die weggooien en doorgaan?")) {
+    const contact = panel.querySelector("#contact-form");
+    const losingContact = contact && contact !== event.target &&
+      event.target.dataset.carry !== contact.id && changed(contact);
+    if ((losingContact || [...panes.values()].some(entry => entry.panel !== panel && changed(entry.panel))) &&
+        !confirm("Je hebt elders in je sollicitatie wijzigingen die niet zijn opgeslagen. Wil je die weggooien en doorgaan?")) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -67,19 +73,20 @@
     );
   }
   document.addEventListener("click", event => {
-    const link = event.target.closest("a");
+    const link = event.target.closest("a[href]");
     if (!link || event.button || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
     if (panes.size === 1 && !changed(panel) && !pending) return; // Normal navigation until editing.
-    // A document revision is a different editable page, even within the same tab.
-    if (link.hasAttribute("data-version-link")) {
-      if ([...panes.values()].some(entry => changed(entry.panel)) &&
-          !confirm("Je hebt nog wijzigingen die niet zijn opgeslagen. Wil je die weggooien en een andere versie openen?")) {
+    if (link.hasAttribute("download") || link.target === "_blank") return;
+    if (link.href.includes("#") && link.href.split("#")[0] === location.href.split("#")[0]) return;
+    // A document revision is a separate page, even when its URL matches a tab.
+    const tab = !link.hasAttribute("data-version-link") && [...tabs.querySelectorAll("a")].find(item => item.href === link.href);
+    if (!tab) {
+      if (window.jobcraftStudioDirty() &&
+          !confirm("Je hebt nog wijzigingen die niet zijn opgeslagen. Wil je die weggooien en doorgaan?")) {
         event.preventDefault();
       }
       return;
     }
-    const tab = [...tabs.querySelectorAll("a")].find(item => item.href === link.href);
-    if (!tab) return;
     event.preventDefault();
     if (!history.state?.studio) history.replaceState({studio: active()}, "");
     activate(tab, true);

@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 from app import auth, config
 from app.auth import rate_limit
 from app.auth import routes as auth_routes
-from tests.auth_helpers import _db, csrf_of, login, one_time_password, user_id
+from tests.auth_helpers import _db, csrf_of, generated_password, login, user_id
 
 # ---------------------------------------------------------------- bootstrap
 
@@ -473,7 +473,7 @@ def test_password_change_checks_input_and_revokes_other_sessions(env):
 # ---------------------------------------------------------------- admin users
 
 
-def test_admin_creates_user_with_one_time_password(env):
+def test_admin_creates_user_with_a_password_shown_only_once(env):
     assert login(env.client, "admin", env.password("admin")).status_code == 303
     token = csrf_of(env.client.get("/users").text)
     created = env.client.post(
@@ -482,7 +482,9 @@ def test_admin_creates_user_with_one_time_password(env):
         follow_redirects=False,
     )
     assert created.status_code == 200
-    generated = one_time_password(created.text)
+    assert 'id="new-password" name="password" type="password"' in created.text
+    assert "Startwachtwoord voor collega" in created.text and "geldig tot" in created.text
+    generated = generated_password(created.text)
     assert len(generated) >= 16
     new_id = user_id(env, "collega")
     assert str(uuid.UUID(new_id)) == new_id
@@ -493,7 +495,8 @@ def test_admin_creates_user_with_one_time_password(env):
     assert row["role"] == auth.ROLE_USER and row["active"] == 1
     assert login(env.other_client(), "collega", generated).status_code == 303
 
-    # The one-time password is not echoed on a normal page load.
+    # The credential stays valid, even though its value is shown only once.
+    assert login(env.other_client(), "collega", generated).status_code == 303
     assert generated not in env.client.get("/users").text
 
 

@@ -36,6 +36,7 @@ async function checkAdmin(browser, baseURL, password) {
         }
       }
       await visit("/users");
+      assert.equal(await page.locator("#new-password").getAttribute("type"), "password");
       const menu = page.locator(".row-menu").first();
       const row = page.locator(".table tbody tr").first();
       const trigger = menu.locator("summary");
