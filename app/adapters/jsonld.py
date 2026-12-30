@@ -21,6 +21,7 @@ from .common import (
     overview_instead,
     page_text,
     safe_detail_get,
+    same_posting,
     strip_html,
 )
 
@@ -214,11 +215,11 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         if page is None or page.status_code >= 400:
             continue
         legacy = legacy_extraction(url)
-        if overview_instead(page, url):
-            continue  # a closed vacancy sent on to the list: that page may show another job's data
         items = jsonld_jobs(page.text, url, legacy=legacy)
-        if not items and not legacy and not source.get("html_fallback"):
-            items = jsonld_jobs(page.text, url, lenient=True)  # this page was dropped until now
+        if overview_instead(page, url) and not same_posting(items, page, url):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
+        if not items and not legacy and not source.get("html_fallback") and not store.known_job_urls([url]):
+            items = jsonld_jobs(page.text, url, lenient=True)  # only a page that never came in: a stored one stays as read
         if items:
             data = items[0]
             location, lat, lon = jsonld_location(data, legacy=legacy)

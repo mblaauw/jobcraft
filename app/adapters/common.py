@@ -44,6 +44,12 @@ def overview_instead(page, url: str) -> bool:
     return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", there.rsplit("/", 1)[-1])
 
 
+def same_posting(items: list[dict], page, url: str) -> bool:
+    """The one posting on the page names this address itself: the vacancy under a shorter address, not a list."""
+    own = {url.rstrip("/"), str(page.url).rstrip("/")}
+    return len(items) == 1 and str(items[0].get("url") or items[0].get("@id") or "").rstrip("/") in own
+
+
 def safe_detail_get(client, url: str, entry: dict):
     """One unreachable or robots-disallowed page skips that vacancy, not the whole source.
 

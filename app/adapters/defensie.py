@@ -39,6 +39,7 @@ def _defensie_component_payloads(client, href: str) -> list[dict] | None:
     except (ValueError, AttributeError):
         return []
     payloads: list[dict] = []
+    down = False
     for component in components[:8]:
         raw = component.get("id") if isinstance(component, dict) else None
         if not raw:
@@ -48,12 +49,16 @@ def _defensie_component_payloads(client, href: str) -> list[dict] | None:
                 f"{DEFENSIE_HOST}/api/v1/component/component", params={"component_id": raw}
             )
             if response.status_code >= 400:
+                down = down or response.status_code == 429 or response.status_code >= 500
                 continue
             payloads.append(response.json())
-        except (httpx.HTTPError, ValueError):
+        except httpx.HTTPError:
+            down = True
+            continue
+        except ValueError:
             continue
         time.sleep(0.3)
-    return payloads
+    return None if down and not payloads else payloads  # the parts service failing counts like the route failing
 
 
 

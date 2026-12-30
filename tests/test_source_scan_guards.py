@@ -283,6 +283,15 @@ def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_anothe
     assert not landed("https://example.test/vacature/123/planner", "https://example.test/vacature/123")  # the same vacancy
     assert not landed("https://example.test/vacatures/open", "https://example.test/vacatures/open")
     assert not landed("https://example.test/vacatures/a", "https://elders.test/vacatures")
+    # A list shows other jobs; one posting that names this very address is the vacancy under a shorter address.
+    from app.adapters.common import same_posting
+
+    page = httpx.Response(200, request=httpx.Request("GET", "https://example.test/vacature/planner"))
+    asked = "https://example.test/vacature/planner/amsterdam"
+    assert same_posting([{"url": "https://example.test/vacature/planner/"}], page, asked)
+    assert same_posting([{"@id": asked}], page, asked)
+    assert not same_posting([{"url": "https://example.test/vacature/kok"}], page, asked)
+    assert not same_posting([{"url": asked}, {"url": "https://example.test/vacature/kok"}], page, asked) and not same_posting([], page, asked)
 
 
 def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_dropped(monkeypatch):
@@ -305,6 +314,16 @@ def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_droppe
             _scan(client, source)
         titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
     assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
+    # A vacancy that is stored already is not read another way: its text is what it was assessed on.
+    from app.adapters.common import make_job
+
+    store.sync_sources([{"id": "eerder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/eerder/index"}])
+    store.upsert_job(make_job(source_id="eerder", url="https://example.test/eerder/vacature", title="Zoals opgeslagen",
+                              description="De tekst zoals die eerder is gelezen en beoordeeld."))
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, text="<loc>https://example.test/eerder/vacature</loc>" if request.url.path.endswith("/index") else page))) as client:
+        _scan(client, {"id": "eerder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/eerder/index"})
+    assert [row["title"] for row in store.list_jobs() if row["source_id"] == "eerder"] == ["Zoals opgeslagen"]
 
 
 def test_one_malformed_link_skips_that_page_only():
@@ -359,3 +378,23 @@ def test_a_detail_service_that_is_down_is_not_asked_for_every_item(monkeypatch):
         answer[0] = []
         defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
         assert len(asked) == 9
+
+
+def test_failing_parts_of_a_detail_page_count_as_the_detail_service_being_down():
+    from app.adapters import defensie
+
+    def handler(request):
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert defensie._defensie_component_payloads(client, "/vacatures/f1") is None
+
+    def missing(request):  # a vacancy that simply has no such parts is no outage
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}]}})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(missing)) as client:
+        assert defensie._defensie_component_payloads(client, "/vacatures/f1") == []

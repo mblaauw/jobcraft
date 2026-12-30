@@ -18,6 +18,7 @@ from .common import (
     overview_instead,
     page_text,
     safe_detail_get,
+    same_posting,
     strip_html,
 )
 from .jsonld import jsonld_company, jsonld_jobs, jsonld_location
@@ -69,9 +70,9 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         if page is None or page.status_code >= 400:
             continue
         legacy = legacy_extraction(link)
-        if overview_instead(page, link):
-            continue  # a closed vacancy sent on to the list: that page may show another job's data
         items = jsonld_jobs(page.text, link, legacy=legacy)
+        if overview_instead(page, link) and not same_posting(items, page, link):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
         title = company = location = ""
         if items:
             data = items[0]

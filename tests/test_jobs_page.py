@@ -610,7 +610,9 @@ def test_the_way_back_keeps_the_list_filters_and_the_board_is_a_way_back(client)
     assert 'href="/sollicitaties"' in board.text and "Terug naar sollicitaties" in board.text
     swipe = client.get(f"/jobs/{job_id}", params={"return_to": "/jobs/doorlopen"})
     assert 'href="/jobs/doorlopen"' in swipe.text and "Terug naar Eén voor één" in swipe.text
-    for value in ("https%3A%2F%2Fevil.test%2F", "legacy%7Chttps%3A%2F%2Fevil.test%2F", "someone-else%7C%2Fjobs%3Fq%3Dgeheim"):
+    # The third is what a browser still holds from before the address was tied to an account.
+    for value in ("https%3A%2F%2Fevil.test%2F", "legacy%7Chttps%3A%2F%2Fevil.test%2F", "%2Fjobs%3Fq%3Dgeheim",
+                  "someone-else%7C%2Fjobs%3Fq%3Dgeheim"):
         client.cookies.delete("jobs_return")
         client.cookies.set("jobs_return", value)
         elsewhere = client.get(f"/jobs/{job_id}").text  # never somewhere else, never another account's search

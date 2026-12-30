@@ -441,3 +441,16 @@ def test_jobs_keep_their_parts_whatever_hides_or_separates_them(client):
     roles = cv_model._plain_roles("2019 - 2021 Adviseur\n- a\n\n2015 - 2019 Kok\n- k\n\n### Overig\n- o")
     assert [role["title"] for role in roles] == ["2019 - 2021 Adviseur", "2015 - 2019 Kok", "Overig"]
     assert cv_model.lines("•Kookt\n-\n- \n* ster\n-5 graden") == ["Kookt", "ster", "-5 graden"]
+
+
+def test_a_job_deleted_in_the_full_text_does_not_stay_stored_out_of_sight(client):
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    text = profile.read_profile()
+    start = text.index("### ", text.index("Kok") - 60)
+    profile.write_profile(text[:start].rstrip() + "\n", "kok weg")  # deleted by the person, in Notities
+    assert "Kok" not in profile.read_profile() and "Kookt" not in profile.read_profile()
+    data = cv_model.load()
+    data["summary"] = "Anders."
+    cv_model.save(data, note="edit")
+    assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)

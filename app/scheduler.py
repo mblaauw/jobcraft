@@ -62,6 +62,14 @@ def schedule_enabled() -> bool:
     return value == "1"
 
 
+def _moment(value: str | None) -> datetime | None:
+    """A stored time; one that cannot be read counts as absent, so it can never stop the scans."""
+    try:
+        return datetime.fromisoformat(value or "").astimezone(UTC)
+    except ValueError:
+        return None
+
+
 def run_due(now: datetime | None = None) -> str | None:
     if not schedule_enabled():
         return None
@@ -70,13 +78,13 @@ def run_due(now: datetime | None = None) -> str | None:
     if not raw.strip():
         return None
     last = store.meta_get("scheduler_last_fire")
-    if not last or datetime.fromisoformat(last).astimezone(UTC) > now:
+    if not _moment(last) or _moment(last) > now:
         # A new installation has no missed runs to catch up on. A time in the future comes from a
         # clock that once ran ahead: waiting for that date would stop every scan until then.
         store.meta_set("scheduler_last_fire", now.isoformat())
         return None
     changed = store.meta_get("scheduler_not_before")  # the schedule was saved then: earlier times do not count
-    if changed and datetime.fromisoformat(last).astimezone(UTC) < datetime.fromisoformat(changed).astimezone(UTC) <= now:
+    if _moment(changed) and _moment(last) < _moment(changed) <= now:
         last = changed
     due = due_slot(now, raw, last)
     if due:
