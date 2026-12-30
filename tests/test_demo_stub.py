@@ -10,7 +10,17 @@ import httpx
 from bs4 import BeautifulSoup
 from docx import Document
 
-from app import docs, document_pipeline, employer_research, insights, llm, profile, runtime, store
+from app import (
+    docs,
+    document_pipeline,
+    employer_research,
+    insights,
+    llm,
+    matching,
+    profile,
+    runtime,
+    store,
+)
 from app.llm_client import OpenAICompatClient
 from scripts import dev_ai_stub
 
@@ -43,6 +53,8 @@ def test_local_demo_renders_cv_letter_and_preparation(client, monkeypatch):
         document_pipeline.create_all(manager, job, ("resume", "motivatie"))
         for kind in ("prep", "gap"):
             assert insights.generate(kind, job)
+        # The deeper assessment has no answer shape in the request: the stand-in must still answer it.
+        assert matching._parse_verdict(manager.generate(matching.verdict_prompt(job, {"tracks": []}, "profiel"), agent="matcher")[0])["score"] == 70
     for tab, expected in (("cv", "2021 – heden"), ("brief", "Beste sollicitatiecommissie,")):
         page = BeautifulSoup(client.get(f"/jobs/{job_id}/sollicitatie?tab={tab}").text, "html.parser")
         link = page.select_one("#studio-docx")
