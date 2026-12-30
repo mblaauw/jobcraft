@@ -74,7 +74,7 @@ def _write_prompt(kind: str, job: dict, plan: dict, feedback: str = "", draft: d
         "period, bullets}), education (elk {title, organisation, period}), skills, languages. "
         # The same limits the answer is checked against: unsaid, a long career cost three paid tries.
         "Hoogstens 12 functies, 7 punten per functie, 8 opleidingen en 20 vaardigheden; een period "
-        "is kort, zoals 'mrt 2019 – heden'. Bij meer functies, punten, opleidingen of vaardigheden "
+        "is kort, zoals '2019 tot heden'. Bij meer functies, punten, opleidingen of vaardigheden "
         "selecteer je de relevantste en bij gelijke relevantie de recentste. Laat de rest weg. "
         "Voeg nooit functies samen."
         if kind == "resume"

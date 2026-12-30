@@ -15,6 +15,7 @@ from . import (
     profile,
     ranking,
     store,
+    systemone,
     tasks,
     tenancy,
     vacancy_reader,
@@ -90,11 +91,11 @@ def _learn_now(job_id: int) -> None:
 # ------------------------------------------------------------------ the daily round
 
 
-def _disagree(job, digest: str) -> float:
-    """How far Jev and a fresh matcher verdict lie apart, when they land on different sides."""
+def _disagree(job, digest: str, signal_digest: str | None = None) -> float:
+    """How far a current Jev answer and a fresh matcher verdict lie apart, when they land on different sides."""
     signals = ranking.signals_of(job) or {}
-    if signals.get("fit") is None or not ranking.verdict_is_fresh(job, digest):
-        return 0.0
+    if signals.get("fit") is None or not ranking.verdict_is_fresh(job, digest) or not ranking.signals_current(job, signal_digest):
+        return 0.0  # an answer from before the wishes changed says nothing about today's disagreement
     fit, verdict = float(signals["fit"]), float(job["match_score"])
     return abs(fit - verdict) if (fit > 50) != (verdict >= 50) else 0.0
 
@@ -125,8 +126,9 @@ def pick(skipped: set[int]) -> list[int]:
     prefs, data = profile.read_preferences(), feedback.load()
     unsure = [row for row in rows[:UNSURE_FROM] if ranking.route_of(row, digest, prefs, data).outcome == "escalate"]
     take(sorted(unsure, key=lambda row: (ranking.signals_of(row) or {}).get("confidence") or 0.0), 3)
-    split = sorted((row for row in rows if _disagree(row, digest)), key=lambda row: -_disagree(row, digest))
-    take(split, 5)
+    signal_digest = systemone.signals_digest(preferences=prefs)  # once, not for every row
+    apart = {row["id"]: _disagree(row, digest, signal_digest) for row in rows}
+    take(sorted((row for row in rows if apart[row["id"]]), key=lambda row: -apart[row["id"]]), 5)
     take(rows, ROUND_SIZE)
     return [row["id"] for row in chosen]
 

@@ -47,6 +47,9 @@ def test_a_disagreement_between_jev_and_the_matcher_is_asked(client, monkeypatch
     split = add("Tuinman", "B", 40, {"fit": 20, "confidence": 0.9, "escalate": False}, verdict=80)
     agree = add("Boomverzorger", "C", 50, {"fit": 80, "confidence": 0.9, "escalate": False}, verdict=85)
     monkeypatch.setattr(judgements.ranking, "verdict_is_fresh", lambda job, digest: job["match_score"] is not None)
+    monkeypatch.setattr(judgements.ranking, "signals_current", lambda job, digest=None: False)
+    assert judgements._disagree(store.get_job(split), "d") == 0  # a quick answer from before the wishes changed
+    monkeypatch.setattr(judgements.ranking, "signals_current", lambda job, digest=None: True)
     assert judgements._disagree(store.get_job(split), "d") == 60
     assert judgements._disagree(store.get_job(agree), "d") == 0
     assert judgements.pick(set())[1] == split

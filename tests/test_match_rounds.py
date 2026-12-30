@@ -281,16 +281,18 @@ def test_a_refused_key_or_rate_limit_stops_the_round_at_the_first_vacancy(monkey
     monkeypatch.setattr(systemone, "enabled", lambda: False)
     monkeypatch.setattr(matching.ranking, "escalation_candidates", lambda *args, **kwargs: jobs)
     monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
+    class Refusing:
+        def __init__(self, refusal):
+            self.refusal, self.asked = refusal, 0
+
+        def generate(self, *args, **kwargs):
+            self.asked += 1
+            raise self.refusal
+
     for refusal in (LLMAuthError("401"), LLMRateLimited("429")):
-        asked = []
-
-        class Fake:
-            def generate(self, *args, **kwargs):
-                asked.append(1)
-                raise refusal  # noqa: B023
-
-        summary = matching.match_jobs(Fake(), limit=3)
-        assert len(asked) == 1 and summary["failed"] == 1 and matching._failed_today() == set()
+        manager = Refusing(refusal)
+        summary = matching.match_jobs(manager, limit=3)
+        assert manager.asked == 1 and summary["failed"] == 1 and matching._failed_today() == set()
 
 
 def test_a_malformed_assessment_is_refused_not_shown():
