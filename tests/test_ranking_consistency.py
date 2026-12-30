@@ -335,8 +335,9 @@ def test_calibration_is_fitted_on_the_number_it_is_applied_to():
         job = store.get_job(add_job(i))
         store.update_job_signals(job["id"], 0, json.dumps({"fit": 2 * i, "confidence": 0.5}),
                                  systemone.job_signals_key(job, sd), 0.5)
-        store.update_job_match(job["id"], i + 25, "test", job_match_digest(digest, job))
+        store.update_job_match(job["id"], i + 30, "test", job_match_digest(digest, job))
     with job_walk.ranking_inputs() as (pairs, _labels, _rows):
         calibration = ranking.fit_calibration(pairs, digest, sd)
-    # The deeper assessment said 35 for the vacancy whose quick fit was 20 at half confidence.
-    assert ranking.calibrated_fit({"fit": 20, "confidence": 0.5}, calibration) == 35
+    # The deeper assessment said 40 for the vacancy whose quick fit was 20 at half confidence. Without a fit
+    # the answer would be 35, so this also fails when no pairs were found.
+    assert ranking.calibrated_fit({"fit": 20, "confidence": 0.5}, calibration) == 40

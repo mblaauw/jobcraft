@@ -205,18 +205,22 @@ def _contains_place(text: str, place: str) -> bool:
 _COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nederland(?!\w)")
 
 
-def _place_text(text: str) -> str:
+def _place_text(text: str, spellings: bool = True) -> str:
     # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
     text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
-    text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
-    text = re.sub(r"(?<=\w),\s*zeeland$", "", text)  # "Goes, Zeeland": the province, not the Brabant village
     # The country is no place to travel to (Nederland and Heel are also villages).
-    return _COUNTRY.sub(" ", text).strip(" ,")
+    text = _COUNTRY.sub(" ", text).strip(" ,")
+    if spellings:
+        text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
+        # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
+        rest = re.sub(r"[\s,(]+zeeland\)?(?:[\s,]+nl)?$", "", text)
+        text = rest if rest != text and _find_place(rest) else text
+    return text
 
 
 @lru_cache(maxsize=8192)
-def _find_place(text: str) -> str | None:
-    text = _place_text(text)
+def _find_place(text: str, spellings: bool = True) -> str | None:
+    text = _place_text(text, spellings)
     for city, districts in DISTRICTS.items():
         if _contains_place(text, city) and any(_contains_place(text, item) for item in districts):
             return city
@@ -258,12 +262,13 @@ _DOT_PLACE = re.compile(r"· ([^·|\n]{2,30}?) (?:parttime|fulltime|tijdelijk|va
 
 def place_in_text(text: str | None) -> str:
     """The work place a vacancy states itself ("X in Utrecht zoekt", "Standplaats: Delft",
-    or "Organisatie, Plaats" as its header), never a place merely mentioned somewhere."""
+    or "Organisatie, Plaats" as its header), never a place merely mentioned somewhere.
+    shortcut: reads without the newer spellings, a changed stored place is assessed again at a cost; align on a paid round."""
     text = (text or "").replace("\u2018", "'").replace("\u2019", "'")
     # After a label the place comes first; "locatie in overleg met een collega" names none
     # (Een is also a village), so a labelled place must open the text that follows.
     for match in _PLACE_LABEL.finditer(_norm_lines(text[:3000])):
-        place = _find_place(match.group(1))
+        place = _find_place(match.group(1), False)
         if place and _norm(match.group(1)).startswith(place):
             return PLACE_LABELS.get(place, "") or place.title()
     candidates = [match.group(1) for match in _SEEKS_IN.finditer(_norm(text[:400]))]
@@ -272,7 +277,7 @@ def place_in_text(text: str | None) -> str:
     for line in [line for line in text.splitlines()[:3] if len(line) <= 80]:
         candidates += [part for part in re.split(r"[,|·]", line)[1:] if 0 < len(part.split()) <= 2]
     for candidate in candidates:
-        place = _find_place(candidate)
+        place = _find_place(candidate, False)
         if place:
             return PLACE_LABELS.get(place, "") or place.title()
     return ""

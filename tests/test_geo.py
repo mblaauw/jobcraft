@@ -380,7 +380,10 @@ def test_a_feed_without_a_place_is_not_in_the_sea_and_zeeland_is_a_province():
     with_town = geo.assess("Utrecht", lat=0, lon=0, home_settings=home)
     assert with_town["source"] == "place" and not with_town["too_far"]
     assert geo.assess("", lat=0, lon=0, home_settings=home)["source"] == "unknown"
-    assert geo.times("Goes, Zeeland", home_settings=home)["place"] == "Goes"
+    for written in ("Goes, Zeeland", "Goes, Zeeland, Nederland", "Goes, Zeeland, NL", "Goes (Zeeland)"):
+        assert geo.times(written, home_settings=home)["place"] == "Goes", written
+    for village in ("Zeeland", "Kerkstraat 5, Zeeland", "Zeeland, NB"):  # nothing else to go by: the Brabant village
+        assert geo.times(village, home_settings=home)["place"].startswith("Zeeland"), village
     assert geo.times("Zeeland", home_settings=home)["place"] == "Zeeland"  # the village itself still exists
     for spelling in ("s-Gravenhage", "'s Gravenhage", "’s-Gravenhage"):
         assert geo.times(spelling, home_settings=home)["place"] == "'s-Gravenhage", spelling

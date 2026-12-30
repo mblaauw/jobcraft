@@ -1,4 +1,4 @@
-"""A structured-data posting's own end date and stated hours."""
+"""A structured-data posting's own end date."""
 
 import json
 
@@ -12,7 +12,7 @@ def _scan(client, source):
     jsonld.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
 
 
-def test_a_posting_past_its_own_end_date_does_not_come_in_and_stated_hours_are_kept(monkeypatch):
+def test_a_posting_past_its_own_end_date_does_not_come_in(monkeypatch):
     monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
     source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index"}
     store.sync_sources([source])
@@ -34,4 +34,34 @@ def test_a_posting_past_its_own_end_date_does_not_come_in_and_stated_hours_are_k
         _scan(client, source)
     stored = {job["title"]: job for job in store.list_jobs()}
     assert set(stored) == {"Planner"}
-    assert "24" in stored["Planner"]["hours"] and "32" in stored["Planner"]["hours"]
+    # Stated hours are not taken over: they would change the hours of vacancies already assessed, at a cost.
+    assert "24" not in (stored["Planner"]["hours"] or "")
+
+
+def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    today = datetime.now(UTC).date()
+    assert jsonld._closed(f"{today - timedelta(days=1)}")
+    assert not jsonld._closed(f"{today}") and not jsonld._closed(f"{today}T00:00:00+01:00")  # its last day, in its own zone
+    assert jsonld._closed(f"{today - timedelta(days=1)}T23:59:00-08:00")
+    for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, ["2020-01-01"]):
+        assert not jsonld._closed(nothing), nothing
+
+
+def test_reading_a_stored_vacancy_again_changes_no_place_and_drops_a_date_in_the_future():
+    from app import geo
+    from app.adapters.common import make_job
+
+    # The newer spellings are for travel only: a place read from the text stays as it was stored and assessed.
+    assert geo.place_in_text("Standplaats: Goes, Zeeland") == "Zeeland" and geo.place_in_text("Gemeente in s-Gravenhage zoekt een planner") == ""
+    job = make_job(source_id="test", title="Planner", url="https://example.test/v/1", location="",
+                   description="Standplaats: Goes, Zeeland\n" + "Je plant het werk. " * 20, posted_at="2026-01-05")
+    job_id, _ = store.upsert_job(job)
+    with store.connect() as con:  # stored before future dates were refused
+        con.execute("UPDATE jobs SET posted_at='2999-01-01T00:00:00Z' WHERE id=?", (job_id,))
+    before = dict(store.get_job(job_id))
+    store.upsert_job({**job, "posted_at": "2999-01-01"})
+    after = dict(store.get_job(job_id))
+    assert (after["location"], after["hours"], after["content_hash"]) == (before["location"], before["hours"], before["content_hash"])
+    assert after["posted_at"] is None

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
 
@@ -225,8 +225,6 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
                     strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy
                 ),
                 "posted_at": str(data.get("datePosted") or ""),
-                # Only for pages read with the current rules: a stored vacancy keeps the text it was assessed on.
-                "hours": "" if legacy else str(data.get("workHours") or ""),
             }
         elif source.get("html_fallback"):  # boards that render vacancies without structured data
             posting, lat, lon = html_posting(page.text, source, legacy=legacy), None, None
@@ -242,7 +240,6 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             location=posting["location"] or source.get("default_location", ""),
             description=posting["description"],
             posted_at=posting["posted_at"],
-            hours=posting.get("hours", ""),
             lat=lat,
             lon=lon,
         )
@@ -253,9 +250,14 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 
 def _closed(valid_through) -> bool:
-    """The posting's own end date has passed; a date without a time counts through that day."""
-    end = store.parse_job_date(str(valid_through or ""))
-    return bool(end) and end.date() < datetime.now(UTC).date()
+    """The posting's own end date has passed. The day counts as written (midnight in Amsterdam is not the
+    day before), through its end, and a placeholder such as 0001-01-01 is no end date."""
+    text = str(valid_through or "").strip()
+    end = store.parse_job_date(text)
+    if not end:
+        return False
+    day = date.fromisoformat(text[:10]) if re.match(r"\d{4}-\d{2}-\d{2}", text) else end.date()
+    return day.year >= 2000 and day < datetime.now(UTC).date()
 
 
 scan = _scan_sitemap_jsonld
