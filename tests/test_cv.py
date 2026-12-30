@@ -454,3 +454,14 @@ def test_a_job_deleted_in_the_full_text_does_not_stay_stored_out_of_sight(client
     data["summary"] = "Anders."
     cv_model.save(data, note="edit")
     assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)
+
+
+def test_a_hidden_job_whose_heading_was_changed_is_another_job(client):
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    heading = next(line for line in profile.read_profile().splitlines() if line.startswith("### ") and "Kok" in line)
+    profile.write_profile(profile.read_profile().replace(heading, heading + " en afwasser"), "hernoemd")  # in Notities
+    data = cv_model.load()
+    data["summary"] = "Anders."
+    cv_model.save(data, note="edit")
+    assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)  # the old job's parts do not linger

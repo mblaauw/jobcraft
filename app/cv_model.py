@@ -242,9 +242,10 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
         data = {**previous, **{key: data[key] for heading, key in _KEYS.items() if heading in updates}}
         # Jobs below a hidden line are not on screen: their parts stay stored for when the line is reworded.
         # A job whose heading is gone from the profile was deleted there and goes here too.
-        seen, text = {role["id"] for role in previous.get("roles") or []}, _plain(profile.read_profile())
+        seen = {role["id"] for role in previous.get("roles") or []}
+        lines = {line.strip() for line in _plain(profile.read_profile()).splitlines()}
         data["roles"] = [*(data.get("roles") or []), *(r for r in (_stored() or {}).get("roles") or []
-                                                       if r["id"] not in seen and _plain(f"### {role_line(r)}") in text)]
+                                                       if r["id"] not in seen and _plain(f"### {role_line(r)}").strip() in lines)]
     data = {**data, "updated_at": now_iso()}
     if previous and digest(previous) != digest(data):
         store.meta_set(PREVIOUS_KEY, json.dumps(previous, ensure_ascii=False))

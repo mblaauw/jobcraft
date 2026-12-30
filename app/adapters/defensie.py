@@ -157,6 +157,8 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
             payloads = _defensie_component_payloads(client, path) if misses < DETAIL_FAILURE_LIMIT else None
             details, location = _defensie_details(payloads or [], legacy=legacy_extraction(job["url"]))
             misses = misses + 1 if payloads is None else 0
+            if payloads is None and store.known_job_urls([job["url"]]):
+                job["description"] = ""  # no details this round: a stored vacancy keeps its full text
             if details:
                 store.record_detail_fetch(job["url"])
                 job["description"] = f"{job['description']}\n\n{details}"[:20000]

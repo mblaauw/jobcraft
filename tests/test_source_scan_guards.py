@@ -288,8 +288,9 @@ def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_anothe
 
     page = httpx.Response(200, request=httpx.Request("GET", "https://example.test/vacature/planner"))
     asked = "https://example.test/vacature/planner/amsterdam"
-    assert same_posting([{"url": "https://example.test/vacature/planner/"}], page, asked)
-    assert same_posting([{"@id": asked}], page, asked)
+    assert same_posting([{"@id": asked}], page, asked) and same_posting([{"url": asked + "/"}], page, asked)
+    # A list page may feature one job under its own address: the address landed on proves nothing.
+    assert not same_posting([{"url": "https://example.test/vacature/planner/"}], page, asked)
     assert not same_posting([{"url": "https://example.test/vacature/kok"}], page, asked)
     assert not same_posting([{"url": asked}, {"url": "https://example.test/vacature/kok"}], page, asked) and not same_posting([], page, asked)
 
@@ -314,16 +315,18 @@ def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_droppe
             _scan(client, source)
         titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
     assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
-    # A vacancy that is stored already is not read another way: its text is what it was assessed on.
-    from app.adapters.common import make_job
+    # A vacancy that is known keeps being read this way: otherwise it would stop being seen while still online.
+    import time
 
-    store.sync_sources([{"id": "eerder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/eerder/index"}])
-    store.upsert_job(make_job(source_id="eerder", url="https://example.test/eerder/vacature", title="Zoals opgeslagen",
-                              description="De tekst zoals die eerder is gelezen en beoordeeld."))
+    seen = next(row["last_seen"] for row in store.list_jobs() if row["source_id"] == "zonder")
+    with store.connect() as con:  # as if the page was last read long ago
+        con.execute("DELETE FROM meta WHERE key LIKE 'detail_fetched:%'")
+    time.sleep(0.01)
+    source = {"id": "zonder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/zonder/index"}
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
-            200, text="<loc>https://example.test/eerder/vacature</loc>" if request.url.path.endswith("/index") else page))) as client:
-        _scan(client, {"id": "eerder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/eerder/index"})
-    assert [row["title"] for row in store.list_jobs() if row["source_id"] == "eerder"] == ["Zoals opgeslagen"]
+            200, text="<loc>https://example.test/zonder/vacature</loc>" if request.url.path.endswith("/index") else page))) as client:
+        _scan(client, source)
+    assert next(row["last_seen"] for row in store.list_jobs() if row["source_id"] == "zonder") > seen
 
 
 def test_one_malformed_link_skips_that_page_only():
@@ -398,3 +401,25 @@ def test_failing_parts_of_a_detail_page_count_as_the_detail_service_being_down()
 
     with httpx.Client(transport=httpx.MockTransport(missing)) as client:
         assert defensie._defensie_component_payloads(client, "/vacatures/f1") == []
+
+
+def test_a_stored_vacancy_keeps_its_full_text_while_the_detail_service_is_down(monkeypatch):
+    from app.adapters import defensie
+    from app.adapters.common import make_job
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed", "per_page": 20}
+    store.sync_sources([source])
+    full = "De volledige tekst van de pagina, zoals die eerder is gelezen en beoordeeld."
+    store.upsert_job(make_job(source_id="test", url="https://example.test/vacatures/f1", title="Functie 1", description=full))
+    feed = ("<source><items>" + "".join(
+        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
+        for n in (1, 2)) + "</items></source>")
+    offered, real = {}, store.upsert_job
+    monkeypatch.setattr(store, "upsert_job", lambda job: offered.update({job["title"]: job["description"]}) or real(job))
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=feed))) as client:
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+    # The feed's own short text is not offered for a vacancy that is stored; a new one comes in with what there is.
+    assert offered["Functie 1"] == "" and offered["Functie 2"]
+    assert {row["title"]: row["description"] for row in store.list_jobs()}["Functie 1"] == full

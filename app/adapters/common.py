@@ -45,9 +45,10 @@ def overview_instead(page, url: str) -> bool:
 
 
 def same_posting(items: list[dict], page, url: str) -> bool:
-    """The one posting on the page names this address itself: the vacancy under a shorter address, not a list."""
-    own = {url.rstrip("/"), str(page.url).rstrip("/")}
-    return len(items) == 1 and str(items[0].get("url") or items[0].get("@id") or "").rstrip("/") in own
+    """The one posting on the page names the address that was asked for: the vacancy itself, not a list.
+    The address landed on proves nothing: a list page may put its own address in the posting it features."""
+    named = str(items[0].get("url") or items[0].get("@id") or "") if len(items) == 1 else ""
+    return bool(named) and named.rstrip("/") == url.rstrip("/")
 
 
 def safe_detail_get(client, url: str, entry: dict):
