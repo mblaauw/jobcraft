@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import UTC, datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
 
@@ -213,6 +214,8 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         items = jsonld_jobs(page.text, url, legacy=legacy)
         if items:
             data = items[0]
+            if _closed(data.get("validThrough")):
+                continue  # the employer says it is over: an old page must not come in as a new vacancy
             location, lat, lon = jsonld_location(data, legacy=legacy)
             posting = {
                 "title": str(data.get("title") or "").strip(),
@@ -222,6 +225,8 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
                     strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy
                 ),
                 "posted_at": str(data.get("datePosted") or ""),
+                # Only for pages read with the current rules: a stored vacancy keeps the text it was assessed on.
+                "hours": "" if legacy else str(data.get("workHours") or ""),
             }
         elif source.get("html_fallback"):  # boards that render vacancies without structured data
             posting, lat, lon = html_posting(page.text, source, legacy=legacy), None, None
@@ -237,6 +242,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             location=posting["location"] or source.get("default_location", ""),
             description=posting["description"],
             posted_at=posting["posted_at"],
+            hours=posting.get("hours", ""),
             lat=lat,
             lon=lon,
         )
@@ -244,6 +250,12 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         _tally(entry, summary, created)
     finish_scan(source, entry)
 
+
+
+def _closed(valid_through) -> bool:
+    """The posting's own end date has passed; a date without a time counts through that day."""
+    end = store.parse_job_date(str(valid_through or ""))
+    return bool(end) and end.date() < datetime.now(UTC).date()
 
 
 scan = _scan_sitemap_jsonld
