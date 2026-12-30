@@ -48,7 +48,8 @@ def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date():
     assert not jsonld._closed(f"{today}") and not jsonld._closed(f"{today}T00:00:00+01:00")  # its last day
     assert not jsonld._closed(f"{yesterday}T23:30:00.000Z")  # midnight in the Netherlands, written in UTC
     assert not jsonld._closed(f"{today}T00:00:00+02:00")  # its last day as written, whatever offset the site sends
-    for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, 20200131, ["2020-01-01"], "2000-01-00", "31-12-9999",
+    assert jsonld._closed(f"{yesterday}T23:59:59") and jsonld._closed(yesterday.strftime("%d-%m-%Y"))  # no zone
+    for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, 20200131, ["2020-01-01"], "Mon, 01 Jan 0001 00:00:00 GMT", "2000-01-00", "31-12-9999",
                     "9999-12-31T23:59:59Z", "9999-12-31T23:59:59.9999999", "9999-12-31", "0001-01-01T00:00:00-12:00"):
         assert not jsonld._closed(nothing), nothing
 
@@ -73,3 +74,18 @@ def test_reading_a_stored_vacancy_again_changes_no_place_and_drops_a_date_in_the
     # Which offices of an employer are stored as the place is decided with the earlier reading too.
     assert not ats.dutch_office("s-Gravenhage") and ats.dutch_office("Den Haag")
     assert after["posted_at"] is None
+
+
+def test_a_page_board_posting_past_its_end_date_does_not_come_in(monkeypatch):
+    from app.adapters import ats
+
+    monkeypatch.setattr(ats.time, "sleep", lambda _: None)
+
+    def read(end):
+        data = {"@type": "JobPosting", "title": "Planner", "description": "Je plant het werk van het team. " * 20,
+                "validThrough": end}
+        page = f'<html><script type="application/ld+json">{json.dumps(data)}</script></html>'
+        with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=page))) as client:
+            return ats._from_page(client, {"url": f"https://example.test/jobs/{end}"}, {}, [5])
+
+    assert read("2020-01-31") is None and read("2999-01-01")["title"] == "Planner"

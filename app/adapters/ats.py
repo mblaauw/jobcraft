@@ -31,7 +31,7 @@ from .common import (
     safe_detail_get,
     strip_html,
 )
-from .jsonld import _locs, jsonld_jobs, jsonld_location
+from .jsonld import _closed, _locs, jsonld_jobs, jsonld_location
 
 EMPLOYERS_FILE = Path(__file__).resolve().parents[2] / "seeds" / "employers.yaml"
 _NETHERLANDS = re.compile(r"\b(?:netherlands|nederland|the hague)\b|, ?NL\b|\bNL-", re.I)
@@ -228,8 +228,8 @@ def _from_page(client, item: dict, entry: dict, budget: list[int]) -> dict | Non
         return None
     legacy = legacy_extraction(item["url"])
     found = jsonld_jobs(page.text, item["url"], legacy=legacy)
-    if not found:
-        return None
+    if not found or _closed(found[0].get("validThrough")):
+        return None  # nothing to read, or the employer says the posting is over
     data = found[0]
     location, lat, lon = jsonld_location(data, legacy=legacy)
     if location and not dutch_office(location):

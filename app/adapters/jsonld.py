@@ -251,19 +251,23 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 
 
+_END_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}")  # year first or day first; nothing else is trusted
+_ZONE = re.compile(r"(?:Z|[+-]\d\d:?\d\d)$")
+
+
 def _closed(valid_through) -> bool:
-    """The posting's own end date has passed: both the day as written and that day in the Netherlands
-    (midnight there is often written as 23:00 UTC the day before). It counts through its end, and a
-    placeholder such as 0001-01-01 or 9999-12-31 is no end date. In doubt a posting is open."""
+    """The posting's own end date has passed: the day as written and, for a time with a zone, also that
+    day in the Netherlands (midnight there is often written as 23:00 UTC the day before). It counts
+    through its end; a placeholder such as 0001-01-01 or 9999-12-31 is no end date. In doubt: open."""
     text = valid_through.strip() if isinstance(valid_through, str) else ""
-    end = store.parse_job_date(text)
+    end = store.parse_job_date(text) if _END_DATE.match(text) else None
     if not end or not 2000 <= end.year < 9999:  # 9999 is "never": moving it to another zone would overflow
         return False
     local = ZoneInfo("Europe/Amsterdam")
-    days = [end.astimezone(local).date()]
-    with suppress(ValueError):  # not written year first: the Dutch day alone decides
+    days = [end.astimezone(local).date()] if ":" in text and _ZONE.search(text) else []
+    with suppress(ValueError):  # written day first: the parsed day decides
         days.append(date.fromisoformat(text[:10]))
-    return max(days) < datetime.now(local).date()
+    return max(days or [end.date()]) < datetime.now(local).date()
 
 
 scan = _scan_sitemap_jsonld
