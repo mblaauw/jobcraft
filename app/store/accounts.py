@@ -176,7 +176,8 @@ def active_owners_with_profile() -> list[str]:
 
 
 
-def digest_recipients(today: str) -> list[str]:
+def digest_recipients(today: str, failed_since: str = "9999") -> list[str]:
+    """Whoever still gets today's mail. A send that failed after `failed_since` waits before the next try."""
     with connect() as con:
         owners = con.execute(
             """SELECT u.id FROM users u JOIN profiles p ON p.owner=u.id
@@ -186,7 +187,8 @@ def digest_recipients(today: str) -> list[str]:
                  AND NOT EXISTS (SELECT 1 FROM user_meta d WHERE d.owner=u.id
                                  AND d.key='digest_last_date' AND d.value=?)
                  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.dedupe_key='digest:' || u.id
-                                 AND t.status IN ('queued','running'))""",
-            (today,),
+                                 AND (t.status IN ('queued','running')
+                                      OR (t.status='error' AND t.finished_at > ?)))""",
+            (today, failed_since),
         ).fetchall()
     return [row["id"] for row in owners]

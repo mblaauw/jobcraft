@@ -94,9 +94,13 @@ def sources_schedule(
     if typo or (not valid and enabled == "1"):
         return RedirectResponse(url="/admin/instellingen?fout=tijden", status_code=303)
     # An unticked box is simply absent from the form. Switching off needs no times.
+    was = (scheduler.schedule_enabled(), scheduler.schedule_times())
     store.meta_set("scan_schedule_enabled", "1" if enabled == "1" else "0")
     if valid:
         store.meta_set("scan_schedule_times", valid)
+    if (scheduler.schedule_enabled(), scheduler.schedule_times()) != was:
+        # New times count from now: a time that already passed today must not start a scan at once.
+        store.meta_set("scheduler_last_fire", store.now())
     target = "/admin/instellingen?opgeslagen=1" if url == "/admin/instellingen" else "/sources"
     return RedirectResponse(url=target, status_code=303)
 

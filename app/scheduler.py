@@ -70,8 +70,9 @@ def run_due(now: datetime | None = None) -> str | None:
     if not raw.strip():
         return None
     last = store.meta_get("scheduler_last_fire")
-    if not last:
-        # A new installation has no missed runs to catch up on.
+    if not last or datetime.fromisoformat(last).astimezone(UTC) > now:
+        # A new installation has no missed runs to catch up on. A time in the future comes from a
+        # clock that once ran ahead: waiting for that date would stop every scan until then.
         store.meta_set("scheduler_last_fire", now.isoformat())
         return None
     due = due_slot(now, raw, last)
@@ -79,6 +80,9 @@ def run_due(now: datetime | None = None) -> str | None:
         tasks.enqueue("scan", owner=None, dedupe_key="scan")
         store.meta_set("scheduler_last_fire", due)
     return due
+
+
+DIGEST_RETRY = timedelta(minutes=15)
 
 
 def run_digest_due(now: datetime | None = None) -> bool:
@@ -90,7 +94,8 @@ def run_digest_due(now: datetime | None = None) -> bool:
     today = local.date().isoformat()
     if not moments or (local.hour, local.minute) < moments[0]:
         return False
-    owners = store.digest_recipients(today)
+    # A mail server that is down is tried again after a pause, not every minute for the rest of the day.
+    owners = store.digest_recipients(today, (local - DIGEST_RETRY).astimezone(UTC).isoformat())
     # A worker may finish after selection. The unique queue key and owner-scoped
     # daily marker in send_if_due protect against another send.
     for owner in owners:
