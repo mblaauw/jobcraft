@@ -118,6 +118,8 @@ def _run_match() -> tasks.Failed | None:
         for _ in range(max(1, int(env("MATCH_AUTO_ROUNDS")))):
             if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
+                if not summary:
+                    ranking.rerank_all()  # free, and the page says the order was updated: new wishes and votes still count
                 break
             current = matching.match_jobs(runtime.manager)
             for key in ("matched", "failed", "signals", "escalated", "sampled", "cost_usd"):

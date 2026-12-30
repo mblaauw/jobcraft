@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 from . import (
     decision_batch,
@@ -25,7 +26,7 @@ from .ai_budget import (
     round_cost,
 )
 from .config import env
-from .llm_client import LLMSchemaError
+from .llm_client import LLMAuthError, LLMRateLimited, LLMSchemaError
 from .scoring import digests
 
 # Bump when the matcher prompt or its instructions change: cached verdicts must
@@ -51,13 +52,17 @@ class InvalidVerdict(ValueError):
 def _parse_verdict(text: str) -> dict:
     data = parse_json_object(text)
     score = data.get("score")
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        raise ValueError("matcher score missing or not numeric")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+        raise ValueError("matcher score missing or not numeric")  # NaN would otherwise clamp to 100
+
+    def listed(key: str) -> list[str]:  # a sentence where a list belongs would be shown letter by letter
+        return [str(x) for x in data[key]] if isinstance(data.get(key), list) else []
+
     return {
         "score": max(0, min(100, float(score))),
         "why": str(data.get("why") or "").strip(),
-        "concerns": [str(x) for x in (data.get("concerns") or [])][:8],
-        "questions_for_employer": [str(x) for x in (data.get("questions_for_employer") or [])][:6],
+        "concerns": listed("concerns")[:8],
+        "questions_for_employer": listed("questions_for_employer")[:6],
     }
 
 
@@ -301,6 +306,11 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         except BudgetExceeded:
             summary["budget_reached"] = True
             break
+        except (LLMAuthError, LLMRateLimited) as exc:
+            # A refused key or a rate limit meets every next vacancy too: stop instead of paying to hear it again.
+            summary["failed"] += 1
+            summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
+            break
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
@@ -313,6 +323,9 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
                 store.meta_set(FAILED_KEY, json.dumps({"day": now_local().date().isoformat(), "ids": sorted(failed_today)[-200:]}))
 
     # Blend the new LLM verdicts into the deterministic rank, then report where things stand.
+    # Wishes and votes can change while a round runs: the order written last must follow the current ones.
+    preferences, feedback_data = profile.read_preferences(), feedback.load()
+    digest_base = current_digest(preferences, profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2))
     ranking.rerank_all(preferences, feedback_data, digest_base)
     summary["remaining"] = ranking.queue_depth(digest_base)
     summary["routes"] = ranking.route_counts(digest_base)
