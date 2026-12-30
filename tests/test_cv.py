@@ -403,3 +403,41 @@ def test_a_cv_file_above_five_megabytes_is_refused_with_a_reason(client):
         files={"bestand": ("cv.pdf", b"x" * 6_000_000, "application/pdf")},
     )
     assert answer.status_code == 200 and "maximaal 5 MB" in answer.text
+
+
+def test_a_soft_line_break_never_uncovers_a_line_the_privacy_rules_hide(cv):
+    cv["summary"] = "Planner.\x0bGeboortedatum: 1-1-1980\rAdres: Voorbeeldstraat 1"  # soft breaks, as pasted from Word
+    cv_model.save(cv, note="test")
+    assert "Planner." in profile.read_public_excerpt()
+    assert "1980" not in profile.read_public_excerpt() and "Voorbeeldstraat" not in profile.read_public_excerpt()
+    assert "1980" not in cv_ai._compact(cv_model.load())
+
+
+def test_a_private_cv_part_stays_private_and_a_bare_heading_does_not_empty_one(cv):
+    from app import profile_sections
+
+    current = "# Profiel\n\n## Kern\nPlanner.\n\n## Talen\n- Nederlands\n\n# Privé\ngeheim\n\n## Werkervaring\nGEHEIM ontslag\n"
+    proposal = "# Profiel\n\n## Kern\nPlanner met ervaring.\n\n## Talen\n"
+    kept = profile_sections.keeping(proposal, current, cv_model.SECTIONS)
+    assert "GEHEIM" not in kept and "GEHEIM" not in profile.public_excerpt(kept, 5000)
+    assert kept.count("## Talen") == 1 and "- Nederlands" in kept
+
+
+def test_jobs_keep_their_parts_whatever_hides_or_separates_them(client):
+    import unicodedata
+
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    read = {**HIDDEN, "roles": [{**HIDDEN["roles"][0], "title": unicodedata.normalize("NFD", "Coördinator")}, HIDDEN["roles"][1]]}
+    cv_model.save(cv_model.from_read(read), note="test")
+    first = cv_model.load()["roles"][0]
+    assert (first["organisation"], first["period"]) == ("Alfa BV", "2019 – 2021")  # accents and a hidden line together
+    for summary in ("Een.", "Twee."):  # unrelated edits while the second job is not on screen
+        data = cv_model.load()
+        data["summary"] = summary
+        cv_model.save(data, note="edit")
+    profile.write_profile(profile.read_profile().replace("Adres controleren bij klanten", "Controleert klantgegevens"), "herschreven")
+    assert [(role["title"], role["organisation"]) for role in cv_model.load()["roles"]][1] == ("Kok", "Gamma")
+    # One heading further down must not glue the jobs above it together.
+    roles = cv_model._plain_roles("2019 - 2021 Adviseur\n- a\n\n2015 - 2019 Kok\n- k\n\n### Overig\n- o")
+    assert [role["title"] for role in roles] == ["2019 - 2021 Adviseur", "2015 - 2019 Kok", "Overig"]
+    assert cv_model.lines("•Kookt\n-\n- \n* ster\n-5 graden") == ["Kookt", "ster", "-5 graden"]

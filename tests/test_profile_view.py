@@ -236,6 +236,8 @@ def test_the_full_profile_editor_does_not_save_over_a_newer_edit(client):
     refused = client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": original})
     assert "intussen op een andere plek gewijzigd" in refused.text and "Mijn eigen regel." in refused.text
     assert "Mijn eigen regel." not in profile.read_profile()
+    # Also when the text is too short: no other refusal may hand out the current revision unnoticed.
+    assert "intussen op een andere plek gewijzigd" in client.post("/profile/save", data={"content": "kort", "original": original}).text
     again = soup(refused.text).select_one('form[action="/profile/save"] input[name="original"]')["value"]
     client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": again})
     assert "Mijn eigen regel." in profile.read_profile()
@@ -249,3 +251,17 @@ def test_parts_put_back_stay_readable_and_never_land_under_prive():
     back = profile_check.lost_back(now, before)
     excerpt = profile.public_excerpt(back, 2000)
     assert "Nederlands" in excerpt and "Geheim" not in excerpt and profile_check.lost(back, before) == []
+
+
+def test_putting_parts_back_never_uncovers_a_hidden_part():
+    from app import profile, profile_check
+
+    current = "## Kern\nx\nPrivé\nsecret\n\n## Schulden\nGEHEIM\n"
+    previous = current + "\n## Talen\n- Nederlands\n"
+    assert "GEHEIM" not in profile.public_excerpt(current, 5000)
+    back = profile_check.lost_back(current, previous)
+    assert "- Nederlands" in back and "GEHEIM" not in profile.public_excerpt(back, 5000)
+    # With a private part of its own heading the parts still land above it, where they can be seen.
+    plain = "## Kern\nx\n\n# Privé\nsecret\n"
+    was = "## Kern\nx\n\n## Talen\n- Nederlands\n\n# Privé\nsecret\n"
+    assert "Nederlands" in profile.public_excerpt(profile_check.lost_back(plain, was), 5000)

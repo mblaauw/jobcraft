@@ -279,12 +279,13 @@ def _save_profile_wishes(request: Request, form):
 
 @router.post("/profile/save")
 def profile_save(request: Request, content: str = Form(...), original: str = Form("")):
-    if len(content.strip()) < 50:
-        return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
+    # First, before any other refusal: a page shown again carries the current revision along.
     if original and original != preference_forms.revision([profile.read_profile()]):
         return _render_profile(request, profile_text=content, profile_error=(
             "Je profiel is intussen op een andere plek gewijzigd. Er is niets opgeslagen. Jouw tekst staat hierboven: "
             "sla opnieuw op om die te gebruiken. De andere wijziging vind je daarna terug bij Versies."))
+    if len(content.strip()) < 50:
+        return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
     profile.write_profile(content, note=profile_check.MANUAL_NOTE)
     _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=profile#bewerken", status_code=303)
@@ -374,7 +375,7 @@ def profile_parts_back():
 
 @router.post("/profile/restore/{version_id}")
 def profile_restore(version_id: int):
-    versions = store.list_profile_versions(200)
+    versions = store.list_profile_versions(500)  # as many as Versies can show
     row = next((item for item in versions if item["id"] == version_id), None)
     if row is None:
         raise HTTPException(status_code=404, detail="unknown version")

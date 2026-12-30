@@ -26,8 +26,14 @@ PREVIOUS_KEY = "cv_previous"
 SECTIONS = ("Over mij", "Werkervaring", "Opleiding", "Vaardigheden", "Talen", "Aanvullend", "Interesses")
 LISTS = {"skills": "Vaardigheden", "languages": "Talen", "extras": "Aanvullend", "interests": "Interesses"}
 _KEYS = {"Over mij": "summary", "Werkervaring": "roles", "Opleiding": "education", **{label: key for key, label in LISTS.items()}}
-_ODD_BREAKS = dict.fromkeys(map(ord, "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"), " ")  # line ends only splitlines() knows
-_BULLET = re.compile(r"^\s*[-•*]\s+")  # one list marker; "-5 graden" and "**vet**" are text, not markers
+# Every line end splitlines() knows becomes a plain one, as the profile stores it. Never a space:
+# a label such as "Adres:" must stay at the start of its line, or the privacy rules no longer see it.
+_ODD_BREAKS = re.compile("\r\n?|[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+_BULLET = re.compile(r"^\s*(?:•\s*|[-*](?:\s+|$))")  # one list marker; "-5 graden" and "**vet**" are text, not markers
+
+
+def _plain(text: str) -> str:
+    return _ODD_BREAKS.sub("\n", unicodedata.normalize("NFC", text))
 SOURCES = {"cv": "Uit je cv", "eigen": "Door jou", "antwoord": "Jouw antwoord", "coach": "Herschreven"}
 
 
@@ -115,14 +121,15 @@ def _plain_roles(text: str, stored: list[ProfileRole] = ()) -> list[ProfileRole]
     A job whose heading is unchanged keeps its stored parts: a line the privacy rules
     hide further down changes the visible text without the person editing anything."""
     known: dict[str, list[ProfileRole]] = {}
-    for item in stored:
-        known.setdefault(f"### {role_line(item)}", []).append(item)  # two jobs can share a heading
-    if re.search(r"^### ", text, re.M):
-        blocks = re.split(r"\n+(?=### )", text)
-    elif "\n\n" in text.strip():
-        blocks = text.split("\n\n")
+    for item in stored:  # compared as the profile stores text; two jobs can share a heading
+        known.setdefault(_plain(f"### {role_line(item)}"), []).append(item)
+    first = re.search(r"^### ", text, re.M)
+    loose, headed = (text[:first.start()], text[first.start():]) if first else (text, "")
+    if "\n\n" in loose.strip():
+        blocks = loose.split("\n\n")
     else:  # shortcut: a CV pasted without blank lines; only a line that starts with a year opens a job
-        blocks = re.split(r"\n(?=(?:19|20)\d{2}\b)", text)
+        blocks = re.split(r"\n(?=(?:19|20)\d{2}\b)", loose)
+    blocks += re.split(r"\n+(?=### )", headed) if headed else []
     roles = []
     for block in blocks:
         items = [line.strip() for line in block.splitlines() if line.strip()]
@@ -130,7 +137,7 @@ def _plain_roles(text: str, stored: list[ProfileRole] = ()) -> list[ProfileRole]
             continue
         uid = hashlib.sha256(f"{len(roles)}:{block}".encode()).hexdigest()[:10]
         role = known[items[0]].pop(0) if known.get(items[0]) else None
-        kept = {point["text"]: point for point in role["points"]} if role else {}
+        kept = {_plain(point["text"]): point for point in role["points"]} if role else {}
         points = [kept.get(line) or {"id": f"p{uid}{i}", "text": line, "source": "eigen"}
                   for i, line in enumerate(_BULLET.sub("", item) for item in items[1:])]
         roles.append({**role, "points": points} if role else
@@ -202,7 +209,7 @@ def sections(data: dict) -> dict[str, str]:
     for key, heading in LISTS.items():
         texts[heading] = "\n".join(f"- {item}" for item in data.get(key) or [])
     # The profile stores composed accents and plain line ends; compare and write the same, or every load differs.
-    return {heading: unicodedata.normalize("NFC", texts[heading]).translate(_ODD_BREAKS).strip() for heading in SECTIONS}
+    return {heading: _plain(texts[heading]).strip() for heading in SECTIONS}
 
 
 def _last_id(data: dict) -> str:
@@ -230,9 +237,12 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
         if any(current[key] not in (before[key], value) for key, value in updates.items()):
             raise StaleEdit
         if "Werkervaring" in updates and _last_id(data) != _last_id(previous) and _tail_mid_job():
-            raise StaleEdit("Onder je laatste functie staat tekst die Jobcraft verborgen houdt. Verplaats of "
-                            "verwijder die functie niet hier: pas eerst die tekst aan bij Notities.")
+            raise StaleEdit("Onder je werkervaring staat tekst die Jobcraft verborgen houdt. Hier een functie toevoegen, "
+                            "verplaatsen of verwijderen kan daardoor niet: pas eerst die tekst aan bij Notities.")
         data = {**previous, **{key: data[key] for heading, key in _KEYS.items() if heading in updates}}
+        # Jobs below a hidden line are not on screen: their parts stay stored for when the line is reworded.
+        seen = {role["id"] for role in previous.get("roles") or []}
+        data["roles"] = [*(data.get("roles") or []), *(r for r in (_stored() or {}).get("roles") or [] if r["id"] not in seen)]
     data = {**data, "updated_at": now_iso()}
     if previous and digest(previous) != digest(data):
         store.meta_set(PREVIOUS_KEY, json.dumps(previous, ensure_ascii=False))

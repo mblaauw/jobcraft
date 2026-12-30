@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (
@@ -17,7 +17,6 @@ from fastapi.responses import (
 from .. import (
     application_plan,
     applications,
-    config,
     document_contact,
     document_edits,
     feedback,
@@ -45,7 +44,13 @@ from ..scoring.route import LABELS as ROUTE_LABELS
 from ..store import catalogue
 from ..util import LOCAL_TZ
 from ..web import ai_available, templates
-from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
+from ..web_helpers import (
+    _jobs_return_target,
+    _with_done,
+    refresh_travel_for_page,
+    remember_list,
+    remembered_list,
+)
 from ..workflows import _doc_status, _document_lock, enqueue_document
 from ..workspace_paths import document_file
 from . import job_list
@@ -266,10 +271,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         title=item.get("title"),
     )
     signals = ranking.signals_of(item)
-    # No address in the link (back from the studio, after an action): the list this person last came from.
-    list_return = _jobs_return_target(return_to or unquote(request.cookies.get("jobs_return", "")))
-    if list_return != "/#vijf" and urlsplit(list_return).path not in ("/jobs", "/sollicitaties"):
-        list_return = "/jobs"
+    list_return = remembered_list(request, return_to)
     detail_return = f"/jobs/{job_id}?" + urlencode({"return_to": list_return})
     vacancy_reader.request(item)
     text = item["search_text"] or ""
@@ -308,8 +310,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
             **insights.context(job, request.query_params.get("inzicht_fout", "")),
         },
     )
-    page.set_cookie("jobs_return", quote(list_return, safe=""), max_age=6 * 3600, httponly=True, samesite="lax", path="/jobs",
-                    secure=config.cookie_secure())
+    remember_list(page, list_return)
     return page
 
 

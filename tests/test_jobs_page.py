@@ -608,7 +608,10 @@ def test_the_way_back_keeps_the_list_filters_and_the_board_is_a_way_back(client)
     assert f'href="{filtered.replace("&", "&amp;")}"' in client.get(f"/jobs/{job_id}").text
     board = client.get(f"/jobs/{job_id}", params={"return_to": "/sollicitaties"})
     assert 'href="/sollicitaties"' in board.text and "Terug naar sollicitaties" in board.text
-    client.cookies.delete("jobs_return")
-    client.cookies.set("jobs_return", "https%3A%2F%2Fevil.test%2F")
-    elsewhere = client.get(f"/jobs/{job_id}").text
-    assert "evil.test" not in elsewhere and 'class="detail-back"><a href="/jobs"' in elsewhere  # never somewhere else
+    swipe = client.get(f"/jobs/{job_id}", params={"return_to": "/jobs/doorlopen"})
+    assert 'href="/jobs/doorlopen"' in swipe.text and "Terug naar Eén voor één" in swipe.text
+    for value in ("https%3A%2F%2Fevil.test%2F", "legacy%7Chttps%3A%2F%2Fevil.test%2F", "someone-else%7C%2Fjobs%3Fq%3Dgeheim"):
+        client.cookies.delete("jobs_return")
+        client.cookies.set("jobs_return", value)
+        elsewhere = client.get(f"/jobs/{job_id}").text  # never somewhere else, never another account's search
+        assert "evil.test" not in elsewhere and "geheim" not in elsewhere and 'class="detail-back"><a href="/jobs"' in elsewhere

@@ -100,7 +100,7 @@
       hide.value = hidden ? "new" : "ignored";
       hide.setAttribute("aria-pressed", String(hidden));
       hide.title = hidden ? "Terugzetten" : "Verbergen";
-      hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Negeer: ") + jobTitle);
+      hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Verberg vacature: ") + jobTitle);
       save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn"].includes(status);
       row.classList.toggle("is-dimmed", hidden);
     }

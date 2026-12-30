@@ -42,9 +42,13 @@ def section_body(text: str) -> str:
 
 def keeping(proposal: str, current: str, headings: tuple[str, ...]) -> str:
     """A proposal that leaves one of these parts out does not delete it: the part stays as it is."""
-    have = {item["heading"] for item in split_sections(proposal)}
-    left_out = [item for item in split_sections(current)
-                if item["heading"] in headings and item["heading"] not in have and item["text"].strip()]
+    parts = split_sections(proposal)
+    have = {item["heading"] for item in parts if item["text"].strip()}
+    if any(item["heading"] in headings and item["heading"] not in have for item in parts):  # a bare heading
+        proposal = join_sections([item for item in parts if item["heading"] not in headings or item["heading"] in have])
+    # Never a part the person keeps private: the proposal did not see it, and save_draft carries it over.
+    left_out = [item for item in split_sections(current) if item["heading"] in headings
+                and item["heading"] not in have and item["text"].strip() and not item["private"]]
     return f"{proposal.rstrip()}\n\n{join_sections(left_out)}\n" if left_out else proposal
 
 
