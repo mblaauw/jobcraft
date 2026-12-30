@@ -130,6 +130,8 @@ def _run_match() -> tasks.Failed | None:
             if current.get("budget_reached"):
                 status = "budget"
                 break
+            if current.get("refused"):
+                break
             if current.get("incomplete_fit") or not (current.get("matched") or current.get("signals")):
                 break
         if summary:

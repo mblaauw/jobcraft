@@ -75,6 +75,9 @@ def run_due(now: datetime | None = None) -> str | None:
         # clock that once ran ahead: waiting for that date would stop every scan until then.
         store.meta_set("scheduler_last_fire", now.isoformat())
         return None
+    changed = store.meta_get("scheduler_not_before")  # the schedule was saved then: earlier times do not count
+    if changed and datetime.fromisoformat(last).astimezone(UTC) < datetime.fromisoformat(changed).astimezone(UTC) <= now:
+        last = changed
     due = due_slot(now, raw, last)
     if due:
         tasks.enqueue("scan", owner=None, dedupe_key="scan")

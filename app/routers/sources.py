@@ -100,7 +100,8 @@ def sources_schedule(
         store.meta_set("scan_schedule_times", valid)
     if (scheduler.schedule_enabled(), scheduler.schedule_times()) != was:
         # New times count from now: a time that already passed today must not start a scan at once.
-        store.meta_set("scheduler_last_fire", store.now())
+        # Its own key: "Laatste geplande ronde" must keep showing a round that really ran.
+        store.meta_set("scheduler_not_before", store.now())
     target = "/admin/instellingen?opgeslagen=1" if url == "/admin/instellingen" else "/sources"
     return RedirectResponse(url=target, status_code=303)
 

@@ -79,6 +79,14 @@ def _clear_failures(key: str) -> None:
 
 
 
+def clear_account(user_id: str, username: str) -> None:
+    """After a reset: every wait this account built up, from any address and on the account forms."""
+    tag = f"|{failure_tag(username)}"
+    with _failures_lock:
+        for key in [key for key in _failures if key.endswith(tag) or key == f"account|{user_id}"]:
+            del _failures[key]
+
+
 def current_password_ok(user_id: str, password: str, stored: str | None) -> bool:
     """Signed-in forms that ask the current password slow down wrong guesses as sign-in does.
 

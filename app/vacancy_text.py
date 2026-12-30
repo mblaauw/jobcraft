@@ -74,7 +74,7 @@ _DATE = rf"(?:\d{{1,2}}[-/.]\d{{1,2}}[-/.]\d{{2,4}}|\d{{1,2}}\s+(?:{_MONTHS})(?:
 _TO = r"(?:-|–|~|tot en met|tot maximaal|tot|to|t/m|en maximaal|en)"
 # What the ranking reads as pay is shown as pay: "EUR 3.000" and "€ 3 000" too.
 _CUR = r"(?:€|\bEUR)"
-_AMT = r"(?:\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|[\d.,]+)"
+_AMT = r"(?:\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|\d[\d.,]*)"
 FACT_PATTERNS = (
     ("Uren", wishes.HOURS),  # which of the matches is the job's own: wishes.working_hours
     # "tussen € 3.100 en € 4.200" and "minimaal € 3.100 en maximaal € 4.200" are ranges too.

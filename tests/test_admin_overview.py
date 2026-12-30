@@ -65,6 +65,8 @@ def test_settings_show_the_schedule_and_save_it_back_here(client):
     from app import scheduler, tasks
 
     assert scheduler.run_due(datetime.now(UTC)) is None and not tasks.latest("scan", owner=None)
+    # Saving is not a round that ran: the page keeps showing the last real one.
+    assert store.meta_get("scheduler_last_fire") == "2026-01-01T00:00:00+00:00"
     # A clock that once ran ahead left a time in the future: scans must not wait for that date.
     store.meta_set("scheduler_last_fire", "2099-01-01T00:00:00+00:00")
     assert scheduler.run_due(datetime.now(UTC)) is None

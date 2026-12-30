@@ -293,6 +293,16 @@ def test_a_refused_key_or_rate_limit_stops_the_round_at_the_first_vacancy(monkey
         manager = Refusing(refusal)
         summary = matching.match_jobs(manager, limit=3)
         assert manager.asked == 1 and summary["failed"] == 1 and matching._failed_today() == set()
+        assert summary["refused"]
+
+    # The task works in rounds: a refusal must end them all, also when the quick assessment still made progress.
+    from app import workflows
+
+    rounds = []
+    monkeypatch.setattr(workflows, "_budget_reached", lambda: False)
+    monkeypatch.setattr(matching, "match_jobs", lambda mgr: rounds.append(1) or {"matched": 0, "failed": 1, "signals": 3, "refused": True})
+    workflows._run_match()
+    assert len(rounds) == 1
 
 
 def test_a_malformed_assessment_is_refused_not_shown():

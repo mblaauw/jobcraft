@@ -101,3 +101,7 @@ def test_pay_is_shown_in_the_forms_the_ranking_reads():
         "De directeur leidt 2000 mensen",
     )}
     assert list(shown.values()) == ["€ 3.000 – € 4.000", "€ 3 000 – € 4 200", None]
+
+
+def test_a_comma_after_the_currency_is_no_amount():
+    assert dict(vacancy_text.facts_of("Salaris 3.000 EUR, bruto per maand.")).get("Salaris") is None

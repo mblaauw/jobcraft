@@ -122,11 +122,11 @@ Adapters are discovered from `app/adapters/`: add one module declaring `KINDS` a
 `scan(client, source, entry, summary, limit_per_source=None)` plus configuration.
 `JobItem` and transport/adapter protocols live in `adapters/interfaces.py`.
 Public scans use cookie-free HTTP with robots checks, host pacing, bounded retries
-and conditional caching. Robots 404 permits fetching; denied, redirected or
-unavailable policies fail closed. Authenticated clients/requests are unsupported.
+and conditional caching. Robots 404 permits fetching; a robots redirect is followed up to
+five times; denied, unavailable or endlessly redirected policies fail closed. Authenticated clients/requests are unsupported.
 Only public responses are cached (64 files, at most 2 MiB each) under the runtime
 directory. Known rich job details are skipped for 3 days from the last real
-detail fetch; empty updates cannot erase existing fields, and a feed's short text
+detail fetch (the EURES and Exenzo adapters use their own periods); empty updates cannot erase existing fields, and a feed's short text
 cannot replace a full text whose page was read in the last month. A vacancy is only
 marked as seen without a new read when its last read kept it, so a page that closed
 expires by itself.

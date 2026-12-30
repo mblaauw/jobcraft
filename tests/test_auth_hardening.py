@@ -250,6 +250,19 @@ def test_a_password_reset_lifts_the_wait_after_wrong_guesses(env):
     assert login(browser, "test-user", "een-nieuw-wachtwoord").status_code == 303
 
 
+def test_a_reset_lifts_the_wait_from_every_address_and_on_the_account_forms(env):
+    from app.auth import rate_limit
+
+    target = user_id(env, "test-user")
+    tag = rate_limit.failure_tag("test-user")
+    for key in (f"203.0.113.7|{tag}", f"198.51.100.9|{tag}", f"account|{target}", f"203.0.113.7|{rate_limit.failure_tag('owner')}"):
+        for _ in range(auth._FAILURE_MAX):
+            rate_limit._record_failure(key)
+    rate_limit.clear_account(target, "test-user")
+    waits = {key: rate_limit._rate_limit_wait(key) for key in list(rate_limit._failures)}
+    assert list(waits) == [f"203.0.113.7|{rate_limit.failure_tag('owner')}"]  # another account keeps its own wait
+
+
 def test_wrong_current_passwords_on_account_forms_are_slowed_down_per_account(env):
     login(env.client, "test-user", env.password("test-user"))
     token = csrf_of(env.client.get("/account").text)

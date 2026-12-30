@@ -310,6 +310,7 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
             # A refused key or a rate limit meets every next vacancy too: stop instead of paying to hear it again.
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
+            summary["refused"] = True  # the task must not start the next round either
             break
         except Exception as exc:
             summary["failed"] += 1
