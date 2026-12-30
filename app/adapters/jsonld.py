@@ -115,10 +115,10 @@ def jsonld_location(data: dict, *, legacy: bool = False) -> tuple[str, float | N
         label = str(address["addressLocality"])
     geo = location.get("geo") or {}
     lat = lon = None
-    if isinstance(geo, dict):
+    if isinstance(geo, dict) and "latitude" in geo and "longitude" in geo:
         try:
-            lat = float(geo.get("latitude"))
-            lon = float(geo.get("longitude"))
+            lat = float(geo["latitude"])
+            lon = float(geo["longitude"])
         except (TypeError, ValueError):
             lat = lon = None
     return label, lat, lon
@@ -156,19 +156,32 @@ def _locs(xml: str, *, postings: bool = False) -> list[str]:
     return [raw if cdata or raw in known else raw.replace("&amp;", "&") for cdata, raw in matches]
 
 
+def _window(items: list[str], key: str, limit: int, step: int, entry: dict) -> list[str]:
+    """Rotate before slicing. Each child window progresses independently."""
+    items = list(dict.fromkeys(items))
+    if len(items) > limit:
+        entry["capped"] = True
+    if 0 < step < len(items):
+        offset = sitemap_offset(key, len(items), step)
+        items = items[offset:] + items[:offset]
+    return items[:max(0, limit)]
+
+
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:
     response = client.get(source["sitemap_url"])
     response.raise_for_status()
     index = "<sitemapindex" in response.text
     urls = _locs(response.text, postings=not index)
+    window = source["id"]
     if index:
         child_pattern = source.get("child_pattern") or r".*"
         children = [url for url in urls if re.search(child_pattern, url)]
         urls = []
         child_limit = int(source.get("child_limit", 4))
-        if len(children) > child_limit:
-            entry["capped"] = True
-        for child in children[:child_limit]:
+        children = _window(children, window + ":children", child_limit, child_limit, entry)
+        if children:
+            window += ":" + children[0]
+        for child in children:
             try:
                 child_response = client.get(child)
             except httpx.HTTPError:
@@ -190,13 +203,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
     # page reads over rounds (known pages are still marked as listed) and `delay` paces them.
     budget = int(source.get("detail_cap") or 0) or None
     pause = float(source.get("delay", 0.4))
-    selected = list(dict.fromkeys(selected))
-    if len(selected) > limit:
-        entry["capped"] = True
-        selected = selected[:max(0, limit)]
-    if budget and 0 < budget < len(selected):
-        offset = sitemap_offset(source["id"], len(selected), budget)
-        selected = selected[offset:] + selected[:offset]
+    selected = _window(selected, window, limit, min(budget or limit, limit), entry)
     for url in selected:
         if _skip_recent_detail(url, entry, summary):
             continue
@@ -211,6 +218,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         legacy = legacy_extraction(url)
         items = jsonld_jobs(page.text, url, legacy=legacy)
+        posting: dict | None
         if items:
             data = items[0]
             location, lat, lon = jsonld_location(data, legacy=legacy)

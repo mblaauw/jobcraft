@@ -265,7 +265,7 @@ def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
     employers = load_employers()
     problems: list[str] = []
     for employer in employers:
-        reader = SYSTEMS.get(employer.get("system"))
+        reader = SYSTEMS.get(employer.get("system") or "")
         if reader is None:
             problems.append(employer["slug"])
             continue
@@ -291,9 +291,10 @@ def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
                 if item.get("page"):
                     if not item["url"] or _skip_recent_detail(item["url"], entry, summary):
                         continue
-                    item = _from_page(client, item, entry, budget)
-                    if item is None:
+                    detail = _from_page(client, item, entry, budget)
+                    if detail is None:
                         continue
+                    item = detail
                 if not item["url"] or not item["title"]:
                     continue
                 description = _details(client, item, entry, summary, budget)

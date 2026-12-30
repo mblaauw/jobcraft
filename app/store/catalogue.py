@@ -22,24 +22,47 @@ from .jobs import (
     _unique_jobs,
 )
 
+# Only narrow sort keys, dates and travel estimates go through the window.
+# Keep SQLite's spill-to-disk option on larger catalogues.
+MEMORY_SORT_LIMIT = 30_000
+
+
+@contextmanager
+def _snapshot(con: sqlite3.Connection) -> Iterator[None]:
+    # Changing temp_store drops existing TEMP objects. Respect both a caller's
+    # explicit setting and any objects already on this request's connection.
+    memory = (
+        con.execute("PRAGMA temp_store").fetchone()[0] == 0
+        and not con.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone()
+        and con.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] <= MEMORY_SORT_LIMIT
+    )
+    if memory:
+        con.execute("PRAGMA temp_store=MEMORY")
+    try:
+        con.execute("BEGIN")
+        yield
+    finally:
+        con.rollback()  # Read-only snapshot. Also removes the temporary shortlist.
+        if memory:
+            con.execute("PRAGMA temp_store=DEFAULT")
+
 
 @contextmanager
 def selection(
     query_text: str | None = None, source: str | None = None, include_stale: bool = False,
-    list_filters: dict | None = None, *, reuse: bool = False,
+    list_filters: dict | None = None, *, reuse: bool = False, count_copies: bool = True,
 ) -> Iterator[Selection]:
     """Reuse a narrow temporary table only for pages that query the selection several times."""
     options = dict(list_filters or {})
     seen_after = options.pop("seen_after", None)
     clauses, values = _job_filters(None, query_text, source, include_stale, False, options, indexed=True)
-    sql = _unique_jobs(clauses, copies=reuse)
+    sql = _unique_jobs(clauses, copies=reuse, count_copies=count_copies)
     params = [_travel_home_key(), tenancy.user_id(), *values]
     # Only the representative counts towards "new since", just as with votes.
     if seen_after:
         sql += " AND first_seen > ?"
         params.append(seen_after)
-    with connect() as con:
-        con.execute("BEGIN")
+    with connect() as con, _snapshot(con):
         if reuse:
             # The slider asks about many travel budgets. Parse the estimate once
             # per selected vacancy for the counts, visible page and each stop.
@@ -50,11 +73,7 @@ def selection(
             con.execute(f"CREATE TEMP TABLE shortlist AS SELECT id,status,vote,rank_score,match_score,"
                         f"posted_at,first_seen,dup_count,copy_ids,{fields} FROM ({sql})", params)
             sql, params = "SELECT * FROM shortlist", []
-        try:
-            yield Selection(con, sql, params, reuse)
-        finally:
-            if reuse:
-                con.execute("DROP TABLE temp.shortlist")
+        yield Selection(con, sql, params, reuse)
 
 
 @dataclass

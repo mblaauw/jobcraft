@@ -10,7 +10,8 @@ while the search still lists them.
 The search's "newest first" and its publication period go by the last change, and werk.nl
 touches its whole stock every night, so the top of the list is mostly old vacancies. A
 round therefore walks its pages first and spends the reads on the vacancies created most
-recently, never on ones older than `max_age_days`. The search serves at most the first
+recently, rotating a clipped queue to avoid starvation. Older vacancies
+only use the reserved recheck allowance. The search serves at most the first
 10,000 results (200 pages of 50); asking past that is an error."""
 
 from __future__ import annotations
@@ -21,7 +22,13 @@ import httpx
 
 from .. import store
 from ..source_http import STOPPING
-from ..store.ingestion import legacy_extraction
+from ..store.ingestion import (
+    checked_detail,
+    legacy_extraction,
+    listed_details,
+    sitemap_offset,
+    skip_live_equivalent,
+)
 from .common import _tally, finish_scan, make_job, safe_detail_get, strip_html
 
 API = "https://europa.eu/eures/api/jv-searchengine/public"
@@ -58,10 +65,12 @@ def search_body(source: dict, page: int) -> dict:
 
 def posting(detail: dict, *, legacy: bool = False) -> dict | None:
     """Title, text, town, hours and the employer's own page from a detail answer."""
-    profiles = detail.get("jvProfiles") or {}
+    profiles = detail.get("jvProfiles") if isinstance(detail, dict) else None
+    if not isinstance(profiles, dict):
+        raise ValueError("Geen vacaturegegevens")
     profile = profiles.get("nl") or next(iter(profiles.values()), None)
-    if not isinstance(profile, dict) or not profile.get("title"):
-        return None
+    if not isinstance(profile, dict) or not isinstance(profile.get("title"), str) or not profile["title"].strip():
+        raise ValueError("Geen functietitel")
     towns = [
         (place.get("cityName") or "").strip().title()
         for place in profile.get("locations") or []
@@ -106,36 +115,63 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
         items = response.json().get("jvs") or []
         if not items:
             break
+        ages = {}
+        for item in items:
+            created = item.get("creationDate")
+            old = isinstance(created, int | float) and created < oldest_ms
+            ages[PORTAL.format(id=item["id"])] = STILL_LISTED if old else KNOWN_FOR
+        recent, seen = listed_details(ages)
         for item in items:
             url = PORTAL.format(id=item["id"])
-            if store.touch_recent_detail(url, KNOWN_FOR):
+            if url in seen:
                 _tally(entry, summary, False)
-                continue
-            if store.fetched_within(url, KNOWN_FOR):
-                continue  # read before and left out: elsewhere, or a duplicate
-            created = item.get("creationDate")
-            if not isinstance(created, int | float):
-                created = 0  # no date given: read only when nothing dated is left
-            elif created < oldest_ms:
-                # One we read long ago stays current without a new read; the rest is old stock.
-                if store.touch_recent_detail(url, STILL_LISTED):
-                    _tally(entry, summary, False)
-                else:
-                    entry["too_old"] = entry.get("too_old", 0) + 1
-                continue
-            fresh.setdefault(item["id"], created)
+            elif ages[url] == STILL_LISTED:
+                entry["too_old"] = entry.get("too_old", 0) + 1
+            elif url not in recent:
+                created = item.get("creationDate")
+                fresh.setdefault(item["id"], created if isinstance(created, int | float) else 0)
     else:
         entry["capped"] = True
-    # Newest first; whatever is left over waits for a later round.
-    for job_id in sorted(fresh, key=fresh.get, reverse=True)[:budget]:
+    # A search window covers recent changes only. Reserve part of the existing
+    # allowance to verify overdue postings rather than guessing from absence.
+    entry["capped"] = True
+    if not last_page or budget <= 0:
+        finish_scan(source, entry)
+        return
+    allowance = min(budget, max(1, budget // 10))
+    if budget == 1 and fresh:
+        allowance = sitemap_offset(source["id"] + ":rechecks", 2, 1)
+    overdue = store.source_urls_seen_longest_ago(source["id"], allowance, overdue=True) if allowance else []
+    prefix, suffix = PORTAL.split("{id}")
+    checks = [url[len(prefix):-len(suffix)] for url in overdue if url.startswith(prefix) and url.endswith(suffix)]
+    room = budget - len(checks)
+    newest = sorted(fresh, key=fresh.__getitem__, reverse=True)
+    # When a page of malformed postings fills the cap, don't let it block
+    # every later page. Successful reads leave the candidate list anyway.
+    if len(newest) > room and room:
+        offset = sitemap_offset(source["id"] + ":fresh", len(newest), room)
+        newest = newest[offset:] + newest[:offset]
+    for job_id in dict.fromkeys([*checks, *newest[:room]]):
         url = PORTAL.format(id=job_id)
-        answer = safe_detail_get(client, f"{API}/jv/id/{job_id}?requestLang=nl", entry)
+        if url in overdue:
+            # Even a decoding error or an interrupted read should yield the next slot.
+            checked_detail(source["id"], url)
+        answer = safe_detail_get(client, f"{API}/jv/id/{job_id}?requestLang=nl", entry, remember=False)
         if answer is None or answer.status_code >= 400:
+            if answer is not None and answer.status_code in (404, 410):
+                checked_detail(source["id"], url, closed=True)
             continue
-        store.record_detail_fetch(url)  # later rounds look the vacancy up by its portal URL
-        found = posting(answer.json(), legacy=legacy_extraction(url))
-        if found is None or (found["own_page"] and store.known_job_urls([found["own_page"]])):
-            continue  # not in the Netherlands, or another source has its own page already
+        legacy = legacy_extraction(url)
+        try:
+            found = posting(answer.json(), legacy=legacy)
+        except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+            entry["details_skipped"] = entry.get("details_skipped", 0) + 1
+            continue
+        if found and found["own_page"] and skip_live_equivalent(url, found["own_page"]):
+            continue
+        if found is None:
+            store.record_detail_fetch(url)
+            continue
         job = make_job(
             source["id"],
             url,
@@ -145,9 +181,9 @@ def _scan_eures(client, source, entry, summary, limit_per_source=None) -> None:
             description=found["description"],
             posted_at=found["posted_at"],
         )
-        _, created = store.upsert_job(job)
+        _, created = store.upsert_job(job, fetched=True)
         _tally(entry, summary, created)
-    finish_scan(source, entry, capped=len(fresh) > budget)
+    finish_scan(source, entry)
 
 
 scan = _scan_eures

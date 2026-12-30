@@ -105,7 +105,7 @@ def list_filter_clauses(
         clauses.append(_choose("remote_kind(search_text) IN ('Deels thuis','Volledig thuis')",
                               "json_extract(list_facts,'$.remote')"))
     contract = filters.get("contract")
-    terms = FILTER_TERMS.get(contract)
+    terms = FILTER_TERMS.get(contract or "")
     if terms:
         params.extend(f"%{term}%" for term in terms)
         raw = "(" + " OR ".join("search_text LIKE ?" for _ in terms) + ")"
