@@ -65,7 +65,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     query = request.query_params
     saved, error = query.get("saved", ""), query.get("error", "")
     tab = query.get("tab") or ("notities" if saved or error else "cv")
-    tab = "notities" if edits else OLD_TABS.get(tab, tab)
+    tab = "cv" if "cv_typed" in edits else "notities" if edits else OLD_TABS.get(tab, tab)
     if rejected_wishes:
         saved, error, tab = "", rejected_wishes["error"], "zoek"
     tab = tab if tab in TABS else "cv"
@@ -73,7 +73,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     current = profile.read_profile()
     wishes = {}
     if tab == "versies":
-        wishes["history"] = profile_versions.history()
+        wishes["history"] = profile_versions.history(500 if query.get("alles") else 15)
     if tab == "notities":
         wishes = {
             "notes": private_notes.load(),

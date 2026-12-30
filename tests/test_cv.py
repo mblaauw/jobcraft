@@ -337,3 +337,28 @@ def test_putting_back_the_version_before_a_job_was_removed_brings_its_parts_back
     roles = cv_model.load()["roles"]
     assert [role["organisation"] for role in roles] == ["Voorbeeldbedrijf", "Rondvaart BV"]
     assert roles[1]["period"] == "2023 – 2024" and roles[1]["points"][0]["source"] == "cv"
+
+
+def test_a_refused_cv_edit_shows_what_was_typed(client, cv):
+    stale = cv_model.digest(cv)
+    cv["summary"] = "Elders aangepast."
+    cv_model.save(cv, note="ander tabblad")
+    refused = client.post("/profile/cv/over-mij", data={"base": stale, "tekst": "Mijn nieuwe samenvatting die ik net typte."})
+    assert "Mijn nieuwe samenvatting die ik net typte." in refused.text and "niet opgeslagen" in refused.text
+    assert cv_model.load()["summary"] == "Elders aangepast."
+
+
+def test_a_refused_cv_import_keeps_the_checked_text(client, cv):
+    text = "Planner bij Voorbeeldbedrijf. " * 6
+    refused = client.post("/profile/cv/inlezen", data={"actie": "delen", "tekst": text, "bron": "tekst", "base": "verouderd"})
+    assert text.strip() in refused.text and "intussen gewijzigd" in refused.text
+    current = client.post("/profile/cv/inlezen", data={"actie": "delen", "tekst": text, "bron": "tekst", "base": cv_model.profile_digest()})
+    assert text.strip() in current.text and "niet beschikbaar" in current.text  # no AI here: still nothing lost
+
+
+def test_older_profile_versions_stay_reachable(client):
+    for number in range(17):
+        profile.write_profile(f"# Profiel\n\n## Kern\nVersie {number} van deze tekst.\n", f"wijziging {number}")
+    page = client.get("/profile?tab=versies").text
+    assert "wijziging 1<" not in page and "Toon ook oudere wijzigingen" in page
+    assert client.get("/profile?tab=versies&alles=1").text.count("/profile/restore/") >= 16

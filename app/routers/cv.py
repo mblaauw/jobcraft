@@ -5,6 +5,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
 from .. import application_plan, cv_ai, cv_model, cv_text, cv_uploads, document_contact
@@ -32,8 +33,17 @@ def _cv(base: str = "") -> dict:
     return data
 
 
-def edit_conflict(request: Request, exc: cv_model.StaleEdit) -> RedirectResponse:
-    return _back(probleem=str(exc) or "Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
+async def edit_conflict(request: Request, exc: cv_model.StaleEdit):
+    """Refused, so show what was typed: a redirect would throw it away."""
+    from .profile import _render_profile  # the page this form came from
+
+    form = await request.form()
+    typed = "\n\n".join(str(form[name]).strip() for name in ("functie", "organisatie", "plaats", "periode", "punten", "tekst", "antwoord")
+                         if str(form.get(name) or "").strip())
+    problem = str(exc) or "Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw."
+    if not typed:
+        return _back(probleem=problem)
+    return await run_in_threadpool(_render_profile, request, cv_typed=typed, cv_refused=problem)
 
 
 def _anchor(data: dict, target: str) -> str:
@@ -104,14 +114,23 @@ def _submit_import(request, base, tekst, bron, contact_token, session, attempt):
             "text": tekst, "source": bron, "base": base, "contact_token": contact_token, "attempt": attempt,
             "problem": "Er loopt nog een cv-taak. Wacht tot die klaar is en probeer het opnieuw.",
         })
+    def review(problem: str, token: str = contact_token):  # refused: keep the checked text in front of the person
+        return templates.TemplateResponse(request, "cv_preview.html", {
+            "text": tekst, "source": bron, "base": cv_model.profile_digest(), "contact_token": token,
+            "attempt": attempt, "problem": problem,
+        })
+
     if base != cv_model.profile_digest():
-        return _back("inlezen", probleem="Je profiel is intussen gewijzigd. Controleer je cv opnieuw.")
+        return review("Je profiel is intussen gewijzigd. Controleer de tekst en stuur hem opnieuw.")
     try:
         text = cv_ai.source_text("controle", tekst)
     except ValueError as exc:
-        return _back("inlezen", probleem=str(exc))
+        return review(str(exc))
     source = bron if bron in ("tekst", "bestand", "profiel") else "tekst"
-    return _back(probleem=cv_ai.request("import", text=text, source=source, contact=cv_uploads.take_contact(contact_token, session)))
+    contact = cv_uploads.take_contact(contact_token, session)
+    if problem := cv_ai.request("import", text=text, source=source, contact=contact):
+        return review(problem, cv_uploads.stage_contact(contact, session))
+    return _back()
 
 
 @router.post("/profile/cv/omzetting")
