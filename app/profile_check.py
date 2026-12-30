@@ -76,7 +76,9 @@ def contact_apart(markdown: str) -> tuple[str, dict]:
 def lost_back(markdown: str, previous: str) -> str:
     """The parts that fell away, added back from the previous version."""
     missing = lost(markdown, previous)
-    return profile.join_sections([*profile.split_sections(markdown), *missing]) if missing else markdown
+    sections = profile.split_sections(markdown)
+    at = next((index for index, item in enumerate(sections) if item["private"]), len(sections))  # never under Privé
+    return profile.join_sections([*sections[:at], *missing, *sections[at:]]) if missing else markdown
 
 
 def warnings(markdown: str, previous: str | None = None) -> list[dict]:

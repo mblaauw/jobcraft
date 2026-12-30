@@ -235,7 +235,10 @@ def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design:
         if _pages(pdf) <= 1:
             return pdf, error, _pages(pdf)
     if kind == "resume":
-        pdf, error = attempt(1)  # Two comfortable pages beat one unreadable one.
+        for density in range(1, len(document_design.DENSITIES)):  # two comfortable pages beat one unreadable one
+            pdf, error = attempt(density)
+            if _pages(pdf) <= 2:
+                break
     return pdf, error, _pages(pdf)
 
 

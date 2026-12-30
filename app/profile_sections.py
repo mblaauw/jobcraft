@@ -40,6 +40,14 @@ def section_body(text: str) -> str:
     return "\n".join(re.sub(r"^\s*#{1,2}\s+", "### ", line) for line in text.splitlines())
 
 
+def keeping(proposal: str, current: str, headings: tuple[str, ...]) -> str:
+    """A proposal that leaves one of these parts out does not delete it: the part stays as it is."""
+    have = {item["heading"] for item in split_sections(proposal)}
+    left_out = [item for item in split_sections(current)
+                if item["heading"] in headings and item["heading"] not in have and item["text"].strip()]
+    return f"{proposal.rstrip()}\n\n{join_sections(left_out)}\n" if left_out else proposal
+
+
 def join_sections(sections: list[dict]) -> str:
     """The reverse of split_sections, keeping each heading's level."""
     return "\n\n".join(

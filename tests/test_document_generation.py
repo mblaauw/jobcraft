@@ -71,6 +71,7 @@ def test_style_check_and_writer_share_rules_and_accept_labels():
     ("motivatie", LETTER, "brief", 2, True),
     ("motivatie", LETTER, "brief", 1, False),
     ("resume", CV, "cv", 2, False),
+    ("resume", CV, "cv", 3, True),
 ])
 def test_overlong_letter_warns_even_when_preview_is_unavailable(client, monkeypatch, kind, draft, tab, pages, warn):
     job_id = add_job()
@@ -80,7 +81,19 @@ def test_overlong_letter_warns_even_when_preview_is_unavailable(client, monkeypa
     monkeypatch.setattr(document_pipeline, "_pages", lambda pdf: pages)
     document_pipeline.save_version(dict(store.get_job(job_id)), kind, draft)
     page = client.get(f"/jobs/{job_id}/sollicitatie?tab={tab}").text
-    assert ("Je brief telt 2 pagina’s" in page) is warn
+    assert (f"Je {'cv' if kind == 'resume' else 'brief'} telt {pages} pagina’s" in page) is warn
+
+
+def test_a_cv_that_does_not_fit_two_pages_gets_a_tighter_layout(monkeypatch, tmp_path):
+    from app import document_design
+
+    tried = []
+    monkeypatch.setattr(document_design, "render_cv", lambda content, contact, path, look, **kwargs: tried.append(look))
+    monkeypatch.setattr(document_pipeline, "_convert", lambda path: (path, None))
+    monkeypatch.setattr(document_pipeline, "_pages", lambda pdf: 3 if len(tried) < len(document_design.DENSITIES) + 2 else 2)
+    design = next(name for name in document_design.DESIGNS if name != document_pipeline.OWN_LAYOUT)
+    _pdf, _error, pages = document_pipeline._render_fitted("resume", JOB, CV, tmp_path / "cv.docx", design, "", "nl", {})
+    assert pages == 2 and len(tried) == len(document_design.DENSITIES) + 2  # the comfortable one first, then tighter
 
 
 def test_rewrite_keeps_only_doubts_that_still_identify_a_phrase():

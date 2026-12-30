@@ -13,6 +13,7 @@ from . import (
     career_position,  # noqa: F401  (registers its task)
     config,
     cv_ai,  # noqa: F401  (registers its tasks)
+    cv_model,
     digest,
     document_pipeline,
     feedback,
@@ -23,6 +24,7 @@ from . import (
     notifications,
     paid_work,  # noqa: F401  (registers its tasks)
     profile,
+    profile_sections,
     ranking,
     runtime,
     sources,
@@ -303,6 +305,8 @@ def _run_bootstrap() -> tasks.Failed | None:
         record_result(usage, "consolidation", "writer")
         # Provider diagnostics follow ai_log's opt-in and retention policy.
         data = profile.parse_consolidation(text)
+        if cv_model.load() is not None:  # Mijn cv owns these parts; a proposal that forgets one must not empty it
+            data["profile_md"] = profile_sections.keeping(data["profile_md"], profile.read_profile(), cv_model.SECTIONS)
         with editing():
             if not profile.pending_draft():
                 profile.save_draft(

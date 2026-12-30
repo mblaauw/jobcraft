@@ -237,3 +237,13 @@ def test_the_full_profile_editor_does_not_save_over_a_newer_edit(client):
     again = soup(refused.text).select_one('form[action="/profile/save"] input[name="original"]')["value"]
     client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": again})
     assert "Mijn eigen regel." in profile.read_profile()
+
+
+def test_parts_put_back_stay_readable_and_never_land_under_prive():
+    from app import profile, profile_check
+
+    now = "# Profiel\n\n## Kern\nFeit.\n\n# Privé\nGeheim.\n"
+    before = "# Profiel\n\n## Kern\nFeit.\n\n## Talen\nNederlands\n\n# Privé\nGeheim.\n"
+    back = profile_check.lost_back(now, before)
+    excerpt = profile.public_excerpt(back, 2000)
+    assert "Nederlands" in excerpt and "Geheim" not in excerpt and profile_check.lost(back, before) == []

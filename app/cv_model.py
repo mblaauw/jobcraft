@@ -27,6 +27,7 @@ SECTIONS = ("Over mij", "Werkervaring", "Opleiding", "Vaardigheden", "Talen", "A
 LISTS = {"skills": "Vaardigheden", "languages": "Talen", "extras": "Aanvullend", "interests": "Interesses"}
 _KEYS = {"Over mij": "summary", "Werkervaring": "roles", "Opleiding": "education", **{label: key for key, label in LISTS.items()}}
 _ODD_BREAKS = dict.fromkeys(map(ord, "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"), " ")  # line ends only splitlines() knows
+_BULLET = re.compile(r"^\s*[-•*]\s+")  # one list marker; "-5 graden" and "**vet**" are text, not markers
 SOURCES = {"cv": "Uit je cv", "eigen": "Door jou", "antwoord": "Jouw antwoord", "coach": "Herschreven"}
 
 
@@ -130,8 +131,8 @@ def _plain_roles(text: str, stored: list[ProfileRole] = ()) -> list[ProfileRole]
         uid = hashlib.sha256(f"{len(roles)}:{block}".encode()).hexdigest()[:10]
         role = known[items[0]].pop(0) if known.get(items[0]) else None
         kept = {point["text"]: point for point in role["points"]} if role else {}
-        points = [kept.get(line.lstrip("-• ")) or {"id": f"p{uid}{i}", "text": line.lstrip("-• "), "source": "eigen"}
-                  for i, line in enumerate(items[1:])]
+        points = [kept.get(line) or {"id": f"p{uid}{i}", "text": line, "source": "eigen"}
+                  for i, line in enumerate(_BULLET.sub("", item) for item in items[1:])]
         roles.append({**role, "points": points} if role else
                      {"id": "r" + uid, "title": items[0].removeprefix("### "),
                       "organisation": "", "place": "", "period": "", "points": points})
@@ -257,7 +258,7 @@ def points_from_lines(old: list[CvPoint], text: str) -> list[CvPoint]:
     known = {point["text"]: point for point in old}
     result = []
     for line in text.replace("\r\n", "\n").split("\n"):
-        line = line.strip().lstrip("-•* ").strip()
+        line = _BULLET.sub("", line).strip()
         if not line:
             continue
         kept = known.get(line)
@@ -266,7 +267,7 @@ def points_from_lines(old: list[CvPoint], text: str) -> list[CvPoint]:
 
 
 def lines(text: str) -> list[str]:
-    return [line.strip().lstrip("-•* ").strip() for line in text.replace("\r\n", "\n").split("\n") if line.strip()]
+    return [item for item in (_BULLET.sub("", line).strip() for line in text.replace("\r\n", "\n").split("\n")) if item]
 
 
 def without_contact(data: dict) -> dict:

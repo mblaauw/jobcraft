@@ -123,6 +123,8 @@ def test_each_coach_action_does_what_it_says(client, cv):
     assert [note["state"] for note in cv_ai.notes()["notes"]] == ["done", "done", "done", "dismissed"]
     assert not cv_ai.view(data)["stale"]
     assert "van de coach open" not in client.get("/jobs").text  # nothing left, so no count beside Profiel
+    client.post("/profile/cv/coach/n1", data={"actie": "antwoord", "antwoord": "Ongeveer 25 per week"})  # sent twice
+    assert [p["text"] for p in cv_model.load()["roles"][0]["points"]].count("Ongeveer 25 per week") == 1
 
 
 def test_the_navigation_shows_how_many_coach_notes_are_open(client, cv):
@@ -362,3 +364,22 @@ def test_older_profile_versions_stay_reachable(client):
     page = client.get("/profile?tab=versies").text
     assert "wijziging 1<" not in page and "Toon ook oudere wijzigingen" in page
     assert client.get("/profile?tab=versies&alles=1").text.count("/profile/restore/") >= 16
+
+
+def test_a_proposal_that_forgets_the_cv_parts_does_not_empty_mijn_cv(cv):
+    from app import profile_sections
+
+    proposal = "# Profiel\n\n## Zoekprofiel\nBuiten, mensen en vaste dagen.\n"
+    kept = profile_sections.keeping(proposal, profile.read_profile(), cv_model.SECTIONS)
+    assert "## Zoekprofiel\nBuiten, mensen en vaste dagen." in kept and "## Privé" not in kept
+    profile.write_profile(kept, "voorstel overgenomen")
+    assert [role["organisation"] for role in cv_model.load()["roles"]] == ["Voorbeeldbedrijf", "Rondvaart BV"]
+    assert profile_sections.keeping(kept, profile.read_profile(), cv_model.SECTIONS) == kept
+
+
+def test_the_editor_only_removes_a_list_marker_never_part_of_the_text(cv):
+    assert cv_model.lines("- gewoon\n* ster\n-5 graden gewerkt\n**Vet** punt\n• bol") == ["gewoon", "ster", "-5 graden gewerkt", "**Vet** punt", "bol"]
+    points = cv_model.points_from_lines([], "-5 graden gewerkt\n**Vet** punt")
+    cv["roles"][0]["points"] = points
+    cv_model.save(cv, note="test")
+    assert [point["text"] for point in cv_model.load()["roles"][0]["points"]] == ["-5 graden gewerkt", "**Vet** punt"]

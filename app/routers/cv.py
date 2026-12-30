@@ -241,6 +241,8 @@ def act_on_note(note_id: str, actie: str = Form(...), antwoord: str = Form("")):
         raise HTTPException(status_code=404, detail="unknown note")
     target = note["target"]
     place = _anchor(data, target)  # before a removed point takes its place with it
+    if note.get("state", "open") != "open":
+        return _back(place)  # sent twice: the first time already did it
     changed = False
     if actie == "antwoord":
         answer = " ".join(antwoord.split())
