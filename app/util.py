@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -20,13 +19,12 @@ def now_local() -> datetime:
 
 def parse_json_object(text: str) -> dict:
     """Extract the first JSON object from a model reply, tolerating fences."""
-    cleaned = (text or "").strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start == -1 or end <= start:
+    cleaned = text or ""
+    start = cleaned.find("{")
+    if start == -1:
         raise ValueError("no JSON object in model reply")
-    data = json.loads(cleaned[start : end + 1])
+    # From the first brace to where that object ends: a remark or a fence after it does not matter.
+    data, _end = json.JSONDecoder().raw_decode(cleaned, start)
     if not isinstance(data, dict):
         raise ValueError("model reply is not a JSON object")
     return data
