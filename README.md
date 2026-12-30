@@ -1,9 +1,23 @@
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./art/small-dark.png">
+  <source media="(max-width: 600px)" srcset="./art/small-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="./art/dark.png">
+  <img alt="Jobcraft — Would my own algorithm hire me?" src="./art/light.png" width="100%">
+</picture>
+
 # Jobcraft
 
-Jobcraft finds Dutch vacancies, ranks them against your CV and wishes, and writes a
-tailored CV and letter per application. It also tracks what you applied for.
-Start with your own vacancy or add a CV, set requirements and rate up to five examples.
-The web interface is Dutch. FastAPI, Jinja and SQLite run locally or on your own server.
+**I’ve run an IT department.** My CV thinks I’d like to do it again. I’d rather write code.
+
+Jobcraft ranks Dutch vacancies against your CV, your preferences and your votes. Pass on a job and its score drops to 10 or less. Like it and the score goes to at least 80. You get the last word.
+
+[Try it on my shortlist](https://michel.blaauw.fyi/jobcraft/) · [Quick start](#quick-start) · [How matching works](#matching)
+
+## Start with one vacancy
+
+Paste a vacancy or add your CV and rate up to five examples. You can search, vote and track applications locally without an AI provider key. Connect a provider for detailed assessments, tailored CVs and letters.
+
+The interface is in Dutch. FastAPI, Jinja and SQLite run locally or on your own server.
 
 | Capability | What it uses |
 | --- | --- |
