@@ -11,7 +11,14 @@ import httpx
 
 from .. import store
 from ..store.ingestion import legacy_extraction
-from .common import _skip_recent_detail, _tally, finish_scan, make_job, strip_html
+from .common import (
+    DETAIL_FAILURE_LIMIT,
+    _skip_recent_detail,
+    _tally,
+    finish_scan,
+    make_job,
+    strip_html,
+)
 
 DEFENSIE_HOST = "https://werkenbijdefensie.nl"
 
@@ -129,6 +136,7 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
     items = [element for element in root.iter() if element.tag == "item"]
     limit = limit_per_source or int(source.get("per_page", 20))
     enrich = bool(source.get("enrich_details", True))
+    misses = 0  # detail pages in a row that gave nothing: the detail service is down, so stop asking this round
     for item in items[:limit]:
         job = normalize_defensie(source, item)
         if not job:
@@ -137,8 +145,9 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
             continue
         if enrich:
             path = re.sub(r"^https?://[^/]+", "", job["url"]) or "/"
-            payloads = _defensie_component_payloads(client, path)
+            payloads = _defensie_component_payloads(client, path) if misses < DETAIL_FAILURE_LIMIT else []
             details, location = _defensie_details(payloads, legacy=legacy_extraction(job["url"]))
+            misses = 0 if details else misses + 1
             if details:
                 store.record_detail_fetch(job["url"])
                 job["description"] = f"{job['description']}\n\n{details}"[:20000]

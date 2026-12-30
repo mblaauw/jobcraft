@@ -249,3 +249,76 @@ def test_a_full_wordpress_page_is_complete_when_the_site_says_that_was_all(total
     board = _answers(lambda url: (json.dumps(items), total))
     assert _status("wp-posts", {"path": "/wp-json/wp/v2/posts", "per_page": 2}, board, monkeypatch) == status
 
+
+
+def test_a_closed_vacancy_that_redirects_to_its_overview_is_not_stored_as_a_vacancy(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index", "html_fallback": True}
+    store.sync_sources([source])
+
+    def handler(request):
+        path = request.url.path
+        if path == "/index":
+            return httpx.Response(200, text="<loc>https://example.test/vacatures/gesloten</loc><loc>https://example.test/vacatures/open</loc>")
+        if path == "/vacatures/gesloten":
+            return httpx.Response(302, headers={"location": "https://example.test/vacatures"})
+        heading = "Alle vacatures" if path == "/vacatures" else "Planner"
+        return httpx.Response(200, text=f"<html><h1>{heading}</h1><p>Tekst over het werk.</p></html>")
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        _scan(client, source)
+    assert [row["title"] for row in store.list_jobs()] == ["Planner"]
+
+
+def test_structured_data_with_a_raw_line_break_is_still_read():
+    page = '<script type="application/ld+json">{"@type": "JobPosting", "title": "Planner", "description": "Regel een\nregel twee"}</script>'
+    assert [item["title"] for item in jsonld.jsonld_jobs(page)] == ["Planner"]
+
+
+def test_one_malformed_link_skips_that_page_only():
+    from app.adapters import common
+
+    class Client:
+        def get(self, url, **kwargs):
+            raise httpx.InvalidURL("Invalid non-printable ASCII character in URL")
+
+    entry = {}
+    assert common.safe_detail_get(Client(), "https://example.test/a\x00b", entry) is None
+    assert entry == {"details_skipped": 1}
+
+
+def test_a_listing_link_is_requested_as_html_writes_it(monkeypatch):
+    from app.adapters import html_listing
+
+    monkeypatch.setattr(html_listing.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "html-listing", "base_url": "https://example.test", "path": "/lijst",
+              "link_pattern": r"/vacature\?"}
+    store.sync_sources([source])
+    asked = []
+
+    def handler(request):
+        if request.url.path == "/lijst":
+            return httpx.Response(200, text='<a href="/vacature?id=1&amp;taal=nl">Planner</a>')
+        asked.append(str(request.url))
+        return httpx.Response(200, text="<html><h1>Planner</h1><p>Tekst.</p></html>")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        html_listing.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+    assert asked == ["https://example.test/vacature?id=1&taal=nl"]
+
+
+def test_a_detail_service_that_is_down_is_not_asked_for_every_item(monkeypatch):
+    from app.adapters import defensie
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    asked = []
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: asked.append(path) or [])
+    items = "".join(
+        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
+        for n in range(9)
+    )
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed", "per_page": 20}
+    store.sync_sources([source])
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=f"<source><items>{items}</items></source>"))) as client:
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+    assert len(asked) == defensie.DETAIL_FAILURE_LIMIT and len(store.list_jobs()) == 9  # the feed itself is still read

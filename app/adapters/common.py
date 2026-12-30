@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from urllib.parse import urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -30,6 +31,16 @@ def detail_get(client, url: str, **kwargs):
 DETAIL_FAILURE_LIMIT = 5
 
 
+def overview_instead(page, url: str) -> bool:
+    """A closed vacancy often redirects to the list above it. That page's heading is not a vacancy title."""
+    try:
+        asked, got = urlsplit(url), urlsplit(str(page.url))
+    except RuntimeError:  # a response built without a request
+        return False
+    here, there = asked.path.rstrip("/"), got.path.rstrip("/")
+    return asked.netloc == got.netloc and here != there and f"{here}/".startswith(f"{there}/")
+
+
 def safe_detail_get(client, url: str, entry: dict):
     """One unreachable or robots-disallowed page skips that vacancy, not the whole source.
 
@@ -41,6 +52,9 @@ def safe_detail_get(client, url: str, entry: dict):
     """
     try:
         response = detail_get(client, url)
+    except httpx.InvalidURL:  # one malformed link on a site is that link's defect, not the source's
+        entry["details_skipped"] = entry.get("details_skipped", 0) + 1
+        return None
     except httpx.HTTPError as exc:
         entry["details_skipped"] = entry.get("details_skipped", 0) + 1
         # A site that asks not to be crawled is an answer, not a failing source;

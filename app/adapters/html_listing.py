@@ -15,6 +15,7 @@ from .common import (
     best_description,
     finish_scan,
     make_job,
+    overview_instead,
     page_text,
     safe_detail_get,
     strip_html,
@@ -49,6 +50,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
                 if href.startswith("http")
                 else base + ("" if href.startswith("/") else "/") + href
             )
+            if "&amp;" in absolute and not store.known_job_urls([absolute]):
+                absolute = absolute.replace("&amp;", "&")  # as written in HTML; a known vacancy keeps its address
             if absolute not in links:
                 links.append(absolute)
         # Only a page without vacancies after pages with them is the end. A page of repeats
@@ -76,6 +79,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
                 company = ""  # The board named itself instead of the employer.
             location, _lat, _lon = jsonld_location(data, legacy=legacy)
             description = best_description(strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy)
+        elif overview_instead(page, link):
+            continue
         else:
             soup = BeautifulSoup(page.text, "html.parser")
             heading = soup.find("h1")

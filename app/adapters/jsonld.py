@@ -18,6 +18,7 @@ from .common import (
     best_description,
     finish_scan,
     make_job,
+    overview_instead,
     page_text,
     safe_detail_get,
     strip_html,
@@ -39,13 +40,14 @@ def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[d
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields)
+            # strict=False: a raw line break inside a description is common and harmless.
+            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields, strict=False)
         except ValueError:
             if legacy:
                 continue
             # Some sites entity-encode even JSON field delimiters.
             try:
-                node = json.loads(unescape(block))
+                node = json.loads(unescape(block), strict=False)
             except ValueError:
                 continue
         stack = [node]
@@ -223,7 +225,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
                 ),
                 "posted_at": str(data.get("datePosted") or ""),
             }
-        elif source.get("html_fallback"):  # boards that render vacancies without structured data
+        elif source.get("html_fallback") and not overview_instead(page, url):  # boards without structured data
             posting, lat, lon = html_posting(page.text, source, legacy=legacy), None, None
         else:
             continue
