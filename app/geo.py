@@ -214,7 +214,8 @@ def _place_text(text: str, spellings: bool = False) -> str:
         text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
         # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
         rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
-        text = rest if rest not in (text, "heel") and _find_place(rest, True) else text
+        whole = re.search(r"(?:^|\s)heel$", rest)  # "heel Zeeland" is the province, and Heel is a village too
+        text = rest if rest != text and not whole and _find_place(rest, True) else text
     return text
 
 

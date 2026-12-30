@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime
+from contextlib import suppress
+from datetime import date, datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
 from zoneinfo import ZoneInfo
@@ -251,13 +252,18 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 
 def _closed(valid_through) -> bool:
-    """The posting's own end date has passed. The day is the one in the Netherlands (midnight there is often
-    written as 23:00 UTC the day before), it counts through its end, and a placeholder such as 0001-01-01 or 9999-12-31 is none."""
-    end = store.parse_job_date(str(valid_through or ""))
+    """The posting's own end date has passed: both the day as written and that day in the Netherlands
+    (midnight there is often written as 23:00 UTC the day before). It counts through its end, and a
+    placeholder such as 0001-01-01 or 9999-12-31 is no end date. In doubt a posting is open."""
+    text = valid_through.strip() if isinstance(valid_through, str) else ""
+    end = store.parse_job_date(text)
     if not end or not 2000 <= end.year < 9999:  # 9999 is "never": moving it to another zone would overflow
         return False
     local = ZoneInfo("Europe/Amsterdam")
-    return end.astimezone(local).date() < datetime.now(local).date()
+    days = [end.astimezone(local).date()]
+    with suppress(ValueError):  # not written year first: the Dutch day alone decides
+        days.append(date.fromisoformat(text[:10]))
+    return max(days) < datetime.now(local).date()
 
 
 scan = _scan_sitemap_jsonld
