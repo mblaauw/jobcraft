@@ -316,3 +316,27 @@ def test_a_check_that_fails_keeps_the_finished_text_as_unchecked():
     manager = _manager([LETTER, "geen json", "nog steeds niet", "weer niet"])
     content, review = document_pipeline.write_reviewed(manager, job, "motivatie", {})
     assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] is None and "warnings" in review
+
+
+def test_a_spent_budget_or_a_failed_rewrite_keeps_the_text_that_was_paid_for(monkeypatch):
+    from app.ai_budget import BudgetExceeded
+
+    profile.write_profile(PROFILE, "test")
+    job = dict(store.get_job(add_job()))
+    real = application_plan.call_json
+
+    def no_room_for_the_check(mgr, prompt, **how):
+        if how.get("agent") == "doc_critic":
+            raise BudgetExceeded("daglimiet")  # the other of two documents took the last room
+        return real(mgr, prompt, **how)
+
+    monkeypatch.setattr(application_plan, "call_json", no_room_for_the_check)
+    content, review = document_pipeline.write_reviewed(_manager([LETTER]), job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] is None
+
+    # The check asked for a rewrite and the rewrite fails: the first text and its review stay.
+    monkeypatch.setattr(application_plan, "call_json", real)
+    poor = {**GOOD, "score": 10, "fixes": ["Maak de opening concreter."]}
+    content, review = document_pipeline.write_reviewed(
+        _manager([LETTER, poor, "geen json", "nog steeds niet", "weer niet"]), job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] == 10

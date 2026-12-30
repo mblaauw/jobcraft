@@ -26,7 +26,7 @@ from . import (
     store,
     tenancy,
 )
-from .ai_budget import budget_reached
+from .ai_budget import BudgetExceeded, budget_reached
 from .document_content import (
     STYLE_RULE,
     CriticReview,
@@ -128,16 +128,19 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
     hard = _hard_problems(kind, content, source, employer, final=False)
     if budget_reached():
         return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
-    def critique() -> dict | None:
-        """None when the check itself failed: the finished text is kept and shown as not checked."""
-        emit("review")
+    def paid(step: str, prompt: str, **how) -> dict | None:
+        """None when this step failed: the text that is already written and paid for is kept."""
         try:
-            return call(mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref)
+            return call(mgr, prompt, ref=ref, **how)
         except application_plan.Outdated:
             raise
-        except (ValueError, LLMError):
-            log.warning("document check failed for job %s; the text is kept unchecked", job["id"])
+        except (ValueError, LLMError, BudgetExceeded):  # the budget can run out between the look and the call
+            log.warning("document %s failed for job %s; the finished text is kept", step, job["id"])
             return None
+
+    def critique() -> dict | None:
+        emit("review")
+        return paid("check", _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview)
 
     review = critique()
     if review is None:
@@ -145,11 +148,9 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
     if (hard or review["unsupported"] or review["score"] < ACCEPT_SCORE) and not budget_reached():
         emit("revise")
         notes = "\n".join(f"- {item}" for item in [*hard, *review["unsupported"], *review["fixes"]])
-        better = call(
-            mgr, _write_prompt(kind, job, plan, notes, content), agent=agent, model=model, ref=ref
-        )
-        better_hard = _hard_problems(kind, better, source, employer, final=False)
-        if len(better_hard) <= len(hard):
+        better = paid("rewrite", _write_prompt(kind, job, plan, notes, content), agent=agent, model=model)
+        better_hard = _hard_problems(kind, better, source, employer, final=False) if better else hard
+        if better and len(better_hard) <= len(hard):
             content, hard = better, better_hard
             review = {"score": None}  # the previous review applied to a different draft
             if not budget_reached():
