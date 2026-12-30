@@ -35,7 +35,7 @@ from . import (
 )
 from .ai_budget import budget_reached as _budget_reached
 from .ai_budget import record_result
-from .config import env
+from .config import env, number
 from .llm_client import LLMAuthError, LLMRateLimited
 from .runtime import get_manager
 
@@ -115,7 +115,7 @@ def _run_match() -> tasks.Failed | None:
     try:
         summary: dict = {}
         status = "done"
-        for _ in range(max(1, int(env("MATCH_AUTO_ROUNDS")))):
+        for _ in range(max(1, number("MATCH_AUTO_ROUNDS"))):
             if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
                 if not summary:

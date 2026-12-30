@@ -9,7 +9,7 @@ from itertools import islice
 
 from . import profile, ranking, store, systemone, tasks, tenancy
 from .ai_budget import BudgetExceeded, budget_reached
-from .config import env
+from .config import number
 from .scoring import eligibility
 
 SYSTEMONE_PARALLEL = 6
@@ -54,9 +54,9 @@ def run(
     """
     excerpt = profile.read_public_excerpt(4000)
     questions = systemone.questions_for(preferences)
-    batch = int(env("SYSTEMONE_BATCH"))
+    batch = number("SYSTEMONE_BATCH")
     calls_left = max(0, min(batch, calls_remaining()))
-    fit_top = int(env("SYSTEMONE_FIT_TOP"))
+    fit_top = number("SYSTEMONE_FIT_TOP")
     top_waiting = False
 
     ranking.rerank_all(preferences, feedback_data, digest_base, route=False)

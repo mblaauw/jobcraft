@@ -6,7 +6,7 @@ import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from ..config import env
+from ..config import number
 from .connection import connect, now
 
 # Process-local key. Count distinct failed attempts without keeping names or
@@ -36,7 +36,7 @@ DEFAULT_RETENTION_DAYS = 90
 
 def retention_days() -> int:
     try:
-        return max(1, int(env("AUTH_LOG_DAYS")))
+        return max(1, number("AUTH_LOG_DAYS"))
     except ValueError:
         return DEFAULT_RETENTION_DAYS
 

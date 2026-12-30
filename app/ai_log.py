@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import activity, config, tenancy, workspace_paths
-from .config import env
+from .config import env, number
 
 log = logging.getLogger("jobcraft.llm")
 
@@ -26,7 +26,7 @@ _OWNER = re.compile(r"[\w-]{1,80}")
 
 def _retention_days() -> int:
     try:
-        return max(1, int(env("AI_LOG_DAYS")))
+        return max(1, number("AI_LOG_DAYS"))
     except ValueError:
         return 30
 

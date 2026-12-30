@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 
 from .. import config
-from ..config import env
+from ..config import number
 from ..scoring import eligibility, wishes
 
 
@@ -21,7 +21,7 @@ def now() -> str:
 
 def stale_cutoff() -> str:
     try:
-        days = int(env("JOB_STALE_DAYS"))
+        days = number("JOB_STALE_DAYS")
     except ValueError:
         days = 21
     return (datetime.now(UTC) - timedelta(days=days)).isoformat()

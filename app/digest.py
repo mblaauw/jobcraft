@@ -8,7 +8,7 @@ from email.message import EmailMessage
 from html import escape
 
 from . import ranking, store, tenancy
-from .config import env
+from .config import env, number
 from .util import now_local
 
 
@@ -61,7 +61,7 @@ def compose(jobs: list[dict], to_address: str) -> EmailMessage:
 
 
 def deliver(message: EmailMessage) -> None:
-    host, port = env("SMTP_HOST"), int(env("SMTP_PORT"))
+    host, port = env("SMTP_HOST"), number("SMTP_PORT")
     accepted = False
     try:
         with smtplib.SMTP(host, port, timeout=30) as smtp:

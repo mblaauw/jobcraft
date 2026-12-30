@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -88,3 +89,13 @@ def test_shutdown_waits_for_the_scheduler_before_releasing_its_thread(monkeypatc
     assert scheduler._THREAD is None
     scheduler.stop()  # repeated cleanup must not join the previous thread again
     assert joined == [None]
+
+
+def test_unreadable_scan_times_are_reported_at_start(monkeypatch, caplog):
+    monkeypatch.setattr(scheduler, "schedule_enabled", lambda: True)
+    monkeypatch.setattr(scheduler, "schedule_times", lambda: "7.30")
+    monkeypatch.setattr(scheduler, "_THREAD", None)
+    monkeypatch.setattr(scheduler.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
+    with caplog.at_level("WARNING"):
+        scheduler.start()
+    assert "no valid time" in caplog.text

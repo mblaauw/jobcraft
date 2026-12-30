@@ -142,6 +142,8 @@ def start() -> None:
     if _THREAD and _THREAD.is_alive():
         return
     _STOP.clear()
+    if schedule_enabled() and not slots(schedule_times()):
+        log.warning("The scan times hold no valid time (use HH:MM, for example 07:30): nothing is scheduled.")
 
     def loop():
         while not _STOP.wait(60):
