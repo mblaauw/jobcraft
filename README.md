@@ -271,7 +271,7 @@ unchanged refresh, peak child RSS and median vote POST time. The benchmark
 then runs the queued worker pass separately and reports its duration, route
 count and a digest of the final scores for cross-revision comparisons.
 The CLI will fail if the requested model or embeddings are unavailable.
-See [the implementation plan](plan.md) for before-and-after measurements and tests.
+See [the delivery history](plan.md) for before-and-after measurements and tests.
 
 ### Evaluating usefulness
 
@@ -336,9 +336,11 @@ Docker image as converter.
 ## Docker
 
 ```sh
-cp .env.example .env.local   # fill provider keys and the first account
+cp -n .env.example .env.local   # -n: keep a settings file you already filled in
 docker compose up --build
 ```
+
+Fill the provider keys and the first account in `.env.local` before the first start.
 
 The app listens on `127.0.0.1:18080` and keeps data in `./data`, seed material in
 `./seed`. The container includes LibreOffice; LLM calls use the configured API endpoint.
@@ -411,7 +413,7 @@ APP_DATA_DIR="$demo/data" APP_RUNTIME_DIR="$demo/run" APP_SEED_DIR="$demo/seed" 
   LLM_MAX_CALL_USD=0 LLM_MAX_CALL_TOKENS=32768 APP_SKIP_LLM=0 \
   SYSTEMONE_URL=http://127.0.0.1:8099/v1/decisions RUNWARE_API_KEY=stub \
   SYSTEMONE_API_KEY=stub SYSTEMONE_MAX_CALL_USD=0 SMTP_HOST="" \
-  uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
+  uv run uvicorn app.main:app --host 127.0.0.1 --port 8080 --no-access-log
 ```
 
 The stand-in covers the two AI endpoints. Employer research can still access
@@ -446,8 +448,8 @@ app/            FastAPI routes, auth/tenancy, matching, documents, storage
 prompts/        task prompts for profiles, matching, coaching, documents and insights
 .opencode/      project skills (document, vacancy, source and UI standards)
 seeds/          source catalogue template
-scripts/        deploy, key loading and matching-quality tools
-deploy/         optional reverse-proxy/compose examples
+scripts/        the check script, browser checks, benchmarks, the local AI stand-in and the server update script
+deploy/         backup, checks before an update, and the compose and proxy examples for a server
 tests/          isolated unit and route tests
 docs/           design and verification records
 ```
