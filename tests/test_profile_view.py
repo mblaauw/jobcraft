@@ -117,7 +117,9 @@ def test_every_background_task_has_a_name_an_administrator_can_read():
     from app import main, tasks  # noqa: F401  importing the app registers every handler
     from app.routers import pages
 
-    assert set(tasks._HANDLERS) <= set(pages.TASK_LABELS)
+    # Only the app's own: other tests register throwaway kinds in the same process.
+    own = {kind for kind, run in tasks._HANDLERS.items() if run.__module__.startswith("app.")}
+    assert own and own <= set(pages.TASK_LABELS)
 
 
 def test_profile_tabs_still_work_after_a_rejected_form(client):
