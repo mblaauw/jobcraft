@@ -39,12 +39,14 @@ def test_a_posting_past_its_own_end_date_does_not_come_in(monkeypatch):
 
 
 def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date(monkeypatch):
-    from datetime import UTC, datetime, timedelta
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
 
-    today = datetime.now(UTC).date()
-    assert jsonld._closed(f"{today - timedelta(days=1)}")
-    assert not jsonld._closed(f"{today}") and not jsonld._closed(f"{today}T00:00:00+01:00")  # its last day, in its own zone
-    assert jsonld._closed(f"{today - timedelta(days=1)}T23:59:00-08:00")
+    today = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    yesterday = today - timedelta(days=1)
+    assert jsonld._closed(f"{yesterday}") and jsonld._closed(f"{yesterday}T12:00:00Z")
+    assert not jsonld._closed(f"{today}") and not jsonld._closed(f"{today}T00:00:00+01:00")  # its last day
+    assert not jsonld._closed(f"{yesterday}T23:30:00.000Z")  # midnight in the Netherlands, written in UTC
     for nothing in ("0001-01-01T00:00:00", "1970-01-01", "", None, "binnenkort", 1767052800, ["2020-01-01"]):
         assert not jsonld._closed(nothing), nothing
 
@@ -64,4 +66,8 @@ def test_reading_a_stored_vacancy_again_changes_no_place_and_drops_a_date_in_the
     store.upsert_job({**job, "posted_at": "2999-01-01"})
     after = dict(store.get_job(job_id))
     assert (after["location"], after["hours"], after["content_hash"]) == (before["location"], before["hours"], before["content_hash"])
+    from app.adapters import ats
+
+    # Which offices of an employer are stored as the place is decided with the earlier reading too.
+    assert not ats.dutch_office("s-Gravenhage") and ats.dutch_office("Den Haag")
     assert after["posted_at"] is None

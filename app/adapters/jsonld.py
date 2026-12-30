@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import UTC, date, datetime
+from datetime import datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
@@ -250,14 +251,13 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 
 def _closed(valid_through) -> bool:
-    """The posting's own end date has passed. The day counts as written (midnight in Amsterdam is not the
-    day before), through its end, and a placeholder such as 0001-01-01 is no end date."""
-    text = str(valid_through or "").strip()
-    end = store.parse_job_date(text)
-    if not end:
+    """The posting's own end date has passed. The day is the one in the Netherlands (midnight there is often
+    written as 23:00 UTC the day before), it counts through its end, and a placeholder such as 0001-01-01 is none."""
+    end = store.parse_job_date(str(valid_through or ""))
+    if not end or end.year < 2000:
         return False
-    day = date.fromisoformat(text[:10]) if re.match(r"\d{4}-\d{2}-\d{2}", text) else end.date()
-    return day.year >= 2000 and day < datetime.now(UTC).date()
+    local = ZoneInfo("Europe/Amsterdam")
+    return end.astimezone(local).date() < datetime.now(local).date()
 
 
 scan = _scan_sitemap_jsonld
