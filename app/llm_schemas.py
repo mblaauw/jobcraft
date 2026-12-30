@@ -9,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 
 class Verdict(BaseModel):
-    score: int = Field(ge=0, le=100)
-    why: str
+    # Some models return a fractional score or omit the optional explanation.
+    score: float = Field(strict=True, allow_inf_nan=False, ge=0, le=100)
+    why: str = ""
     concerns: list[str] = Field(default_factory=list, max_length=8)
     questions_for_employer: list[str] = Field(default_factory=list, max_length=6)
 
