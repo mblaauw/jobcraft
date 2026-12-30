@@ -91,7 +91,8 @@ def fit_calibration(
         if not signals or signals.get("fit") is None:
             continue
         if digest is not None and verdict_is_fresh(job, digest):
-            pairs.append((float(signals["fit"]), float(job["match_score"])))
+            # The same number the result is applied to: the fit after its confidence is counted in.
+            pairs.append((effective_fit(signals), float(job["match_score"])))
     if len(pairs) < 20:
         return (1.0, 0.0)
     n = len(pairs)

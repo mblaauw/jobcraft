@@ -325,3 +325,18 @@ def test_quick_answer_recomputes_hard_filters_before_paid_routing(monkeypatch):
     assert ranking.route_of(updated, "d").code == "low_rank"
     ranking.rerank_all()
     assert updated["rank_score"] == store.get_job(job_id)["rank_score"] < 35
+
+
+def test_calibration_is_fitted_on_the_number_it_is_applied_to():
+    prefs = profile.read_preferences()
+    digest = "current"
+    sd = systemone.signals_digest(preferences=prefs)
+    for i in range(24):  # a doubtful quick answer: the fit counts for half
+        job = store.get_job(add_job(i))
+        store.update_job_signals(job["id"], 0, json.dumps({"fit": 2 * i, "confidence": 0.5}),
+                                 systemone.job_signals_key(job, sd), 0.5)
+        store.update_job_match(job["id"], i + 25, "test", job_match_digest(digest, job))
+    with job_walk.ranking_inputs() as (pairs, _labels, _rows):
+        calibration = ranking.fit_calibration(pairs, digest, sd)
+    # The deeper assessment said 35 for the vacancy whose quick fit was 20 at half confidence.
+    assert ranking.calibrated_fit({"fit": 20, "confidence": 0.5}, calibration) == 35
