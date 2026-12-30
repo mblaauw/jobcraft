@@ -416,15 +416,19 @@ APP_DATA_DIR="$demo/data" APP_RUNTIME_DIR="$demo/run" APP_SEED_DIR="$demo/seed" 
   uv run uvicorn app.main:app --host 127.0.0.1 --port 8080 --no-access-log
 ```
 
-The stand-in covers the two AI endpoints. Employer research can still access
+The demo starts without vacancies: add one with **Vacature toevoegen** and paste
+an invented text. The stand-in covers the two AI endpoints. Employer research can still access
 public sites. Leave the employer and vacancy URL blank for a synthetic pasted
 vacancy. The Studio can show the generated CV and letter. Open **Voorbereiden**
 on the vacancy page to see interview questions and the profile comparison.
 
 ## Tests
 
-`scripts/check.sh` runs Ruff, checks every `app/static/*.js` file with Node and
-runs pytest. To time list, filter, dashboard and source requests on a temporary
+`scripts/check.sh` runs Ruff, checks the syntax of every browser script, check
+script and shell script, and runs pytest. It calls the working tree dirty when
+anything is uncommitted, new files included. CI runs it on Python 3.13, the
+version in the container image; 3.12 is the oldest that works. A change to the
+image or its startup is checked with `scripts/container_smoke.sh`. To time list, filter, dashboard and source requests on a temporary
 25,000-row catalogue, use `uv run python scripts/bench_catalogue.py --check`.
 
 ```sh
