@@ -5,6 +5,7 @@
 {% block content %}
 {% if start == 'open' %}<section class="banner" aria-label="Snelle start">{{ ui.icon('clock') }}<span>Je snelle start is nog niet af. Je antwoorden zijn bewaard. <a href="/start">Ga verder waar je gebleven was</a></span></section>{% endif %}
 {% set name = first_name or ((request.state.user.display_name or request.state.user.username) if request.state is defined and request.state.user else '') %}
+{% if request.query_params.get('bewaard') %}<p class="banner ok" role="status">{{ ui.icon('circle-check') }}<span>Bewaard. Je vindt de vacature bij <a href="/sollicitaties">Sollicitaties</a>.</span></p>{% endif %}
 <div class="page-head greeting">
   <div>
     <h1>Hallo{% if name %} {{ name }}{% endif %}</h1>
@@ -89,7 +90,7 @@
             {% if job.check %}<p class="small muted">Let op · {{ job.check }}</p>{% endif %}
           </div>
           <div class="pick-actions">
-            <form method="post" action="/jobs/{{ job['id'] }}/status" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="next" value="/"><button class="button small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button></form>
+            <form method="post" action="/jobs/{{ job['id'] }}/status" data-pending-form>{% include '_csrf.html' %}<input type="hidden" name="next" value="/?bewaard=1"><button class="button small" type="submit" name="status" value="saved">{{ ui.icon('bookmark') }}Bewaar</button></form>
             <form method="post" action="/vandaag/oordeel/{{ job['id'] }}" data-pending-form>{% include '_csrf.html' %}<button class="button small quiet" type="submit" name="answer" value="nee" title="Vergelijkbare vacatures komen lager in je lijst">Minder passend</button></form>
           </div>
         </li>

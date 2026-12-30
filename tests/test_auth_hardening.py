@@ -152,6 +152,9 @@ def test_job_seeking_administrator_lands_on_today_and_other_admin_keeps_existing
     store.set_profile("Synthetic profile", owner=admin["id"])
     assert login(TestClient(main.app), "admin", password).headers["location"] == "/"
     assert '/account/contact' in browser.get("/account").text
+    # "Vandaag" in the navigation is a real page for them, and Account does not promise a personal source choice.
+    assert browser.get("/", follow_redirects=False).status_code == 200
+    assert "Beheer de vacaturesites" in browser.get("/account").text
 
 
 def test_authentication_and_activity_db_calls_leave_event_loop_but_keep_owner(env, monkeypatch):

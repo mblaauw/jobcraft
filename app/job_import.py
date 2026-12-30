@@ -52,6 +52,8 @@ def _check_public(url: str) -> None:
     parts = _web_address(url)
     try:
         infos = socket.getaddrinfo(parts.hostname, parts.port or 443, proto=socket.IPPROTO_TCP)
+    except UnicodeError:  # "www..bedrijf.nl": the name cannot be looked up at all
+        raise ImportBlocked("Dit is geen geldig webadres. Controleer de link of plak de vacaturetekst hieronder.") from None
     except OSError:
         raise ImportBlocked(CLOSED) from None
     for info in infos:
@@ -102,7 +104,7 @@ def fetch_page(url: str) -> dict:
             elif robots.status_code in (401, 403):
                 raise ImportBlocked(CLOSED)
             page = _get(client, url)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
             raise ImportBlocked(CLOSED) from None
     if page.status_code >= 400:
         raise ImportBlocked(CLOSED)

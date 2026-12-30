@@ -222,7 +222,7 @@ def document_save(request: Request, form: SubmittedForm, job_id: int, document_i
     else:
         content = {
             "paragraphs": [
-                part.strip() for part in str(form.get("text") or "").split("\n\n") if part.strip()
+                part.strip() for part in str(form.get("text") or "").replace("\r\n", "\n").split("\n\n") if part.strip()
             ]
         }
     try:

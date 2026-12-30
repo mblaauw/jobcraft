@@ -100,7 +100,7 @@ def _jobs_return_target(url: str) -> str:
         parts = urlsplit(url)
     except ValueError:
         return "/jobs"
-    valid_path = parts.path in ("/", "/jobs") or (  # "/": choices made on the overview
+    valid_path = parts.path in ("/", "/jobs", "/jobs/doorlopen") or (  # "/": choices made on the overview
         parts.path.startswith("/jobs/") and parts.path.removeprefix("/jobs/").isdigit()
     )
     return url if not parts.scheme and not parts.netloc and valid_path else "/jobs"

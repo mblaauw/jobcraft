@@ -12,8 +12,6 @@ import re
 from . import cv_text, profile, store
 from .workspace_paths import profile_file
 
-PHONE = re.compile(r"(?<![\w.])\+?\d[\d ()\-]{8,}\d(?![\w.])")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 NOTES = re.compile(
     r"\b(bron|toegevoegd|te bevestigen|waarschuwing|status|voorstel|aantekening)",
     re.IGNORECASE,
@@ -87,7 +85,7 @@ def warnings(markdown: str, previous: str | None = None) -> list[dict]:
     public = _public(sections)
     found: list[dict] = []
 
-    contact = [item["heading"] or "het begin" for item in public if PHONE.search(item["text"]) or EMAIL.search(item["text"])]
+    contact = [item["heading"] or "het begin" for item in public if cv_text.has_contact(item["text"])]
     if contact:
         found.append({
             "title": "Contactgegevens staan in je openbare profiel",

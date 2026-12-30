@@ -105,6 +105,26 @@ def test_the_profile_warns_about_contact_details_notes_and_lost_parts():
         "Bij je laatste wijziging zijn onderdelen weggevallen",
     ]
     assert profile_check.warnings(before, before) == []
+    # A period or a pay range is no phone number: warn only where the button would take something out.
+    periods = "## Werkervaring\n2014 - 2019 Roostermaker\nSalaris 2800 - 3400\n01-2014 - 03-2019 Planner\n"
+    assert profile_check.warnings(periods, periods) == [] and profile_check.contact_apart(periods)[0] == periods
+    for contact in ("06.12.34.56.78", "linkedin.com/in/voorbeeld", "naam@voorbeeld.test"):
+        text = f"## Werkervaring\nBereikbaar via {contact}\n"
+        assert profile_check.warnings(text, text) and profile_check.contact_apart(text)[0] != text
+
+
+def test_every_background_task_has_a_name_an_administrator_can_read():
+    from app import main, tasks  # noqa: F401  importing the app registers every handler
+    from app.routers import pages
+
+    assert set(tasks._HANDLERS) <= set(pages.TASK_LABELS)
+
+
+def test_profile_tabs_still_work_after_a_rejected_form(client):
+    page = client.post("/profile/save", data={"content": "te kort"})
+    assert 'href="/profile?tab=cv"' in page.text and 'href="?tab=' not in page.text
+    moved = client.post("/profile/contact-apart", follow_redirects=False)
+    assert moved.headers["location"] == "/profile?tab=cv&saved=contact#overzicht"  # the tab that shows the message
 
 
 def test_notes_move_out_of_the_profile_and_lost_parts_come_back():

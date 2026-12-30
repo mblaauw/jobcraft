@@ -31,7 +31,7 @@
     <form method="get" class="log-filters" data-autosubmit>
       <div class="field"><label for="f-account">Account</label><select id="f-account" name="account"><option value="">Alle</option>{% for id, name in names.items() %}<option value="{{ id }}"{% if filter_account == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
       <div class="field"><label for="f-soort">Gebeurtenis</label><select id="f-soort" name="soort"><option value="">Alle</option>{% for key, label in labels.items() %}<option value="{{ key }}"{% if filter_kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="f-periode">Periode</label><select id="f-periode" name="periode">{% for key in periods %}<option value="{{ key }}"{% if filter_period == key %} selected{% endif %}>{{ {'dag': 'Vandaag', 'week': 'Deze week', 'maand': 'Deze maand'}[key] }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="f-periode">Periode</label><select id="f-periode" name="periode">{% for key in periods %}<option value="{{ key }}"{% if filter_period == key %} selected{% endif %}>{{ {'dag': 'Laatste 24 uur', 'week': 'Laatste 7 dagen', 'maand': 'Laatste 31 dagen'}[key] }}</option>{% endfor %}</select></div>
       <noscript><button class="button small" type="submit">Filter</button></noscript>
     </form>
     {% if cut_off %}<p class="banner warn" role="status">{{ ui.icon('triangle-alert') }}<span>Alleen de nieuwste {{ events | length }} regels staan hier. Kies een kortere periode, een account of een gebeurtenis om de rest te zien.</span></p>{% endif %}

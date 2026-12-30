@@ -240,8 +240,9 @@ def test_one_by_one_shows_the_best_and_voting_moves_on(client):
     add_job("Tweede", rank=50)
     html = soup(client.get("/jobs/doorlopen"))
     assert "Beste" in html.select_one(".swipe-card h2").get_text()
-    client.post(f"/jobs/{best}/vote", data={"vote": "up", "next": "/jobs/doorlopen?overslaan=0"})
-    assert "Tweede" in soup(client.get("/jobs/doorlopen")).select_one(".swipe-card h2").get_text()
+    voted = client.post(f"/jobs/{best}/vote", data={"vote": "up", "next": "/jobs/doorlopen?overslaan=0"}, follow_redirects=False)
+    assert voted.headers["location"] == "/jobs/doorlopen?overslaan=0"  # stay in the flow, not back to the list
+    assert "Tweede" in soup(client.get(voted.headers["location"])).select_one(".swipe-card h2").get_text()
     assert "Je bent bij" in soup(client.get("/jobs/doorlopen?overslaan=5")).get_text()
 
 
@@ -301,6 +302,19 @@ def test_import_rechecks_every_redirect_hop(monkeypatch):
     ):
         job_import._get(fake, "https://public.test/job")
     assert visited == ["https://public.test/job"]
+
+
+@pytest.mark.parametrize("url", ["https://www..bedrijf.test/vacature", "https://" + "a" * 70 + ".test/x"])
+def test_a_mistyped_link_is_refused_in_words_not_with_an_error_page(client, url):
+    response = client.post("/jobs/toevoegen", data={"url": url})
+    assert response.status_code < 500 and "plak de vacaturetekst" in response.text.lower()
+
+
+def test_saving_from_vandaag_says_where_the_vacancy_went(client):
+    job_id = add_job("Bewaar mij", rank=90)
+    saved = client.post(f"/jobs/{job_id}/status", data={"status": "saved", "next": "/?bewaard=1"}, follow_redirects=False)
+    assert saved.headers["location"] == "/?bewaard=1"
+    assert "Bewaard. Je vindt de vacature bij" in client.get(saved.headers["location"]).text
 
 
 def test_closed_site_asks_for_pasted_text(client, monkeypatch):
@@ -528,6 +542,10 @@ def test_editing_makes_a_new_version_and_keeps_the_old(client, monkeypatch):
     newest = next(item for item in store.list_documents(job_id) if item["version"] == 2)
     text = "\n".join(p.text for p in Document(config.DATA_DIR / newest["docx_path"]).paragraphs)
     assert "Nieuwe tekst." in text
+    # A browser sends line ends as CRLF: the blank line between paragraphs must still split them.
+    client.post(edit_url, data={"text": "Een.\r\n\r\nTwee."}, follow_redirects=False)
+    newest = max(store.list_documents(job_id), key=lambda item: item["version"])
+    assert json.loads(newest["meta_json"])["content"]["paragraphs"] == ["Een.", "Twee."]
 
 
 def test_edit_problems_are_plain_dutch(client, monkeypatch):

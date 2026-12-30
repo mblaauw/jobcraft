@@ -341,7 +341,7 @@ def profile_contact_apart():
     if updated != current:
         profile.write_profile(updated, note="contactgegevens naar Jouw gegevens")
         _assess_soon()
-    return RedirectResponse(url="/profile?saved=contact#overzicht", status_code=303)
+    return RedirectResponse(url="/profile?tab=cv&saved=contact#overzicht", status_code=303)
 
 
 @router.post("/profile/onderdelen-terug")

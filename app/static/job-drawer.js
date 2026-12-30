@@ -320,6 +320,15 @@
     const rect = dialog.getBoundingClientRect();
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) requestClose();
   });
+  dialog.addEventListener("click", (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    const target = link && document.getElementById(link.getAttribute("href").slice(1));
+    if (!target || !dialog.contains(target)) return;
+    event.preventDefault(); // a jump to a fragment is a history step, and that closes the panel
+    target.scrollIntoView({ block: "start" });
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  });
   window.addEventListener("popstate", (event) => {
     closing = false;
     const state = event.state && event.state.jobcraftDrawer;
