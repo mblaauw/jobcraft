@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v8"  # v8: "Heel Nederland" is the country, not the villages Heel or Nederland
+TRAVEL_VERSION = "travel-times-v9"  # v9: 0,0 is no workplace; "Goes, Zeeland" is in Zeeland
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -208,6 +208,8 @@ _COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nede
 def _place_text(text: str) -> str:
     # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
     text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
+    text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
+    text = re.sub(r"(?<=\w),\s*zeeland$", "", text)  # "Goes, Zeeland": the province, not the Brabant village
     # The country is no place to travel to (Nederland and Heel are also villages).
     return _COUNTRY.sub(" ", text).strip(" ,")
 
