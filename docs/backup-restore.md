@@ -75,6 +75,19 @@ For a live restore, stop writers first and retain the current folder.
     mkdir -m 700 data && tar -xzf ../jobcraft-backups/<file>.tgz -C data || exit 1
     docker compose -f compose.yaml -f deploy/compose.vps.yml up -d
 
+Run these lines one at a time. If a line fails, stop there: the `|| exit 1` closes the
+shell so the next line cannot run on a half-moved folder.
+
+A `jobcraft-full-<stamp>.tgz` archive from an update with `FULL_COPY=1` is a plain copy of
+the whole `data` folder, so it already contains the folder name. It has no manifest, so
+`--verify` does not apply to it: list it with `tar -tzf` instead. Restore it without
+making `data` first and without `-C data`:
+
+    tar -xzf ../jobcraft-backups/jobcraft-full-<stamp>.tgz || exit 1
+
+With `-C data` the database would land in `data/data/` and the app would start empty.
+Either kind of restore brings back accounts that were removed after the archive was made.
+
 Always pass both `-f` files so the app stays on the proxy network. The app rebuilds
 the meaning index and caches. To recover individual files, extract the member's
 `users/<id>` or the original account's `jobs/`, `templates/` and `profile/` to a
