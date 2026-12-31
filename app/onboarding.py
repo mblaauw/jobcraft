@@ -41,8 +41,8 @@ def hours_from_text(text: str) -> str:
         return ""
     low, high = sorted((int(found.group(1)), int(found.group(2))))
     # The bucket that holds the most of the stated range.
-    overlap = {key: min(high, top) - max(low, bottom) for key, (bottom, top) in HOURS.items() if bottom is not None}
-    best = max(overlap, key=overlap.get)
+    overlap = {key: min(high, top) - max(low, bottom) for key, (bottom, top) in HOURS.items() if bottom is not None and top is not None}
+    best = max(overlap, key=overlap.__getitem__)
     return best if overlap[best] > 0 else ""
 
 
@@ -136,7 +136,7 @@ def hours_choice(preferences: dict) -> str:
 
 
 def minutes_from(raw: object) -> int:
-    return int(raw) if re.fullmatch(r"[0-9]{1,3}", str(raw)) else 0
+    return int(str(raw)) if re.fullmatch(r"[0-9]{1,3}", str(raw)) else 0
 
 
 TRAVEL_MODES = tuple((value, label) for value, label, _ in reach.MODES)
@@ -293,13 +293,14 @@ def save_roles(roles: list[str], changed: bool, note: str) -> None:
     """Keep the public profile in sync when the last selected role is removed."""
     text = ", ".join(roles) or "Staat nog open."
     sections = profile.split_sections(profile.read_profile())
-    found = [part for part in sections if not part["private"] and part["heading"].casefold() == ROLES_HEADING.casefold()]
+    found = [part for part in sections if not part["private"] and not part["conversation"]
+             and part["heading"].casefold() == ROLES_HEADING.casefold()]
     if not found:
         if roles or changed or not profile.profile_exists():
             profile.merge_sections({ROLES_HEADING: text}, note=note)
         return
     # Replace the public choices once. Keep private subsections from every copy.
-    hidden = [profile.partition_body(part["text"])[1] for part in found]
+    hidden = [profile.partition_body(part["text"], skip=(profile.ANSWERS_HEADING.casefold(),))[1] for part in found]
     body = "\n\n".join([text, *filter(None, hidden)])
     if len(found) == 1 and found[0]["text"] == body:
         return

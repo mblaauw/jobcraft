@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 from model2vec import StaticModel
+from model2vec.types import StaticModelConfig
 from safetensors import safe_open
 from tokenizers import Tokenizer
 
@@ -22,7 +24,7 @@ class _MappedModel(StaticModel):
     Keep the library's encode, truncation, averaging and normalization code.
     """
 
-    def __init__(self, root: Path, embedding: np.ndarray, config: dict):
+    def __init__(self, root: Path, embedding: np.ndarray, config: StaticModelConfig):
         path = root / "tokenizer.json"
         # Unigram's Rust API doesn't expose unk_id. Read it before allocating
         # the tokenizer so both representations don't have to be live together.
@@ -35,7 +37,15 @@ class _MappedModel(StaticModel):
         if hasattr(tokenizer.model, "unk_token"):
             token = tokenizer.model.unk_token
             unknown = tokenizer.token_to_id(token) if token is not None else None
-        lengths = np.fromiter((len(tokenizer.id_to_token(i)) for i in range(size)), np.int32, size)
+
+        def token_lengths() -> Iterator[int]:
+            for i in range(size):
+                text = tokenizer.id_to_token(i)
+                if text is None:
+                    raise ValueError("Embedding vocabulary must have contiguous token IDs")
+                yield len(text)
+
+        lengths = np.fromiter(token_lengths(), np.int32, size)
         self.median_token_length = int(np.median(lengths))
         self.unk_token_id = unknown
         self.embedding = embedding

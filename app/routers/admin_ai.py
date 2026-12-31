@@ -125,12 +125,14 @@ def test_model(role: str = Form("")):
     model = model_routes.model_for(role)
     started = time.monotonic()
     try:
-        manager._logged_complete(
+        response = manager._logged_complete(
             role,
             [{"role": "user", "content": "Antwoord met alleen het woord OK."}],
             model=model,
             ref="admin-test",
         )
+        if response.text.strip().casefold() != "ok":
+            raise LLMError("Modeltest gaf geen bevestiging.")
     except (LLMError, AttributeError, ai_budget.BudgetExceeded):
         return RedirectResponse(
             url="/admin/ai?" + urlencode({"fout": f"{model} werkt niet. Controleer de modelkeuze en je AI-limiet."}),
@@ -154,6 +156,6 @@ def ai_call(request: Request, owner: str, day: str, offset: int):
             "own": owner == tenancy.user_id(),
             "day": day,
             "account": _account_names().get(owner, owner),
-            "label": {role: label for role, label, _about in model_routes.ROLES}.get(call.get("agent"), call.get("agent")),
+            "label": {role: label for role, label, _about in model_routes.ROLES}.get(call.get("agent") or "", call.get("agent")),
         },
     )

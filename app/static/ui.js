@@ -111,7 +111,7 @@
     const form = event.target;
     const area = form.closest("[data-guard-typed]");
     if (!area) return;
-    const typed = (other) => [...other.elements].some((field) => {
+    const typed = (other) => other.hasAttribute("data-unsaved") || [...other.elements].some((field) => {
       if (field.disabled || field.matches("button, [type=hidden], [type=submit]")) return false;
       if (field.matches("input[type=checkbox], input[type=radio]")) return field.checked !== field.defaultChecked;
       if (field.matches("select")) {
@@ -292,7 +292,7 @@
   // Old links into the profile point at parts that now live on another tab.
   if (document.querySelector("[data-profile-tabs]") && location.hash.length > 1 && !document.getElementById(location.hash.slice(1))) {
     const tab = { "#versies": "versies", "#positie": "positie", "#reisbereik": "zoek", "#voorkeuren": "zoek", "#overzicht": "cv" }[location.hash] || "notities";
-    if (new URLSearchParams(location.search).get("tab") !== tab) location.replace("?tab=" + tab + location.hash);
+    if (new URLSearchParams(location.search).get("tab") !== tab) location.replace(document.querySelector("[data-profile-tabs] a").pathname + "?tab=" + tab + location.hash);
   }
 
   // Text boxes that grow with what is in them, up to most of the screen.
@@ -356,7 +356,7 @@
               if (field.matches("[type=checkbox],[type=radio]")) return field.checked !== field.defaultChecked;
               return field.value !== field.defaultValue;
             });
-          if (editing || document.querySelector("form[aria-busy=true]")) {
+          if (editing || window.jobcraftStudioDirty?.() || document.querySelector("form[aria-busy=true]")) {
             waiting.removeAttribute("data-auto-refresh");
             waiting.setAttribute("role", "status");
             const message = document.createElement("p");
@@ -402,7 +402,7 @@
   window.jobcraftStartClocks = startClocks;
   startClocks();
 
-  // Theme toggle on Account: persist the choice in a cookie and reload.
+  // Apply the saved theme without discarding changes elsewhere on Account.
   const themeSelect = document.getElementById("theme-select");
   if (themeSelect) {
     themeSelect.addEventListener("change", () => {
@@ -412,7 +412,9 @@
       } else {
         document.cookie = "theme=" + encodeURIComponent(value) + "; path=/; max-age=31536000; SameSite=Lax";
       }
-      window.location.reload();
+      if (value === "system") delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = value;
+      for (const option of themeSelect.options) option.defaultSelected = option.value === value;
     });
   }
 
@@ -442,6 +444,26 @@
     };
     search.addEventListener("input", apply);
     if (troubleOnly) troubleOnly.addEventListener("change", apply);
+    // Carry a filter only across its own form redirect, never across sign-ins.
+    const key = "jobcraft-source-search";
+    const scope = sourceFilter.dataset.sourceFilter;
+    try {
+      const previous = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      if (previous && scope) {
+        const saved = JSON.parse(previous);
+        if (saved?.scope === scope) {
+          search.value = saved.text;
+          apply();
+        }
+      }
+    } catch (_error) { /* unavailable storage or a plain string from an old tab */ }
+    list.addEventListener("submit", () => {
+      if (!scope || !search.value) return;
+      try {
+        sessionStorage.setItem(key, JSON.stringify({ scope, text: search.value }));
+      } catch (_error) { /* the filter starts empty when storage is disabled */ }
+    });
   }
 
   // Menus that open in place (the phone's "Meer"): close on a tap elsewhere or on Escape.

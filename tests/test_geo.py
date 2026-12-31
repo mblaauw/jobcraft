@@ -383,6 +383,8 @@ def test_a_feed_without_a_place_is_not_in_the_sea_and_zeeland_is_a_province():
     for written in ("Goes, Zeeland", "Goes, Zeeland, Nederland", "Goes, Zeeland, NL", "Goes (Zeeland)", "Goes, Zeeland, Netherlands", "Goes/Zeeland",
                     "Goes, Zeeland (Netherlands)", "Goes (Zeeland, Netherlands)", "Goes, Zeeland."):
         assert geo.times(written, home_settings=home)["place"] == "Goes", written
+    # Repeated province suffixes from a broken feed must not recurse through the location parser.
+    assert geo.times("Goes" + ", Zeeland" * 600, home_settings=home)["place"]
     for village in ("Zeeland", "Kerkstraat 5, Zeeland", "Zeeland, NB", "Heel Zeeland", "Regio heel Zeeland"):  # nothing else to go by: the Brabant village
         assert geo.times(village, home_settings=home)["place"].startswith("Zeeland"), village
     assert geo.times("Zeeland", home_settings=home)["place"] == "Zeeland"  # the village itself still exists

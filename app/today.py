@@ -143,8 +143,9 @@ def last_visit() -> str | None:
     previous = store.meta_get(VISIT_KEY)
     store.meta_set(VISIT_KEY, now.isoformat())
     try:
-        same_sitting = bool(previous) and now - datetime.fromisoformat(previous) < SITTING
-    except ValueError:
+        same_sitting = previous is not None and now - datetime.fromisoformat(previous) < SITTING
+    except (TypeError, ValueError):
+        previous = None
         same_sitting = False
     if same_sitting:
         return store.meta_get(VISIT_MARK_KEY) or None
@@ -159,7 +160,7 @@ def new_matches(limit: int, since: str | None) -> tuple[list[dict], int]:
     so the page never walks every vacancy.
     """
     digest, signal_digest = matching.current_digest(), systemone.signals_digest()
-    with catalogue.selection() as selected:
+    with catalogue.selection(count_copies=False) as selected:
         rows, fresh = selected.new_matches(limit, since)
     picks = [ranking.for_display(job, digest, signal_digest) for job in rows]
     preferences = profile.read_preferences()

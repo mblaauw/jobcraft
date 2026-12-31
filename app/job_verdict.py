@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from . import feedback, matching, profile, ranking, runtime, store, systemone, tasks, tenancy
 from .ai_budget import budget_reached
+from .decision_batch import assessment_lock, current_for_dispatch
 from .scoring.route import Route
 
 log = logging.getLogger("jobcraft")
@@ -46,6 +47,8 @@ def _set_wanted(job_id: int, flag: bool) -> None:
 def route_for(job, digest: str | None = None) -> Route:
     """What this vacancy needs next for this person, the person's own wish included."""
     digest = digest or matching.current_digest()
+    if store.get_job(job["id"], for_matching=True) is None:
+        return Route("excluded", "unavailable", "vacature niet meer in je aanbod")
     return ranking.route_of(ranking.for_display(job, digest), digest, wanted=wanted(job["id"]))
 
 
@@ -107,6 +110,8 @@ def deeper(job) -> bool:
     """
     if _assessed(job) or not _can_ask():
         return False
+    if route_for(job).outcome == "excluded":
+        return False
     _set_wanted(job["id"], True)
     store.record_job_event(job["id"], "deeper", "asked")
     return _enqueue(job, retry=True)
@@ -151,6 +156,11 @@ def _task(task):
 def _assess(task):
     tenancy.require_owner(task)
     job_id = int(json.loads(task["payload_json"])["job_id"])
+    with assessment_lock(job_id):
+        return _assess_current(job_id)
+
+
+def _assess_current(job_id: int) -> dict:
     job = store.get_job(job_id)
     if job is None:
         return {}
@@ -168,13 +178,19 @@ def _assess(task):
         signals = matching.signal_one(dict(job), preferences, digest_base=digest)
         if signals is not None:
             ranking.after_signals(job_id, signals)
-            job = store.get_job(job_id)
-            decision = route_for(job, digest)
+        # Keep the exact row we checked. A scan can replace its contents
+        # between separate reads, even while we own the assessment lock.
+        job = current_for_dispatch(job, digest)
+        if job is None:
+            return {}
+        decision = route_for(job, digest)
     if decision.outcome in ("act", "excluded", "verdict"):
         return {"route": decision.outcome, "code": decision.code}
     if budget_reached():  # the limit may have been crossed since the page asked
         return {"route": "budget", "code": decision.code}
     score = matching.judge(runtime.get_manager(), job, preferences, profile_md, feedback.load(), digest)
+    if score is None:
+        return {}
     ranking.after_verdict(job_id, score)
     _set_wanted(job_id, False)
     return {"score": score, "route": "verdict", "code": decision.code}

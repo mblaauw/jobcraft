@@ -7,36 +7,74 @@ if [ -e .env.local ] || [ -e data ] || [ -e seed ]; then
   echo "error: .env.local, data/ of seed/ bestaat al; draai dit in een schone checkout" >&2
   exit 2
 fi
+# Use only a temporary Compose project, even in a checkout with the same
+# directory name as another installation. Docker assigns both loopback ports.
+work=$(mktemp -d "${TMPDIR:-/tmp}/jobcraft-smoke-XXXXXXXXXXXX")
+project=$(basename "$work" | tr '[:upper:]' '[:lower:]')
+export SMOKE_ROOT="$PWD" JOBCRAFT_PORT=0 SMOKE_IMAGE="$project:local"
+compose() {
+  docker compose -p "$project" --env-file "$work/.env.local" -f "$work/compose.yaml" -f "$work/smoke.yaml" "$@"
+}
+built=0
 cleanup() {
-  docker compose logs --tail=40 || true
-  docker logs --tail=20 jobcraft-smoke-proxy 2>/dev/null || true
-  docker rm -f jobcraft-smoke-proxy >/dev/null 2>&1 || true
-  docker compose down --volumes || true
-  docker network rm jobcraft-smoke-proxy >/dev/null 2>&1 || true
-  # Files in data/ now belong to the container's app user.
-  docker run --rm -v "$PWD:/work" --entrypoint rm jobcraft:local -rf /work/data /work/seed || true
-  rm -f .env.local
+  result=$?
+  if [ "$built" = 1 ]; then
+    if [ "$result" != 0 ]; then compose logs --tail=40 || true; fi
+    compose down --volumes || result=1
+    docker image rm "$SMOKE_IMAGE" || result=1
+  fi
+  rm -rf "$work"
+  exit "$result"
 }
 trap cleanup EXIT
-mkdir -p data seed
-cat > .env.local <<ENV
+cp compose.yaml "$work/compose.yaml"
+mkdir "$work/seed"
+{ echo 'server { listen 80;'; cat deploy/nginx.conf.example; echo '}'; } > "$work/default.conf"
+cat > "$work/smoke.yaml" <<'YAML'
+services:
+  app:
+    build:
+      context: ${SMOKE_ROOT}
+    image: ${SMOKE_IMAGE}
+    volumes:
+      - scratch:/data
+    networks:
+      default:
+        aliases: [jobcraft]
+  worker:
+    image: ${SMOKE_IMAGE}
+    volumes:
+      - scratch:/data
+  proxy:
+    image: nginx:1.27-alpine
+    depends_on: [app]
+    ports:
+      - "127.0.0.1:0:80"
+    volumes:
+      - ./default.conf:/etc/nginx/conf.d/default.conf:ro
+volumes:
+  scratch:
+YAML
+cat > "$work/.env.local" <<ENV
 APP_USER=owner
 APP_PASSWORD=container-smoke-only
 SYSTEMONE_ENABLED=0
 SCAN_TIMES=
 MATCH_AFTER_SCAN=0
 ENV
-docker compose build
-docker compose up -d
-run() { docker compose exec -T --user app worker uv run --no-dev python -c "$1"; }
+compose build
+built=1
+compose up -d
+web="http://$(compose port app 8080)"
+run() { compose exec -T --user app worker uv run --no-dev python -c "$1"; }
 for _ in $(seq 1 60); do
-  curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1 && break
+  curl -fsS "$web/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
-curl -fsS http://127.0.0.1:18080/healthz
-curl -fsS -o /dev/null http://127.0.0.1:18080/login
+curl -fsS "$web/healthz"
+curl -fsS -o /dev/null "$web/login"
 for service in app worker; do
-  uid=$(docker compose exec -T "$service" sh -c 'cat /proc/1/status' | awk '/^Uid:/ {print $2}')
+  uid=$(compose exec -T "$service" sh -c 'cat /proc/1/status' | awk '/^Uid:/ {print $2}')
   [ "$uid" = "1000" ] || { echo "error: $service draait als uid $uid" >&2; exit 1; }
 done
 for _ in $(seq 1 60); do
@@ -93,20 +131,13 @@ with tenancy.scope(dict(owner)):
 '
 
 # The example proxy config, in front of the running app, under /jobcraft/.
-network=jobcraft-smoke-proxy
-docker network create "$network" >/dev/null
-docker network connect --alias jobcraft "$network" "$(docker compose ps -q app)"
-proxy_dir=$(mktemp -d)
-{ echo 'server { listen 80;'; cat deploy/nginx.conf.example; echo '}'; } > "$proxy_dir/default.conf"
-docker run -d --name jobcraft-smoke-proxy --network "$network" -p 127.0.0.1:18081:80 \
-  -v "$proxy_dir/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine >/dev/null
-base=http://127.0.0.1:18081/jobcraft
+base="http://$(compose port proxy 80)/jobcraft"
 for _ in $(seq 1 30); do
   curl -fsS "$base/healthz" >/dev/null 2>&1 && break
   sleep 1
 done
 curl -fsS "$base/healthz"
-jar="$proxy_dir/cookies"
+jar="$work/cookies"
 page=$(curl -fsS -c "$jar" "$base/login")
 case "$page" in
   *'href="/jobcraft/static/app.css?v='*) ;;

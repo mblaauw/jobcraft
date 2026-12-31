@@ -19,7 +19,7 @@ metadata:
 
 ## Checklist
 
-1. Hiërarchie: één `h1` per pagina, `.sub` direct daaronder, secties als `.card`.
+1. Hiërarchie: één `h1` per pagina, `.lede` direct daaronder, secties als `.panel`.
 2. Consistentie: dezelfde actie ziet er hetzelfde uit (primaire knop, kleine knop, link).
 3. Contrast: tekst minstens WCAG AA (4.5:1); let extra op `.muted` op de lichte panelen.
 4. Focus: `:focus-visible` zichtbaar op knoppen, links, selects en checkboxes.

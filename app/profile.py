@@ -24,6 +24,7 @@ from .preference_models import (  # noqa: F401
 )
 from .profile_sections import (
     ANSWERS_HEADING,
+    is_conversation,
     is_hidden_heading,
     join_sections,
     partition_body,
@@ -38,30 +39,10 @@ from .workspace_paths import ensure_directory
 PROFILE_FILE = config.PROFILE_DIR / "profile.md"
 PREFERENCES_FILE = config.PROFILE_DIR / "preferences.json"
 ANSWER_LOG_FILE = config.PROFILE_DIR / "answer-log.md"
-INTERVIEW_PLAN_FILE = config.PROFILE_DIR / "interview-plan.md"
 HISTORY_DIR = config.PROFILE_DIR / "history"
 DRAFTS_DIR = config.PROFILE_DIR / "drafts"
 
 HIDDEN_HEADINGS = ("Open vragen", "Privé")
-CONSOLIDATION_COST_NOTE = "~$0.005–0.018 · 20–90 s"
-
-INTERVIEW_PLAN_DEFAULT = """# Interview plan
-
-Topic clusters to cover over time. The interviewer updates coverage by asking;
-this file is a human-readable map, not a script.
-
-- [ ] Dagelijkse werkzaamheden die energie geven
-- [ ] Werkzaamheden en omstandigheden die energie kosten
-- [ ] Uren, ritme en voorspelbaarheid
-- [ ] Binnen/buiten, lawaai, sociale intensiteit
-- [ ] Autonomie versus begeleiding
-- [ ] Fysieke belasting
-- [ ] Reistijd, fiets/OV, bedrijfsauto
-- [ ] Inkomen en zekerheid
-- [ ] Leren, groei en ontwikkelpad
-- [ ] Persoonlijke grenzen en afknappers
-- [ ] Betekenis, teamcultuur en leiderschap
-"""
 
 
 def ensure_dirs() -> None:
@@ -182,16 +163,19 @@ def merge_sections(updates: dict[str, str], note: str = "snelle start") -> None:
     for heading, text in updates.items():
         text = section_body(text)
         private = is_hidden_heading(heading)
-        existing = next((item for item in sections if item["heading"] == heading and item["private"] == private), None)
+        existing = next((item for item in sections if item["heading"] == heading and item["private"] == private
+                         and (not item["conversation"] or is_conversation(heading))), None)
         if existing:
             # Generated updates replace only the public portion of a mixed section.
-            hidden = "" if private else partition_body(existing["text"])[1]
+            hidden = "" if private else partition_body(existing["text"], skip=(ANSWERS_HEADING.casefold(),))[1]
+            if hidden and hidden in partition_body(text, skip=(ANSWERS_HEADING.casefold(),))[1]:
+                hidden = ""  # a CV read in again brings the same hidden text itself; never drop only a part
             existing["text"] = "\n\n".join(filter(None, (text, hidden)))
         else:
             at = len(sections)
             if not private:
                 # A trailing level-one private block also covers level-two headings.
-                while at and sections[at - 1].get("private"):
+                while at and (sections[at - 1].get("private") or sections[at - 1].get("conversation")):
                     at -= 1
             sections.insert(at, {"heading": heading, "text": text, "private": private})
     write_profile(join_sections(sections), note=note)
@@ -319,7 +303,7 @@ def save_draft(
         if local["private"] and not is_hidden_heading(local["heading"]):
             local = {"heading": "Privé", "text": f"### {local['heading']}\n{local['text']}"}
         elif not local["private"]:
-            _, private = partition_body(local["text"])
+            _, private = partition_body(local["text"], conversation=local["conversation"])
             if not private:
                 continue
             local = {"heading": "Privé", "text": private}
@@ -330,10 +314,7 @@ def save_draft(
             sections.append(local)
         elif local["text"] and local["text"] not in matching_section["text"]:
             matching_section["text"] += "\n\n" + local["text"]
-    profile_md = "\n\n".join(
-        (f"## {section['heading']}\n" if section["heading"] else "") + section["text"]
-        for section in sections
-    )
+    profile_md = join_sections(sections)
     payload = {
         **(meta or {}),
         "source": source,

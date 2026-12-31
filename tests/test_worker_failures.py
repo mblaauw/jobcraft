@@ -447,3 +447,23 @@ def test_repeated_worker_budget_failures_get_distinct_retry_keys(client, monkeyp
         assert status["error"] == workflows.AI_LIMIT
         keys.append(studio._retry_key(status))
     assert keys[0] != keys[1]
+
+
+def test_a_spent_budget_still_updates_the_order_for_free(monkeypatch):
+    ranked = []
+    monkeypatch.setattr(workflows, "_budget_reached", lambda: True)
+    monkeypatch.setattr(workflows.matching, "can_afford_system_one", lambda: False)
+    monkeypatch.setattr(workflows.ranking, "rerank_all", lambda *args, **kwargs: ranked.append(1))
+    monkeypatch.setattr(workflows.matching, "match_jobs", _broken)
+    assert workflows._run_match() is None
+    assert ranked == [1] and store.meta_get("match_status") == "budget"
+
+
+def test_background_rounds_leave_a_worker_free_for_what_someone_asked_for(client):
+    for owner in ("a", "b", "c"):
+        tasks.enqueue("match", owner=owner, dedupe_key=f"match:{owner}")
+    assert [tasks.claim_next(2)["kind"] for _ in range(2)] == ["match", "match"]
+    assert tasks.claim_next(2) is None  # the third round waits
+    tasks.enqueue("document", owner="d", dedupe_key="document:d")
+    assert tasks.claim_next(2)["kind"] == "document"
+    assert tasks.claim_next()["kind"] == "match"  # no limit asked: as before

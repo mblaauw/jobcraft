@@ -31,7 +31,7 @@ import httpx
 import yaml
 
 from . import ai_budget, ai_log, profile
-from .config import env
+from .config import env, number
 from .scoring.digests import vacancy_inputs
 from .scoring.route import read_thresholds
 
@@ -248,7 +248,7 @@ def decide(
             endpoint(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json=payload,
-            timeout=float(env("SYSTEMONE_TIMEOUT")),
+            timeout=number("SYSTEMONE_TIMEOUT", float),
         )
     except httpx.HTTPError as exc:
         raise SystemOneUnavailable(f"transport: {type(exc).__name__}") from exc
@@ -291,8 +291,13 @@ def _side_certainty(fit: dict, scale: int) -> float | None:
     """Probability on the likelier side of the middle, else single-answer confidence."""
     raw = fit.get("probabilities")
     if isinstance(raw, dict) and raw:
-        chances = [_number(raw.get(str(i), 0)) for i in range(scale + 1)]
-        if None not in chances and 0.999 <= sum(chances) <= 1.001:
+        chances = []
+        for i in range(scale + 1):
+            chance = _number(raw.get(str(i), 0))
+            if chance is None:
+                return _number(fit.get("confidence"))
+            chances.append(chance)
+        if 0.999 <= sum(chances) <= 1.001:
             low = sum(chance for i, chance in enumerate(chances) if i * 2 < scale)
             high = sum(chance for i, chance in enumerate(chances) if i * 2 > scale)
             return min(1.0, max(low, high))
@@ -312,8 +317,12 @@ def fit_grade(signals: dict | None) -> str:
 
 
 def signals_from_answers(answers: dict, questions: dict | None = None) -> dict:
-    fit = answers.get("fit") if isinstance(answers.get("fit"), dict) else {}
-    category = answers.get("category") if isinstance(answers.get("category"), dict) else {}
+    fit = answers.get("fit")
+    category = answers.get("category")
+    if not isinstance(fit, dict):
+        fit = {}
+    if not isinstance(category, dict):
+        category = {}
     confidences: list[float] = []
     scale = _fit_scale(questions)
     score = _number(fit.get("score"), scale)

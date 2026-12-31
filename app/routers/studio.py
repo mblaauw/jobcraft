@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import shutil
 import subprocess
 from urllib.parse import urlencode
@@ -33,15 +32,15 @@ from ..document_content import SAVE_PROBLEM, edited_content
 from ..submitted_form import SubmittedForm
 from ..web import ai_available, templates
 from ..workflows import AI_LIMIT, _doc_status, _document_lock, enqueue_document
+from ..workspace_edits import editing
 from ..workspace_paths import document_file
-
-log = logging.getLogger("jobcraft")
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
 KINDS = {"cv": "resume", "brief": "motivatie"}
 TAB_OF = {"resume": "cv", "motivatie": "brief"}
 PREVIEW_DPI = "110"
+PREVIEW_PAGES = 4
 
 
 def _job(job_id: int) -> dict:
@@ -94,15 +93,6 @@ def _retry_key(status: dict) -> str:
 
 def _enqueue(job_id: int, kind: str, form: FormData | None = None) -> str:
     """Empty on success, otherwise what to tell the person."""
-    # The page carries along the details typed above the button. Only when they were
-    # still missing (so the form stood open and was looked at) do complete ones count
-    # as checked; a first CV then does not come out without a name. Before the refusals
-    # below, so what was typed is not lost at the daily limit.
-    carried = {key: str(form.get(key) or "") for key in document_contact.FIELDS} if form else {}
-    if errors := document_contact.validation_errors(carried):
-        return next(iter(errors.values()))
-    if carried.get("name") and document_contact.missing(document_contact.for_document()) and not document_contact.missing(carried):
-        document_contact.save(carried)
     if not ai_available():
         return "De AI-dienst is nu niet beschikbaar. Gebruik de handmatige stappen."
     if budget_reached():
@@ -132,7 +122,7 @@ def studio(request: Request, job_id: int):
     return _studio_page(request, job_id)
 
 
-def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None = None):
+def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None = None, warning: str = ""):
     job = _job(job_id)
     plan, plan_key = application_plan.snapshot(job_id)
     background_work.mark_seen(job_id)
@@ -146,7 +136,10 @@ def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None
         rows = versions[KINDS[tab]]
         wanted = request.query_params.get("versie", "")
         current = next((item for item in rows if str(item["row"]["id"]) == wanted), rows[0] if rows else None)
-    contact = document_contact.load()
+    confirmed = document_contact.for_document()
+    contact_key = document_contact.key(confirmed)
+    contact_missing = document_contact.missing(confirmed)
+    contact = document_contact.load() if contact_missing else confirmed
     if invalid_contact:
         contact = {key: str(invalid_contact.get(key) or "") for key in document_contact.FIELDS}
         if plan and plan_key == invalid_contact.get("plan_key"):
@@ -175,14 +168,16 @@ def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None
             "status": status,
             "retry_key": _retry_key(status),
             "running": status.get("state") == "running",
-            "problem": "Controleer je contactgegevens." if invalid_contact else request.query_params.get("probleem", ""),
+            "problem": (warning or "Controleer je contactgegevens.") if invalid_contact else request.query_params.get("probleem", ""),
             "saved": request.query_params.get("opgeslagen", ""),
             "contact": contact,
             "sent": job["status"] in applications.SENT,
             "contact_errors": document_contact.validation_errors(contact) if invalid_contact else {},
-            "contact_missing": document_contact.missing(document_contact.for_document()),
+            "contact_key": contact_key,
+            "review_contact": bool(invalid_contact),
+            "contact_missing": contact_missing,
             "contact_from_cv": document_contact.from_cv_unconfirmed(contact),
-            "contact_stale": bool(current) and current["meta"].get("contact_key") != document_contact.key(document_contact.for_document()),
+            "contact_stale": current is not None and current["meta"].get("contact_key") != contact_key,
             "check_points": document_pipeline.check_points((current or {}).get("meta", {}).get("review") or {}),
             "has_profile": profile.profile_exists(),
             "ai_limited": ai_available() and budget_reached(),
@@ -193,6 +188,7 @@ def _studio_page(request: Request, job_id: int, invalid_contact: FormData | None
             "tones": document_pipeline.TONES,
             "old_story": current and not document_pipeline.can_rewrite(current["meta"]),
             "can_preview": bool(shutil.which("pdftoppm")),
+            "preview_pages": PREVIEW_PAGES,
         },
         status_code=422 if invalid_contact else 200,
     )
@@ -214,8 +210,8 @@ def write(request: Request, form: SubmittedForm, job_id: int):
     kind = str(form.get("wat") or "both")
     if kind not in ("both", "resume", "motivatie"):
         raise HTTPException(status_code=400, detail="unknown document kind")
-    if document_contact.validation_errors({key: str(form.get(key) or "") for key in document_contact.FIELDS}):
-        return _studio_page(request, job_id, form)
+    if warning := document_contact.check_submission(form):
+        return _studio_page(request, job_id, form, warning)
     problem = _enqueue(job_id, kind, form)
     # The wait shows on every tab; once done, the person lands on what was written.
     tab = "plan" if problem else ("brief" if kind == "motivatie" else "cv")
@@ -242,11 +238,15 @@ def save_contact(request: Request, form: SubmittedForm, job_id: int):
     values = {key: str(form.get(key) or "") for key in document_contact.FIELDS}
     if document_contact.validation_errors(values):
         return _studio_page(request, job_id, form)
-    if problem := application_plan.keep_draft(job_id, form):
-        return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
-    before = document_contact.for_document()
-    document_contact.save(values)
-    renewed = _renew(job) if document_contact.for_document() != before else 0
+    with editing():
+        before = document_contact.for_document()
+        if "contact_key" in form and form["contact_key"] != document_contact.key(before):
+            return _studio_page(request, job_id, form, document_contact.CONTACT_CHANGED)
+        if problem := application_plan.keep_draft(job_id, form):
+            return RedirectResponse(url=_here(job_id, "plan", probleem=problem), status_code=303)
+        document_contact.save(values)
+        changed = document_contact.for_document() != before
+    renewed = _renew(job) if changed else 0
     target = str(form.get("tab") or "")
     return RedirectResponse(
         url=_here(job_id, target if target in ("plan", "cv", "brief") else "", opgeslagen="gegevens-nieuw" if renewed else "gegevens"),
@@ -371,7 +371,7 @@ def work_status():
 def preview(job_id: int, document_id: int, page: int):
     """An image of the real PDF, so what you see is exactly what an employer gets."""
     row, _meta_data = _document(job_id, document_id)
-    if not row["pdf_path"] or not 1 <= page <= 4 or not shutil.which("pdftoppm"):
+    if not row["pdf_path"] or not 1 <= page <= PREVIEW_PAGES or not shutil.which("pdftoppm"):
         raise HTTPException(status_code=404, detail="no preview")
     pdf = document_file(row["pdf_path"], "pdf")
     if pdf is None:

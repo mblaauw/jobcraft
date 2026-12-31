@@ -31,8 +31,8 @@
 
 {% if new_password %}
 <section class="panel" aria-labelledby="one-time-password">
-  <h2 id="one-time-password">Eenmalig wachtwoord{% if created_username %} voor {{ created_username }}{% endif %}</h2>
-  <p class="small">Kopieer het nu en geef het persoonlijk door. Na het verlaten van deze pagina is het niet meer op te vragen.</p>
+  <h2 id="one-time-password">Startwachtwoord{% if created_username %} voor {{ created_username }}{% endif %}</h2>
+  <p class="small">Je ziet dit wachtwoord maar één keer. Kopieer het nu en geef het persoonlijk door. Het blijft geldig totdat de gebruiker het wijzigt of het wachtwoord wordt hersteld.</p>
   <div class="btn-row">
     <div class="one-time" id="one-time-value"><pre class="doc" tabindex="0">{{ new_password }}</pre></div>
     <button class="button" type="button" data-copy="#one-time-value" hidden>Kopiëren</button>
@@ -54,6 +54,7 @@
   <h2 id="invite-link-title">Uitnodiging {{ invite_ref }}</h2>
   <p class="small">Stuur deze link naar één persoon. Die kiest zelf een gebruikersnaam en wachtwoord. De link werkt één keer, 7 dagen lang, en is hierna niet meer op te vragen.</p>
   <div class="one-time" id="invite-value"><pre class="doc" tabindex="0">{{ invite_link }}</pre></div>
+  <button class="button" type="button" data-copy="#invite-value" hidden>Kopiëren</button>
 </section>
 {% endif %}
 
@@ -118,7 +119,7 @@
     <div class="field"><label for="new-username">Gebruikersnaam</label><input id="new-username" name="username" type="text" autocapitalize="none" spellcheck="false" required><span class="hint">3 tot 32 tekens: letters, cijfers, punt of streepje</span></div>
     <div class="field"><label for="new-display-name">Naam <span class="subtle">(optioneel)</span></label><input id="new-display-name" name="display_name" type="text"></div>
     <div class="field"><label for="new-role">Rol</label><select id="new-role" name="role"><option value="user">Gebruiker</option><option value="admin">Beheerder</option></select></div>
-    <div class="field"><label for="new-password">Wachtwoord <span class="subtle">(optioneel)</span></label><input id="new-password" name="password" type="text" autocomplete="new-password" minlength="10"><span class="hint">Leeg laten maakt een sterk wachtwoord aan</span></div>
+    <div class="field"><label for="new-password">Wachtwoord <span class="subtle">(optioneel)</span></label><input id="new-password" name="password" type="password" autocomplete="new-password" minlength="10"><span class="hint">Leeg laten maakt een sterk wachtwoord aan</span></div>
     <div class="span-2"><button class="button" type="submit">Account aanmaken</button></div>
   </form>
   <p class="small subtle">De nieuwe gebruiker kan het wachtwoord daarna zelf wijzigen bij Account.</p>

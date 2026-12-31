@@ -16,7 +16,7 @@
       <li>{% if s["last_scan_at"] %}opgehaald {{ ui.nl_date(s["last_scan_at"], time=True) }}{% else %}nog niet opgehaald{% endif %}</li>
       {% set h = health.get(s['id']) if health else none %}
       {% if admin and s['id'] in review_terms %}<li class="warn-text">Controleer de toestemming voor automatisch ophalen</li>{% endif %}
-      {% if admin and status == 'partial' %}<li>Deels opgehaald, oudere vacatures blijven zichtbaar</li>{% endif %}
+      {% if admin and status == 'partial' %}<li>Deels opgehaald. Ontbrekende vacatures blijven zichtbaar tenzij de bron bevestigt dat ze gesloten zijn.</li>{% endif %}
       {% if admin and status and not succeeded %}<li class="warn-text">{% if h and h.failures > 1 %}{{ h.failures }} rondes achter elkaar mislukt{% else %}laatste ronde mislukt{% endif %}</li>{% if h and h.reason %}<li class="subtle source-reason">{{ h.reason }}</li>{% endif %}{% endif %}
       {% if admin and h and succeeded and not h['items'] %}<li class="warn-text">laatste ronde niets gevonden</li>{% endif %}
       {% if admin and h and h.dropped %}<li class="warn-text">veel minder dan normaal</li>{% endif %}
@@ -27,13 +27,15 @@
     {% if not admin and s['enabled'] %}
     <form method="post" action="/sources/{{ s['id'] }}/preference">
       {% include '_csrf.html' %}
+      {% if personal %}<input type="hidden" name="scope" value="personal">{% endif %}
       <input type="hidden" name="enabled" value="{{ '0' if mine else '1' }}">
-      <button class="toggle-button" type="submit" aria-pressed="{{ 'true' if mine else 'false' }}" aria-label="{{ s['name'] }} voor mij {{ 'uitschakelen' if mine else 'inschakelen' }}"><span class="track" aria-hidden="true"></span>{{ 'Voor mij aan' if mine else 'Voor mij uit' }}</button>
+      <button class="toggle-button" type="submit" aria-pressed="{{ 'true' if mine else 'false' }}" aria-label="{{ 'Voor mij aan' if mine else 'Voor mij uit' }} · {{ s['name'] }}"><span class="track" aria-hidden="true"></span>{{ 'Voor mij aan' if mine else 'Voor mij uit' }}</button>
     </form>
     {% endif %}
     {% if admin %}
     <form method="post" action="/sources/{{ s['id'] }}/toggle">
       {% include '_csrf.html' %}
+      <input type="hidden" name="enabled" value="{{ '0' if s['enabled'] else '1' }}">
       <button class="button small" type="submit" aria-label="{{ s['name'] }} {{ 'voor iedereen uitzetten' if s['enabled'] else 'voor iedereen aanzetten' }}" aria-pressed="{{ 'true' if s['enabled'] else 'false' }}">{{ 'Voor iedereen uitzetten' if s['enabled'] else 'Voor iedereen aanzetten' }}</button>
     </form>
     {% endif %}
@@ -53,13 +55,13 @@
 {%- endmacro %}
 
 {% block content %}
-{% set admin = request.state.user.role == 'admin' %}
+{% set admin = request.state.user.role == 'admin' and not personal %}
 {% set kind_labels = {"wp-posts": "WordPress", "wp-job-listings": "WordPress", "html-fondsen": "HTML (fondsen)", "html-listing": "HTML-lijst", "sitemap-jsonld": "Sitemap + JSON-LD", "rss": "RSS-feed", "exenzo-json": "Exenzo-API", "defensie-cms": "Defensie feed + API", "hn-resource": "Overheid component-API", "local-json": "JSON-import", "manual": "Handmatig", "browser-import": "Browser-import", "getro-html": "Getro-bord", "eures-json": "EURES-API"} %}
 {% set active = sources | selectattr('enabled') | list %}
 {% set inactive = sources | rejectattr('enabled') | list %}
 <div class="page-head">
   <div>
-    <h1>Bronnen</h1>
+    <h1>{{ 'Mijn bronnen' if personal else 'Bronnen' }}</h1>
     <p class="lede">{% if admin %}Beheer de vacaturesites waar Jobcraft vacatures ophaalt. Zet een bron voor iedereen aan of uit.{% else %}De vacaturesites waar Jobcraft vacatures ophaalt. Zet een bron uit als je er geen vacatures van wilt zien.{% endif %}</p>
   </div>
   {% if admin %}
@@ -92,7 +94,7 @@
 <section class="section" aria-labelledby="active-title">
   <div class="panel-head"><h2 id="active-title">Actieve bronnen</h2><span class="small subtle" data-source-count>{{ active | length }} bronnen, {{ counts.total }} vacatures</span></div>
   {% if active | length > 8 %}
-  <div class="source-tools" data-source-filter hidden>
+  <div class="source-tools" data-source-filter="{{ filter_scope }}" hidden>
     <div class="input-icon">{{ ui.icon('search') }}<label class="visually-hidden" for="source-search">Zoek een bron</label><input class="input" id="source-search" type="search" placeholder="Zoek een bron" autocomplete="off"></div>
     {% if admin %}<label class="toggle-chip"><input type="checkbox" data-source-trouble-only>{{ ui.icon('triangle-alert') }}<span>Alleen met een probleem</span></label>{% endif %}
   </div>

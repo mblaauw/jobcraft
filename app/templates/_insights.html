@@ -17,7 +17,9 @@
     <p class="small muted">De eerdere vergelijking is mogelijk verouderd. Je kunt zelf een nieuwe aanvragen.</p>
     {% endif %}
     <p class="small muted">Wat je al meebrengt en wat nog ontbreekt, met per punt hoe je het oplost.</p>
+    {% if ai_available() %}
     <form method="post" action="/jobs/{{ job['id'] }}/inzicht/gap" data-pending-form>{{ csrf }}<input type="hidden" name="next" value="{{ next_url }}"><button id="detail-insight-gap" class="button" type="submit">{{ ui.icon('list-checks') }}{{ 'Vergelijking opnieuw proberen' if problem.gap else 'Vergelijk met mijn profiel' }}</button></form>
+    {% else %}<p class="small muted">AI is nu niet beschikbaar, dus dit kan nu niet worden gemaakt.</p>{% endif %}
     {% endif %}
   </div>
 
@@ -35,7 +37,9 @@
     <p class="small muted">De eerdere voorbereiding is mogelijk verouderd. Je kunt zelf een nieuwe aanvragen.</p>
     {% endif %}
     <p class="small muted">De vragen die je kunt verwachten, met hoe je ze beantwoordt, en wat jij zelf kunt vragen.</p>
+    {% if ai_available() %}
     <form method="post" action="/jobs/{{ job['id'] }}/inzicht/prep" data-pending-form>{{ csrf }}<input type="hidden" name="next" value="{{ next_url }}"><button id="detail-insight-prep" class="button" type="submit">{{ ui.icon('message-circle') }}{{ 'Voorbereiding opnieuw proberen' if problem.prep else 'Bereid het gesprek voor' }}</button></form>
+    {% else %}<p class="small muted">AI is nu niet beschikbaar, dus dit kan nu niet worden gemaakt.</p>{% endif %}
     {% endif %}
   </div>
 </section>

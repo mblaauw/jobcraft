@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 from .. import tenancy
 from .connection import connect, stale_cutoff
-from .jobs import VISIBLE_SOURCE, _disabled_user_sources, _job_select, import_source
+from .jobs import VISIBLE_AGE, VISIBLE_SOURCE, _disabled_user_sources, _job_select, import_source
 
 log = logging.getLogger("jobcraft")
 
@@ -47,10 +47,7 @@ def _ids(con, limit=None, *, ranked=False) -> list[int]:
     rows = con.execute(
         "SELECT id,rank_score FROM ("
         + _job_select()
-        + ") WHERE NOT (last_seen < ? AND status NOT IN ('saved','applied','interview','offer','rejected', 'accepted', 'declined', 'withdrawn') "
-        "AND EXISTS (SELECT 1 FROM sources src WHERE src.id=source_id "
-        "AND src.last_status='ok' AND src.last_scan_at > last_seen)) "
-        f"AND {VISIBLE_SOURCE}"
+        + f") WHERE {VISIBLE_AGE} AND {VISIBLE_SOURCE}"
         + source_sql
         + " ORDER BY COALESCE(posted_at, first_seen) DESC, id DESC LIMIT ?",
         (*params, cap + 1),  # one more, to know whether the cap left anything out

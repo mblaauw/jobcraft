@@ -36,6 +36,7 @@ async function checkAdmin(browser, baseURL, password) {
         }
       }
       await visit("/users");
+      assert.equal(await page.locator("#new-password").getAttribute("type"), "password");
       const menu = page.locator(".row-menu").first();
       const row = page.locator(".table tbody tr").first();
       const trigger = menu.locator("summary");
@@ -55,6 +56,23 @@ async function checkAdmin(browser, baseURL, password) {
           links.length > 0 && links.every(link => link.getBoundingClientRect().height >= 44)));
       }
     }
+    // A personal search must not follow someone else into the same browser tab.
+    await visit("/sources");
+    await page.fill("#source-search", "voorbeeldzoekterm");
+    await Promise.all([
+      page.waitForURL(url => url.pathname === "/login"),
+      page.locator('form[action="/logout"]').first().evaluate(form => form.requestSubmit())
+    ]);
+    await page.fill("#username", "fixture");
+    await page.fill("#password", password);
+    await Promise.all([page.waitForURL(url => url.pathname !== "/login"), page.press("#password", "Enter")]);
+    await visit("/sources");
+    assert.equal(await page.inputValue("#source-search"), "");
+    const first = page.locator(".source-row[data-source-name]").first();
+    const name = await first.getAttribute("data-source-name");
+    await page.fill("#source-search", name);
+    await Promise.all([page.waitForNavigation(), first.locator("form button").first().click()]);
+    assert.equal(await page.inputValue("#source-search"), name);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

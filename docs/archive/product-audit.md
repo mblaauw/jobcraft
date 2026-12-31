@@ -1,5 +1,7 @@
 # Product audit: progress and backlog
 
+**Archived.** This record is closed and is no longer updated; open work is tracked in the GitHub issues.
+
 A running record of the product review that started on 2026-11-12, so the work can
 continue after a break. Update it with every batch.
 

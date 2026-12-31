@@ -110,6 +110,11 @@ def completion_text(body: dict) -> str:
         return json.dumps({"have": ["Een planning maken."], "missing": [
             {"requirement": "Een team begeleiden", "how": "Beschrijf een moment waarop je iemand inwerkte."},
         ]}, ensure_ascii=False)
+    if '"questions_for_employer"' in system:  # the deeper assessment of one vacancy
+        return json.dumps({
+            "score": 70, "why": TEXT, "concerns": ["Voorbeeld: de reistijd staat niet in de tekst."],
+            "questions_for_employer": ["Hoe ziet een gewone werkweek eruit?"],
+        }, ensure_ascii=False)
     return TEXT
 
 

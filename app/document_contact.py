@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from contextlib import suppress
 from urllib.parse import urlsplit
 from zipfile import BadZipFile
@@ -13,8 +14,10 @@ from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 
 from . import cv_templates, cv_text, docs, profile, store, tenancy
+from .workspace_edits import editing
 from .workspace_paths import document_file
 
+CONTACT_CHANGED = "Je gegevens zijn intussen gewijzigd. Controleer ze en kies 'Gegevens opslaan' om je invoer te gebruiken."
 SETTING = "cv_contact"
 SUGGESTED = "cv_contact_suggested"  # only prefill the contact editor
 FIELDS = ("name", "email", "phone", "place", "linkedin")
@@ -56,10 +59,8 @@ def _suggested() -> dict:
 
 def adopt(found: dict) -> None:
     """Save what was found, keeping every field the person already filled in."""
-    current = load()
+    current = for_document()
     merged = {key: current[key] or str(found.get(key) or "") for key in FIELDS}
-    if found.get("name") and len(current["name"].split()) < 2:  # a username is not a name
-        merged["name"] = found["name"]
     save(merged)
 
 
@@ -131,6 +132,24 @@ def for_document() -> dict:
     return dict.fromkeys(FIELDS, "")
 
 
+@editing()
+def check_submission(form: Mapping) -> str:
+    """Only complete, reviewed first-use details can travel with a write request."""
+    if not any(field in form for field in FIELDS):
+        return ""
+    carried = {field: str(form.get(field) or "") for field in FIELDS}
+    if validation_errors(carried):
+        return "Controleer je contactgegevens."
+    saved = for_document()
+    if "contact_key" in form and form["contact_key"] != key(saved):
+        return CONTACT_CHANGED
+    if carried != saved and (missing(carried) or not missing(saved) or "review_contact" in form):
+        return "Kies eerst 'Gegevens opslaan' om je wijzigingen te bevestigen."
+    if not missing(carried) and missing(saved):
+        save(carried)
+    return ""
+
+
 def confirmed() -> bool:
     return bool(store.meta_get(SETTING))
 
@@ -157,7 +176,7 @@ def export_check(document) -> dict:
     lines, margins = [], []
     if path is not None:
         try:
-            doc = Document(path)
+            doc = Document(str(path))
             margins = cv_templates.margin_text(doc)
             for paragraph in docs._all_paragraphs(doc):
                 if paragraph.text.strip():

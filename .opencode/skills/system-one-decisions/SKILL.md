@@ -60,6 +60,9 @@ Content-Type: application/json
 
 1. Stel 5–10 noul-vragen + 1 choice + 1 score samen.
 2. `confidence = min(choice.confidence, score.confidence, max(p,1-p) per noul)`.
+   In deze app is dat gesplitst (`app/systemone.py`): `confidence` is de zekerheid dat de fit-score
+   aan de goede kant van het midden ligt, en de feitenvragen hebben een eigen `facts_confidence`
+   (de laagste van hun antwoorden).
 3. `confidence >= drempel` (hier 0,75) → beslissing accepteren, **geen LLM**.
 4. Lager → escalate naar de LLM (System 2) en log het geval als label.
 5. Cache de getypeerde antwoorden op `hash(question_version + content_hash +

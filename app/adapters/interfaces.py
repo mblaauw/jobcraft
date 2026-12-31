@@ -20,7 +20,7 @@ class JobItem(TypedDict):
 
 
 class HTTPClient(Protocol):
-    def get(self, url: str, **kwargs: Any) -> httpx.Response: ...
+    def get(self, url: str, *, params: Any = None, headers: Any = None) -> httpx.Response: ...
 
 
 class Adapter(Protocol):

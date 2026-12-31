@@ -21,8 +21,7 @@ def slots(raw: str) -> list[tuple[int, int]]:
     result = set()
     for item in raw.split(","):
         try:
-            hour, minute = item.strip().split(":")
-            hour, minute = int(hour), int(minute)
+            hour, minute = map(int, item.strip().split(":"))
             if 0 <= hour < 24 and 0 <= minute < 60:
                 result.add((hour, minute))
         except ValueError:
@@ -62,6 +61,14 @@ def schedule_enabled() -> bool:
     return value == "1"
 
 
+def _moment(value: str | None) -> datetime | None:
+    """A stored time; one that cannot be read counts as absent, so it can never stop the scans."""
+    try:
+        return datetime.fromisoformat(value or "").astimezone(UTC)
+    except ValueError:
+        return None
+
+
 def run_due(now: datetime | None = None) -> str | None:
     if not schedule_enabled():
         return None
@@ -70,15 +77,24 @@ def run_due(now: datetime | None = None) -> str | None:
     if not raw.strip():
         return None
     last = store.meta_get("scheduler_last_fire")
-    if not last:
-        # A new installation has no missed runs to catch up on.
+    fired_at = _moment(last)
+    if fired_at is None or fired_at > now:
+        # A new installation has no missed runs to catch up on. A time in the future comes from a
+        # clock that once ran ahead: waiting for that date would stop every scan until then.
         store.meta_set("scheduler_last_fire", now.isoformat())
         return None
+    changed = store.meta_get("scheduler_not_before")  # the schedule was saved then: earlier times do not count
+    changed_at = _moment(changed)
+    if changed_at is not None and fired_at < changed_at <= now:
+        last = changed
     due = due_slot(now, raw, last)
     if due:
-        tasks.enqueue("scan", owner=None, dedupe_key="scan")
+        tasks.enqueue("scan", owner=None, dedupe_key="scan", follow=True)
         store.meta_set("scheduler_last_fire", due)
     return due
+
+
+DIGEST_RETRY = timedelta(minutes=15)
 
 
 def run_digest_due(now: datetime | None = None) -> bool:
@@ -90,7 +106,8 @@ def run_digest_due(now: datetime | None = None) -> bool:
     today = local.date().isoformat()
     if not moments or (local.hour, local.minute) < moments[0]:
         return False
-    owners = store.digest_recipients(today)
+    # A mail server that is down is tried again after a pause, not every minute for the rest of the day.
+    owners = store.digest_recipients(today, (local - DIGEST_RETRY).astimezone(UTC).isoformat())
     # A worker may finish after selection. The unique queue key and owner-scoped
     # daily marker in send_if_due protect against another send.
     for owner in owners:
@@ -137,6 +154,8 @@ def start() -> None:
     if _THREAD and _THREAD.is_alive():
         return
     _STOP.clear()
+    if schedule_enabled() and not slots(schedule_times()):
+        log.warning("The scan times hold no valid time (use HH:MM, for example 07:30): nothing is scheduled.")
 
     def loop():
         while not _STOP.wait(60):

@@ -118,6 +118,10 @@ def today_line() -> str:
             "Neem periodes uit de bron over, ook 'heden'. Bereken zelf geen duur.")
 
 
+class Outdated(ValueError):
+    """The stories or the profile changed while writing: what was made no longer fits."""
+
+
 def call_json(
     mgr, prompt: str, *, agent: str, model: type[BaseModel], ref: str,
     revision: str | None = None, expected_profile: str | None = None,
@@ -128,9 +132,9 @@ def call_json(
     prompt = f"{cv_text.strip_contact(prompt)}\n\n{today_line()}"  # last, so the long fixed part of the prompt stays the same
     for attempt in range(3):
         if revision is not None and revision != (store.meta_get(REMOVED_AT) or ""):
-            raise ValueError("Je verhalen zijn intussen gewijzigd. Maak het plan opnieuw.")
+            raise Outdated("Je verhalen zijn intussen gewijzigd. Maak het plan opnieuw.")
         if expected_profile is not None and expected_profile != profile_key():
-            raise ValueError("Je profiel is intussen gewijzigd. Maak het plan opnieuw.")
+            raise Outdated("Je profiel is intussen gewijzigd. Maak het plan opnieuw.")
         if budget_reached():
             raise ValueError("Je daglimiet voor AI is bereikt.")
         request = prompt + (f"\n\nJe vorige antwoord was ongeldig: {problem} Geef het hele antwoord opnieuw." if problem else "")
@@ -250,7 +254,7 @@ def profile_key(source: str | None = None) -> str:
 
 
 def strategy_current(plan: dict | None) -> bool:
-    return bool(plan) and plan.get("profile_key") == profile_key()
+    return bool(plan and plan.get("profile_key") == profile_key())
 
 
 def employer_source(job: dict, plan: dict | None) -> str:

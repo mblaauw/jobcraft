@@ -12,9 +12,14 @@ def test_shared_renderer_and_small_composition_root():
 
 
 def test_all_routes_have_unique_method_path_pairs():
-    pairs = [
-        (method, route.path)
-        for route in main.app.routes
-        for method in getattr(route, "methods", ())
-    ]
+    def endpoints(routes):  # included routers are wrappers without methods of their own
+        for route in routes:
+            inner = getattr(getattr(route, "original_router", None), "routes", None)
+            if inner:
+                yield from endpoints(inner)
+            elif getattr(route, "methods", None):
+                yield route
+
+    pairs = [(method, route.path) for route in endpoints(main.app.routes) for method in route.methods]
+    assert len(pairs) > 100  # an empty list would pass the next line without proving anything
     assert len(pairs) == len(set(pairs))

@@ -44,7 +44,13 @@ from ..scoring.route import LABELS as ROUTE_LABELS
 from ..store import catalogue
 from ..util import LOCAL_TZ
 from ..web import ai_available, templates
-from ..web_helpers import _jobs_return_target, _with_done, refresh_travel_for_page
+from ..web_helpers import (
+    _jobs_return_target,
+    _with_done,
+    refresh_travel_for_page,
+    remember_list,
+    remembered_list,
+)
 from ..workflows import _doc_status, _document_lock, enqueue_document
 from ..workspace_paths import document_file
 from . import job_list
@@ -265,9 +271,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         title=item.get("title"),
     )
     signals = ranking.signals_of(item)
-    list_return = _jobs_return_target(return_to)
-    if list_return != "/#vijf" and urlsplit(list_return).path != "/jobs":
-        list_return = "/jobs"
+    list_return = remembered_list(request, return_to)
     detail_return = f"/jobs/{job_id}?" + urlencode({"return_to": list_return})
     vacancy_reader.request(item)
     text = item["search_text"] or ""
@@ -280,7 +284,7 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
         missing.append("uren per week")
     if wishes.monthly_salary(text, include_starting=True) is None:
         missing.append("maandsalaris")
-    return templates.TemplateResponse(
+    page = templates.TemplateResponse(
         request,
         "job_detail.html",
         {
@@ -306,6 +310,8 @@ def job_detail(request: Request, job_id: int, return_to: str = ""):
             **insights.context(job, request.query_params.get("inzicht_fout", "")),
         },
     )
+    remember_list(page, list_return)
+    return page
 
 
 @router.post("/jobs/{job_id}/documents")

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from .connection import connect, now, stale_cutoff
 from .job_list_filters import save_list_facts, update_overview
-from .jobs import normalize_posted_at
+from .jobs import DISAPPEARED, PUBLIC_SOURCE, normalize_posted_at
 from .schema import _search_text
 
 
@@ -55,20 +55,56 @@ def sitemap_offset(source_id: str, length: int, step: int) -> int:
     return offset
 
 
+def _detail_key(url: str) -> str:
+    return "detail_fetched:" + hashlib.sha256(url.encode()).hexdigest()
+
+
 def record_detail_fetch(url: str) -> None:
-    key = "detail_fetched:" + hashlib.sha256(url.encode()).hexdigest()
     with connect() as con:
-        con.execute(
-            "INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, now()),
-        )
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)", (_detail_key(url), now()))
 
 
 def _detail_fetched_at(url: str) -> str:
-    key = "detail_fetched:" + hashlib.sha256(url.encode()).hexdigest()
     with connect() as con:
-        stamp = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        stamp = con.execute("SELECT value FROM meta WHERE key=?", (_detail_key(url),)).fetchone()
     return stamp[0] if stamp else ""
+
+
+def listed_details(ages: dict[str, int]) -> tuple[set[str], set[str]]:
+    """Check a page in one transaction. Touch only previously accepted rich postings."""
+    stamp = datetime.now(UTC)
+    urls = {_detail_key(url): url for url in ages}
+    if not urls:
+        return set(), set()
+    recent: dict[str, str] = {}
+    seen: set[str] = set()
+    equivalents: dict[str, int] = {}
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        for key, value in con.execute(
+            "SELECT key,value FROM meta WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(urls)),),
+        ):
+            url = urls[key]
+            fetched, _, other_id = value.partition("|")
+            if _recent(fetched, ages[url], stamp):
+                if not other_id:
+                    recent[url] = fetched
+                elif other_id.isdigit() and len(other_id) <= 19:
+                    equivalents[url] = int(other_id)
+        if recent:
+            seen = {row[0] for row in con.execute(
+                "UPDATE jobs AS j SET last_seen=? FROM json_each(?) AS detail "
+                "WHERE j.url=detail.key AND j.last_seen >= detail.value AND TRIM(j.description)<>'' RETURNING url",
+                (stamp.isoformat(), json.dumps(recent)),
+            )}
+        # A skipped duplicate is valid only while its other listing is live.
+        if equivalents:
+            recent.update(con.execute(
+                f"SELECT e.key, '' FROM json_each(?) e JOIN (SELECT id AS original_id FROM jobs WHERE {_LIVE_PUBLIC}) j ON j.original_id=e.value",
+                (json.dumps(equivalents), stale_cutoff()),
+            ))
+    return set(recent), seen
 
 
 def prune_detail_fetches(days: int = 400) -> int:
@@ -82,9 +118,12 @@ def prune_detail_fetches(days: int = 400) -> int:
 
 def fetched_within(url: str, max_age_seconds: int) -> bool:
     """Whether this page was read within the given time, whatever came of it."""
-    stamp = _detail_fetched_at(url)
+    return _recent(_detail_fetched_at(url), max_age_seconds, datetime.now(UTC))
+
+
+def _recent(stamp: str, max_age_seconds: int, moment: datetime) -> bool:
     try:
-        age = (datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds() if stamp else -1
+        age = (moment - datetime.fromisoformat(stamp)).total_seconds() if stamp else -1
     except (ValueError, TypeError):
         return False
     return 0 <= age < max_age_seconds
@@ -116,16 +155,45 @@ def read_and_left_out(url: str, max_age_seconds: int = 3 * 86400) -> bool:
     return row is None or (row["last_seen"] or "") < _detail_fetched_at(url)
 
 
-def source_urls_seen_longest_ago(source_id: str, limit: int) -> list[str]:
-    """A source's vacancies that have gone longest without being seen, oldest first.
-
-    Not the ones already past their expiry: they are hidden, and would fill every round."""
+def source_urls_seen_longest_ago(source_id: str, limit: int, *, overdue: bool = False) -> list[str]:
+    """Rotate unresolved details, even after downtime. Failed reads go to the back."""
     with connect() as con:
         rows = con.execute(
-            "SELECT url FROM jobs WHERE source_id=? AND last_seen >= ? ORDER BY last_seen ASC LIMIT ?",
-            (source_id, stale_cutoff(), limit),
+            "SELECT url FROM jobs LEFT JOIN meta checkup ON checkup.key='recheck:'||jobs.id "
+            "WHERE source_id=? AND last_seen < ? AND NOT EXISTS "
+            "(SELECT 1 FROM meta WHERE key='closed:'||jobs.id AND value=jobs.last_seen) "
+            "ORDER BY MAX(last_seen,COALESCE(checkup.value,'')), jobs.id LIMIT ?",
+            (source_id, stale_cutoff() if overdue else now(), limit),
         ).fetchall()
     return [row["url"] for row in rows]
+
+
+def checked_detail(source_id: str, url: str, *, closed: bool = False) -> None:
+    """An error changes the retry order only. A definitive closure follows one sighting."""
+    with connect() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key,value) "
+            "SELECT ?||id, CASE WHEN ? THEN last_seen ELSE ? END FROM jobs WHERE source_id=? AND url=?",
+            ("closed:" if closed else "recheck:", closed, now(), source_id, url),
+        )
+
+
+_LIVE_PUBLIC = (
+    f"{PUBLIC_SOURCE} AND NOT (last_seen < ? AND {DISAPPEARED}) "
+    "AND NOT EXISTS (SELECT 1 FROM source_configs cfg WHERE cfg.id=jobs.source_id AND cfg.enabled=0)"
+)
+
+
+def skip_live_equivalent(url: str, original: str) -> bool:
+    """Keep the original job id with the ISO stamp. Never copy a contact URL to metadata."""
+    with connect() as con:
+        row = con.execute(
+            f"SELECT id FROM jobs WHERE url=? AND {_LIVE_PUBLIC}", (original, stale_cutoff())
+        ).fetchone()
+        if not row:
+            return False
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)", (_detail_key(url), f"{now()}|{row[0]}"))
+        return True
 
 
 def known_job_urls(urls: list[str]) -> set[str]:
@@ -167,13 +235,15 @@ def bump_catalogue(con: sqlite3.Connection) -> None:
     )
 
 
-def upsert_job(job: dict) -> tuple[int, bool]:
+def upsert_job(job: dict, *, fetched: bool = False) -> tuple[int, bool]:
     stamp = now()
     job = {**job, "posted_at": normalize_posted_at(job.get("posted_at"))}
     search_text = _search_text(job.get("title"), job.get("company"), job.get("description"))
     read_lately = fetched_within(job["url"], STUB_GUARD_SECONDS)
     with connect() as con:
         con.execute("BEGIN IMMEDIATE")
+        if fetched:
+            con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)", (_detail_key(job["url"]), stamp))
         existing = con.execute("SELECT * FROM jobs WHERE url=?", (job["url"],)).fetchone()
         # Older pasted vacancies used the description alone. Preserve the first
         # identity and disambiguate later postings that reuse a template.
@@ -266,6 +336,7 @@ def upsert_job(job: dict) -> tuple[int, bool]:
                 search_text,
             ),
         )
+        assert cursor.lastrowid is not None  # successful INSERT into a rowid table
         if not (job.get("source_id") or "").lower().startswith("import:"):
             update_overview(con, {"source_id": job.get("source_id"), "description": job.get("description")})
             save_list_facts(con, cursor.lastrowid, job.get("hours"), search_text, len(job.get("description") or ""))

@@ -50,7 +50,7 @@ def _times(job, settings: dict) -> dict:
     )
 
 
-def travel_of(job: JobRow, settings: dict | None = None) -> dict:
+def travel_of(job: JobRow, settings: dict | None = None, *, persist: bool = True) -> dict:
     """Stored minutes for this vacancy, judged against your budgets (or the ones given)."""
     settings = settings if settings is not None else geo.home()
     home_key = _home_key(settings)
@@ -68,7 +68,7 @@ def travel_of(job: JobRow, settings: dict | None = None) -> dict:
                 found = None
     if found is None:
         found = _times(job, settings)
-        if job_id is not None:
+        if job_id is not None and persist:
             store.set_job_travel(job_id, key, json.dumps(found, ensure_ascii=False))
     return geo.judge(found, settings)
 

@@ -125,23 +125,38 @@ _DUP_KEY = _DUPLICATE.format(body="hex(body_id(search_text))")
 _FAST_DUP_KEY = _DUPLICATE.format(body="COALESCE(json_extract(list_facts,'$.hash'),hex(body_id(search_text)))")
 
 
-def _unique_jobs(clauses: list[str], *, copies: bool = False) -> str:
-    # A shared window orders each group only once. Keep bodies out of the sort.
+def _unique_jobs(clauses: list[str], *, copies: bool = False, count_copies: bool = True) -> str:
+    # Today and the start preview need the representative, but never display
+    # copies. Counting them would buffer a second frame over every vacancy.
+    count = "COUNT(*) OVER duplicates" if copies or count_copies else "NULL"
     extra = ", json_group_array(id) OVER duplicates AS copy_ids" if copies else ""
-    # SQLite otherwise inlines dup_key and computes each body hash twice for the two frames.
-    return f"""WITH candidates AS MATERIALIZED (
+    # Stream narrow rows into the sort. OFFSET 0 prevents SQLite from
+    # flattening the subquery and evaluating the same fallback hash twice.
+    return f"""SELECT * FROM (
       SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
-        {_FAST_DUP_KEY} AS dup_key FROM ({_job_select(check_travel=True, indexed=True)}) WHERE {" AND ".join(clauses)})
-      SELECT * FROM (
-      SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
-        ROW_NUMBER() OVER duplicates AS dup_rank, COUNT(*) OVER duplicates AS dup_count{extra}
-      FROM candidates
+        ROW_NUMBER() OVER duplicates AS dup_rank, {count} AS dup_count{extra}
+      FROM (
+        SELECT id, status, vote, rank_score, match_score, posted_at, first_seen, travel_json,
+          {_FAST_DUP_KEY} AS dup_key FROM ({_job_select(check_travel=True, indexed=True)})
+        WHERE {" AND ".join(clauses)} LIMIT -1 OFFSET 0
+      )
       WINDOW duplicates AS (PARTITION BY dup_key ORDER BY status='new', vote=0,
         COALESCE(rank_score,-1) DESC, id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
     ) WHERE dup_rank=1"""
 
 
 MAX_SEARCH_WORDS = 8
+
+
+# A bounded feed never proves absence. A confirmed detail closure applies only
+# to the last_seen value it checked, so a later sighting revives the posting.
+DISAPPEARED = """(
+    EXISTS (SELECT 1 FROM sources src WHERE src.id=source_id AND src.last_status='ok'
+            AND COALESCE(src.kind,'') NOT IN ('getro-html','eures-json')
+            AND julianday(src.last_scan_at) > julianday(last_seen))
+    OR EXISTS (SELECT 1 FROM meta WHERE key='closed:'||id AND value=last_seen)
+)"""
+VISIBLE_AGE = f"NOT (last_seen < ? AND status IN ('new','ignored') AND {DISAPPEARED})"
 
 
 def _job_filters(
@@ -181,11 +196,7 @@ def _job_filters(
         )
         params.extend(disabled_sources)
     if not include_stale:
-        clauses.append(
-            "NOT (last_seen < ? AND status IN ('new','ignored') "
-            "AND EXISTS (SELECT 1 FROM sources src WHERE src.id=source_id "
-            "AND src.last_status='ok' AND src.last_scan_at > last_seen))"
-        )
+        clauses.append(VISIBLE_AGE)
         params.append(stale_cutoff())
     # Run text parsers only on rows visible to this account.
     conditions, values = list_filter_clauses(list_filters, preferences, indexed=indexed)
@@ -283,7 +294,7 @@ def cached_recommendations(ids: list[int]) -> list[sqlite3.Row]:
 def count_catalogue(preferences: dict, preview: Callable[[JobRow], bool] | None = None) -> int:
     """Count in SQLite unless proposed choices require additional checks on the folded rows."""
     clauses, params = _job_filters(preferences=preferences, indexed=True)
-    ids = "SELECT id FROM (" + _unique_jobs(clauses) + ") WHERE status='new' AND COALESCE(vote,0)=0"
+    ids = "SELECT id FROM (" + _unique_jobs(clauses, count_copies=False) + ") WHERE status='new' AND COALESCE(vote,0)=0"
     owner = tenancy.user_id()
     home = preferences.get("home") or {}
     key = _travel_home_key(home)
@@ -323,13 +334,18 @@ def catalogue_stamp() -> str:
     return row["value"] if row else "0"
 
 
-def get_job(job_id: int) -> sqlite3.Row | None:
+def get_job(job_id: int, *, for_matching: bool = False) -> sqlite3.Row | None:
+    clauses, values = ([VISIBLE_SOURCE], [import_source()])
+    if for_matching:
+        # Keep the same source, ownership and expiry rules as discovery. A
+        # deliberately opened wider search can still include a pay mismatch.
+        clauses, values = _job_filters(list_filters={"ruimer": True})
     with connect() as con:
         return con.execute(
             "SELECT * FROM ("
             + _job_select()
-            + f") WHERE id=? AND {VISIBLE_SOURCE}",
-            (tenancy.user_id(), job_id, import_source()),
+            + ") WHERE id=? AND " + " AND ".join(clauses),
+            (tenancy.user_id(), job_id, *values),
         ).fetchone()
 
 

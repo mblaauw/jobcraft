@@ -86,10 +86,11 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
     index = job_index.load()
     if index is None:
         return {}
-    ids, matrix = index
+    ids, matrix = index[0], index[1]
     checked = isinstance(index, job_index.Index)
     row_of = index.rows if checked else {int(job_id): row for row, job_id in enumerate(ids)}
-    present, labelled = [], []
+    present: list[int] = []
+    labelled = []
     reasons = feedback.negative_reasons()
     for job in jobs:
         job_id = job["id"]
@@ -116,7 +117,7 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
         parts.append((0.4, _percentile(affinity)))
 
     if len(labelled) >= MIN_LABELS:
-        positions = np.asarray([position for position, _ in labelled])
+        positions = np.asarray([position for position, _ in labelled], dtype=np.intp)
         values = np.asarray([found[0] for _, found in labelled], dtype=np.float32)
         weights = np.asarray([found[1] for _, found in labelled], dtype=np.float32)
         k = min(NEIGHBOURS, len(positions) - 1)
@@ -140,5 +141,5 @@ def scores(jobs, preferences: dict, is_fresh, create_wish: bool = True) -> dict[
     if not parts:
         return {}
     total = sum(weight for weight, _ in parts)
-    blended = sum(weight * values for weight, values in parts) / total
+    blended = np.asarray(sum(weight * values for weight, values in parts)) / total
     return {job_id: round(float(value), 1) for job_id, value in zip(present, blended, strict=True)}

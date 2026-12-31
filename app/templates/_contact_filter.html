@@ -1,0 +1,10 @@
+{% if filtered_lines %}
+{% import "_ui.html" as ui %}
+<details class="panel disclosure" data-contact-filter>
+  <summary>Controleer wat het contactfilter weglaat ({{ filtered_lines | length }}){{ ui.icon('chevron-down', 'chev') }}</summary>
+  <p>Deze regels lijken op contactgegevens. Ze zijn geheel of deels weggelaten uit de tekst voor de schrijver. Alleen jij ziet hier het origineel.</p>
+  <ul>{% for line in filtered_lines %}<li>{{ line }}</li>{% endfor %}</ul>
+  <p>Gaat het om werk of opleiding? Schrijf bijvoorbeeld ‘Bedrijfskunde (BA), 2015’ in plaats van ‘2015 BA Bedrijfskunde’.
+    {% if tab == 'cv' %}<a href="/profile?tab=notities#bewerken">Pas je profieltekst aan</a>.{% else %}Pas hieronder de tekst aan.{% endif %}</p>
+</details>
+{% endif %}

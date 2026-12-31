@@ -56,6 +56,70 @@ with socket.socket() as sock:
     server.run(sockets=[sock])
 `;
 
+async function checkContactTheme(page, visit) {
+  await visit("/account");
+  await page.fill("#contact-name", "Nog niet opgeslagen");
+  for (const theme of ["dark", "light", "system"]) {
+    await page.selectOption("#theme-select", theme);
+    assert.equal(await page.getAttribute("html", "data-theme"), theme === "system" ? null : theme);
+    assert.equal(await page.inputValue("#contact-name"), "Nog niet opgeslagen");
+    const saved = (await page.context().cookies()).find(cookie => cookie.name === "theme");
+    assert.equal(saved?.value, theme === "system" ? undefined : theme);
+  }
+}
+
+async function checkRejectedDraft(page, visit) {
+  await visit("/profile?tab=notities");
+  await page.fill("#notes-text", "a".repeat(50001));
+  await page.click(".notes-form button[type=submit]");
+  await page.waitForSelector(".notes-form[data-unsaved]");
+  assert.equal((await page.inputValue("#notes-text")).length, 50001);
+  await page.locator("#bewerken summary").click();
+  await page.fill("#profile-editor", "Gewijzigde tekst ".repeat(5));
+  let warning;
+  page.once("dialog", dialog => { warning = dialog.message(); return dialog.dismiss(); });
+  await page.click("#bewerken button[type=submit]");
+  assert.match(warning, /ander deel/);
+  assert.match(await page.inputValue("#profile-editor"), /Gewijzigde tekst/);
+
+  await visit("/jobs/7/sollicitatie?tab=plan");
+  await page.locator("#contact-form").evaluate(form => {
+    form.elements.email.value = "ongeldig";
+    form.submit(); // Exercise a server validation error without native browser validation.
+  });
+  await page.waitForSelector("#c-email[aria-invalid=true]");
+  await page.waitForFunction(() => window.jobcraftStudioDirty?.());
+  await page.locator('.studio-tabs a[href$="?tab=cv"]').click();
+  await page.locator("[data-studio-panel=cv]").waitFor();
+  await page.locator('.studio-tabs a[href$="?tab=plan"]').click();
+  assert.equal(await page.inputValue("#c-email"), "ongeldig");
+  warning = undefined;
+  page.once("dialog", dialog => { warning = dialog.message(); return dialog.dismiss(); });
+  await page.locator(".detail-back a").click();
+  assert.match(warning, /niet zijn opgeslagen/);
+}
+
+async function checkParkedDraft(page, visit) {
+  await visit("/jobs/7/sollicitatie?tab=brief");
+  await page.click(".rail-edit summary");
+  await page.fill("#e-text", "Mijn geparkeerde tekst");
+  await page.locator('.studio-tabs a[href="?tab=cv"]').click();
+  await page.locator("[data-studio-panel=cv]").waitFor();
+
+  let warning;
+  page.once("dialog", dialog => { warning = dialog.message(); return dialog.dismiss(); });
+  await page.locator(".detail-back a").click();
+  assert.match(warning, /niet zijn opgeslagen/);
+  const target = "**/sollicitatie?tab=plan";
+  await page.route(target, route => route.fulfill({ status: 401 }));
+  await page.locator('.studio-tabs a[href="?tab=plan"]').click();
+  await page.locator("aside[role=alert]").filter({hasText: "sessie is verlopen"}).waitFor();
+  await page.unroute(target);
+  await page.locator('aside[role=alert] button').click();
+  await page.locator('.studio-tabs a[href="?tab=brief"]').click();
+  assert.equal(await page.inputValue("#e-text"), "Mijn geparkeerde tekst");
+}
+
 async function checkDraft(page, visit) {
   await visit("/jobs/7/sollicitatie?tab=brief");
   await page.click(".rail-edit summary");
@@ -127,6 +191,15 @@ async function checkDraft(page, visit) {
     removals++;
     return route.fulfill({ status: 204 });
   });
+  const email = page.locator("#c-email");
+  const original = await email.inputValue();
+  await email.fill("wijziging@example.org");
+  page.once("dialog", dismiss);
+  await story.evaluate(form => form.requestSubmit());
+  assert.equal(warnings.length, 3);
+  assert.equal(await email.inputValue(), "wijziging@example.org");
+  assert.equal(await story.getAttribute("aria-busy"), null);
+  await email.fill(original);
   await Promise.all([
     page.waitForResponse(removeURL),
     story.evaluate(form => { form.requestSubmit(); form.requestSubmit(); }),
@@ -237,6 +310,9 @@ async function check(browser, baseURL, password) {
   await page.fill("#username", "fixture");
   await page.fill("#password", password);
   await Promise.all([page.waitForURL(url => url.pathname !== "/login"), page.press("#password", "Enter")]);
+  await checkContactTheme(page, visit);
+  await checkRejectedDraft(page, visit);
+  await checkParkedDraft(page, visit);
   await checkDraft(page, visit);
   await visit("/profile?tab=cv");
   await page.evaluate(() => {
@@ -271,6 +347,11 @@ async function check(browser, baseURL, password) {
     await page.locator('[form="reach-save"]:visible').waitFor();
     assert.equal(await action.getAttribute("form"), "reach-save");
   }
+  await visit("/jobs?met=&reis=60");
+  await page.getByText("Kies een vervoermiddel om je reisbereik op te slaan.").waitFor();
+  assert.equal(await page.locator("#reach-save, [form=reach-save]").count(), 0);
+  await page.getByText("Terug naar mijn reisbereik").click();
+  await page.waitForURL(url => !url.searchParams.has("reis"));
   await visit("/jobs/7");
   const positions = await page.locator("[data-detail-section]").evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
   assert.deepEqual(positions, [...positions].sort((a,b) => a-b));
@@ -406,7 +487,7 @@ async function check(browser, baseURL, password) {
       assert(await page.locator("#start-choices .choice:visible").count() <= 8);
       await pay.locator("summary").press("Enter");
       await pay.locator(".choice").last().click();
-      assert.match(await pay.locator("summary").innerText(), /6000/);
+      assert.match(await pay.locator("summary").innerText(), /6\.000/);
       await page.locator("#start-other summary").press("Enter");
       await page.locator('input[name="salary"]').last().evaluate(el => el.scrollIntoView({block: "center"}));
       assert.equal(await page.locator(".start-count").evaluate(el => getComputedStyle(el).position), "static");

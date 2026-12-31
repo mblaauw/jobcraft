@@ -106,7 +106,7 @@
 
 {% endif %}
 <div class="plan-columns plan-extras">
-  {% if not contact_missing %}<details class="plan-contact-saved"{% if contact_errors %} open{% endif %}><summary><h2>Jouw gegevens</h2></summary>{% include "_studio_contact.html" %}</details>{% endif %}
+  {% if not contact_missing %}<details class="plan-contact-saved"{% if review_contact %} open{% endif %}><summary><h2>Jouw gegevens</h2></summary>{% include "_studio_contact.html" %}</details>{% endif %}
   <section aria-labelledby="stories-title">
     <h2 id="stories-title">Wat je ons eerder vertelde</h2>
     {% if stories %}

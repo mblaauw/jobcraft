@@ -44,15 +44,20 @@
     <p class="small muted">Groen heb je, oranje vragen ze vaak en ontbreekt nog. Op basis van de vacatures die het best bij je passen.</p>
   </div>
   {% endif %}
-  <form method="post" action="/profile/positie" data-pending-form class="position-again">{% include '_csrf.html' %}<button class="button small" type="submit">Opnieuw analyseren</button><span class="small muted">Laatst op {{ ui.nl_date(position.created_at) }}</span></form>
+  {% if ai_available() %}<form method="post" action="/profile/positie" data-pending-form class="position-again">{% include '_csrf.html' %}<button class="button small" type="submit">Opnieuw analyseren</button><span class="small muted">Laatst op {{ ui.nl_date(position.created_at) }}</span></form>
+  {% else %}<p class="small muted">Laatst op {{ ui.nl_date(position.created_at) }}. AI is nu niet beschikbaar voor een nieuwe analyse.</p>{% endif %}
   {% elif profile_md %}
   <div class="position-invite">
     <h3>Wat ziet een recruiter als die jouw cv opent?</h3>
     <p>Een eerlijke analyse van je sterktes en je zwakke plekken, naast de vacatures die bij je passen, met wat je deze week kunt doen.</p>
     {% if position_status == 'error' %}<p class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>De profielanalyse is mislukt. Start de analyse opnieuw.</span></p>{% endif %}
+    {% if ai_available() %}
     <form method="post" action="/profile/positie" data-pending-form>{% include '_csrf.html' %}<button class="button primary" id="profile-position" type="submit">{{ ui.icon('sparkles') }}Laat me zien hoe ik overkom</button></form>
     <p class="small muted">Duurt ongeveer een minuut en loopt door als je verder klikt.</p>
+    {% else %}<p class="small muted">AI is nu niet beschikbaar, dus deze analyse kan nu niet worden gemaakt. Hieronder staat wat we zonder AI aan je cv kunnen nameten.</p>{% endif %}
   </div>
+  {% else %}
+  <p class="empty-state">Hier zie je hoe je cv overkomt zodra je profiel er staat. <a href="/start">Begin met de snelle start</a>.</p>
   {% endif %}
 
   {% if cv_checks %}

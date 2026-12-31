@@ -5,7 +5,7 @@ import json
 import re
 import time
 from contextlib import suppress
-from datetime import date, datetime
+from datetime import datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
 from zoneinfo import ZoneInfo
@@ -14,15 +14,17 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from ..store.ingestion import legacy_extraction, sitemap_offset
+from ..store.ingestion import checked_detail, legacy_extraction, sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
     best_description,
     finish_scan,
     make_job,
+    overview_instead,
     page_text,
     safe_detail_get,
+    same_posting,
     strip_html,
 )
 
@@ -35,20 +37,23 @@ def _decode_fields(node: dict) -> dict:
     return node
 
 
-def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[dict]:
-    """All schema.org JobPosting objects on a page (handles @graph and arrays)."""
+def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: bool = False) -> list[dict]:
+    """All schema.org JobPosting objects on a page (handles @graph and arrays).
+
+    lenient: also accept a raw line break inside a text. Only for a page that would otherwise
+    give nothing: where a fallback text was stored, another reading would change that vacancy."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields)
+            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields, strict=not lenient)
         except ValueError:
             if legacy:
                 continue
             # Some sites entity-encode even JSON field delimiters.
             try:
-                node = json.loads(unescape(block))
+                node = json.loads(unescape(block), strict=not lenient)
             except ValueError:
                 continue
         stack = [node]
@@ -65,24 +70,25 @@ def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[d
                 stack.extend(current if legacy else reversed(current))
     if not legacy and url and len(found) > 1:
         # Keep document order as the fallback. A direct page match outranks related jobs.
-        def matches_page(item: dict) -> bool:
-            for field in ("url", "mainEntityOfPage", "@id"):
-                address = item.get(field)
-                if isinstance(address, dict):
-                    address = address.get("@id") or address.get("url")
-                if not isinstance(address, str) or not address or address.startswith("#"):
-                    continue
-                try:
-                    candidate = urldefrag(urljoin(url, address)).url
-                except ValueError:
-                    continue
-                if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
-                    return True
-            return False
-
-        found.sort(key=matches_page, reverse=True)
+        found.sort(key=lambda item: _matches_page(item, url), reverse=True)
     return found
 
+
+
+def _matches_page(item: dict, url: str) -> bool:
+    for field in ("url", "mainEntityOfPage", "@id"):
+        address = item.get(field)
+        if isinstance(address, dict):
+            address = address.get("@id") or address.get("url")
+        if not isinstance(address, str) or not address or address.startswith("#"):
+            continue
+        try:
+            candidate = urldefrag(urljoin(url, address)).url
+        except ValueError:
+            continue
+        if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
+            return True
+    return False
 
 
 def jsonld_company(data: dict) -> str:
@@ -118,10 +124,10 @@ def jsonld_location(data: dict, *, legacy: bool = False) -> tuple[str, float | N
         label = str(address["addressLocality"])
     geo = location.get("geo") or {}
     lat = lon = None
-    if isinstance(geo, dict):
+    if isinstance(geo, dict) and "latitude" in geo and "longitude" in geo:
         try:
-            lat = float(geo.get("latitude"))
-            lon = float(geo.get("longitude"))
+            lat = float(geo["latitude"])
+            lon = float(geo["longitude"])
         except (TypeError, ValueError):
             lat = lon = None
     return label, lat, lon
@@ -159,19 +165,32 @@ def _locs(xml: str, *, postings: bool = False) -> list[str]:
     return [raw if cdata or raw in known else raw.replace("&amp;", "&") for cdata, raw in matches]
 
 
+def _window(items: list[str], key: str, limit: int, step: int, entry: dict) -> list[str]:
+    """Rotate before slicing. Each child window progresses independently."""
+    items = list(dict.fromkeys(items))
+    if len(items) > limit:
+        entry["capped"] = True
+    if 0 < step < len(items):
+        offset = sitemap_offset(key, len(items), step)
+        items = items[offset:] + items[:offset]
+    return items[:max(0, limit)]
+
+
 def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) -> None:
     response = client.get(source["sitemap_url"])
     response.raise_for_status()
     index = "<sitemapindex" in response.text
     urls = _locs(response.text, postings=not index)
+    window = source["id"]
     if index:
         child_pattern = source.get("child_pattern") or r".*"
         children = [url for url in urls if re.search(child_pattern, url)]
         urls = []
         child_limit = int(source.get("child_limit", 4))
-        if len(children) > child_limit:
-            entry["capped"] = True
-        for child in children[:child_limit]:
+        children = _window(children, window + ":children", child_limit, child_limit, entry)
+        if children:
+            window += ":" + children[0]
+        for child in children:
             try:
                 child_response = client.get(child)
             except httpx.HTTPError:
@@ -193,13 +212,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
     # page reads over rounds (known pages are still marked as listed) and `delay` paces them.
     budget = int(source.get("detail_cap") or 0) or None
     pause = float(source.get("delay", 0.4))
-    selected = list(dict.fromkeys(selected))
-    if len(selected) > limit:
-        entry["capped"] = True
-        selected = selected[:max(0, limit)]
-    if budget and 0 < budget < len(selected):
-        offset = sitemap_offset(source["id"], len(selected), budget)
-        selected = selected[offset:] + selected[:offset]
+    selected = _window(selected, window, limit, min(budget or limit, limit), entry)
     for url in selected:
         if _skip_recent_detail(url, entry, summary):
             continue
@@ -214,9 +227,16 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         legacy = legacy_extraction(url)
         items = jsonld_jobs(page.text, url, legacy=legacy)
+        if overview_instead(page, url) and not same_posting(items, page, url):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
+        if not items and not legacy and not source.get("html_fallback"):
+            # Such a page gave nothing until now, so no stored vacancy is read differently; one that came in
+            # this way must keep being read this way, or it would stop being seen while still online.
+            items = jsonld_jobs(page.text, url, lenient=True)
+        posting: dict | None
         if items:
             data = items[0]
-            if _closed(data.get("validThrough")):
+            if expired_posting(items, page, url, source["id"]):
                 continue  # the employer says it is over: an old page must not come in as a new vacancy
             location, lat, lon = jsonld_location(data, legacy=legacy)
             posting = {
@@ -252,7 +272,6 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
 
 
 _END_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}")  # year first or day first; nothing else is trusted
-_ZONE = re.compile(r"(?:Z|[+-]\d\d:?\d\d)$")
 
 
 def _closed(valid_through) -> bool:
@@ -264,10 +283,30 @@ def _closed(valid_through) -> bool:
     if not end or not 2000 <= end.year < 9999:  # 9999 is "never": moving it to another zone would overflow
         return False
     local = ZoneInfo("Europe/Amsterdam")
-    days = [end.astimezone(local).date()] if ":" in text and _ZONE.search(text) else []
-    with suppress(ValueError):  # written day first: the parsed day decides
-        days.append(date.fromisoformat(text[:10]))
-    return max(days or [end.date()]) < datetime.now(local).date()
+    today = datetime.now(local).date()
+    try:
+        written = datetime.fromisoformat(text)
+    except ValueError:  # day-first dates have no time zone
+        return end.date() < today
+    if written.tzinfo is not None and end.astimezone(local).date() >= today:
+        return False
+    return written.date() < today
+
+
+def expired_posting(items: list[dict], page, url: str, source_id: str) -> bool:
+    """A capped feed can retire an old vacancy only with evidence for this exact URL."""
+    posting = items[0]
+    if not _closed(posting.get("validThrough")):
+        return False
+    # A featured vacancy may name the surrounding page as mainEntityOfPage.
+    identity = posting.get("url") or posting.get("@id") or posting.get("mainEntityOfPage")
+    direct = False
+    if not identity and len(items) == 1:
+        with suppress(RuntimeError):  # an offline response may not have a request URL
+            direct = str(page.url).rstrip("/") == url.rstrip("/")
+    if direct or _matches_page({"url": identity}, url):
+        checked_detail(source_id, url, closed=True)
+    return True
 
 
 scan = _scan_sitemap_jsonld

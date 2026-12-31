@@ -10,14 +10,14 @@ from __future__ import annotations
 import re
 
 from . import cv_text, profile, store
+from .profile_sections import body_lines
 from .workspace_paths import profile_file
 
-PHONE = re.compile(r"(?<![\w.])\+?\d[\d ()\-]{8,}\d(?![\w.])")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 NOTES = re.compile(
     r"\b(bron|toegevoegd|te bevestigen|waarschuwing|status|voorstel|aantekening)",
     re.IGNORECASE,
 )
+
 def _public(sections: list[dict]) -> list[dict]:
     return [item for item in sections if not item.get("private", profile.is_hidden_heading(item["heading"]))]
 
@@ -69,16 +69,34 @@ def contact_apart(markdown: str) -> tuple[str, dict]:
     sections = profile.split_sections(markdown)
     changed = False
     for item in _public(sections):
-        text = cv_text.strip_contact(item["text"])
+        if item["conversation"]:
+            continue
+        text = "\n".join(
+            line if hidden else cv_text.strip_contact(line)
+            for line, hidden in body_lines(item["text"], skip=(profile.ANSWERS_HEADING.casefold(),))
+        ).strip()
         if text != item["text"].strip():
             item["text"], changed = text, True
-    return (profile.join_sections(sections) if changed else markdown), found
+    # A heading guessed to be a name was never removed or confirmed.
+    return (profile.join_sections(sections) if changed else markdown), {
+        key: value for key, value in found.items() if key in ("email", "phone", "linkedin")
+    }
 
 
 def lost_back(markdown: str, previous: str) -> str:
     """The parts that fell away, added back from the previous version."""
     missing = lost(markdown, previous)
-    return profile.join_sections([*profile.split_sections(markdown), *missing]) if missing else markdown
+    if not missing:
+        return markdown
+    sections = profile.split_sections(markdown)
+    hidden = [(item["heading"], item["text"]) for item in sections if item["private"]]
+    at = next((index for index, item in enumerate(sections) if item["private"]), len(sections))  # not under Privé
+    for cut in (at, len(sections)):
+        text = profile.join_sections([*sections[:cut], *missing, *sections[cut:]])
+        still = [(item["heading"], item["text"]) for item in profile.split_sections(text) if item["private"]]
+        if all(item in still for item in hidden):  # a heading put in between must never end a hidden part
+            return text
+    return markdown
 
 
 def warnings(markdown: str, previous: str | None = None) -> list[dict]:
@@ -87,7 +105,13 @@ def warnings(markdown: str, previous: str | None = None) -> list[dict]:
     public = _public(sections)
     found: list[dict] = []
 
-    contact = [item["heading"] or "het begin" for item in public if PHONE.search(item["text"]) or EMAIL.search(item["text"])]
+    contact = []
+    for item in public:
+        if item["conversation"]:
+            continue
+        text, _ = profile.partition_body(item["text"], skip=(profile.ANSWERS_HEADING.casefold(),))
+        if cv_text.has_contact(text):
+            contact.append(item["heading"] or "het begin")
     if contact:
         found.append({
             "title": "Contactgegevens staan in je openbare profiel",

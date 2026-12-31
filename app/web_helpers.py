@@ -6,7 +6,7 @@ import difflib
 import json
 import logging
 from datetime import UTC, datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from . import (
     career_position,
@@ -38,7 +38,7 @@ def _profile_meta() -> dict:
 def _profile_context(**extra) -> dict:
     from .workflows import proposal_failure
 
-    status = store.meta_get("bootstrap_status", "idle")
+    status = store.meta_get("bootstrap_status") or "idle"
     draft_pair = profile.pending_draft()
     draft = draft_pair[1] if draft_pair else None
     current = profile.read_profile()
@@ -75,8 +75,6 @@ def _profile_context(**extra) -> dict:
             json.dumps(draft["preferences"], indent=2, ensure_ascii=False) if draft else ""
         ),
         "new_answer_chars": len(profile.new_answer_log()),
-        "consolidation_cost_note": profile.CONSOLIDATION_COST_NOTE,
-        "private_note": "De privésectie wordt nooit naar documenten of matching gestuurd.",
     }
     context.update(extra)
     context["position"] = career_position.load()
@@ -100,10 +98,24 @@ def _jobs_return_target(url: str) -> str:
         parts = urlsplit(url)
     except ValueError:
         return "/jobs"
-    valid_path = parts.path in ("/", "/jobs") or (  # "/": choices made on the overview
+    valid_path = parts.path in ("/", "/jobs", "/jobs/doorlopen", "/sollicitaties") or (  # "/": choices made on the overview
         parts.path.startswith("/jobs/") and parts.path.removeprefix("/jobs/").isdigit()
     )
     return url if not parts.scheme and not parts.netloc and valid_path else "/jobs"
+
+
+def remembered_list(request, return_to: str) -> str:
+    """The list someone came from. No address in the link (back from the studio, after an action):
+    the one remembered for this account, never another account's in the same browser."""
+    owner, _, kept = unquote(request.cookies.get("jobs_return", "")).partition("|")
+    target = _jobs_return_target(return_to or (kept if owner == tenancy.user_id() else ""))
+    known = target == "/#vijf" or urlsplit(target).path in ("/jobs", "/jobs/doorlopen", "/sollicitaties")
+    return target if known else "/jobs"
+
+
+def remember_list(response, target: str) -> None:
+    response.set_cookie("jobs_return", quote(f"{tenancy.user_id()}|{target}", safe=""), max_age=6 * 3600,
+                        httponly=True, samesite="lax", path="/jobs", secure=config.cookie_secure())
 
 
 def _with_done(url: str, job_id: int, done: str) -> str:

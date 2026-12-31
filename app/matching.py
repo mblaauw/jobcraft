@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from . import (
+    ai_budget,
     decision_batch,
     feedback,
     geo,
@@ -24,8 +25,9 @@ from .ai_budget import (
     record_result,
     round_cost,
 )
-from .config import env
-from .llm_client import LLMSchemaError
+from .config import number
+from .llm_client import LLMAuthError, LLMRateLimited, LLMSchemaError
+from .llm_schemas import Verdict
 from .scoring import digests
 
 # Bump when the matcher prompt or its instructions change: cached verdicts must
@@ -49,16 +51,8 @@ class InvalidVerdict(ValueError):
 
 
 def _parse_verdict(text: str) -> dict:
-    data = parse_json_object(text)
-    score = data.get("score")
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        raise ValueError("matcher score missing or not numeric")
-    return {
-        "score": max(0, min(100, float(score))),
-        "why": str(data.get("why") or "").strip(),
-        "concerns": [str(x) for x in (data.get("concerns") or [])][:8],
-        "questions_for_employer": [str(x) for x in (data.get("questions_for_employer") or [])][:6],
-    }
+    verdict = Verdict.model_validate(parse_json_object(text))
+    return {**verdict.model_dump(), "why": verdict.why.strip()}
 
 
 def verdict_prompt(job, preferences: dict, profile_md: str) -> str:
@@ -174,21 +168,32 @@ def signal_one(
     facts = known["answers"] if known and known.get("key") == fact_key else None
     if (facts is None) + 1 > calls_left:
         return None
-    if facts is None:
-        if budget_reached(jev=True):
-            return None
-        facts = _ask_system_one(job, systemone.compose_facts_state(job), systemone.facts_questions())
-        store.save_job_facts(job["id"], fact_key, facts)
-    if budget_reached(jev=True) or not _systemone_calls_left():
+    signal_digest = systemone.signals_digest(excerpt, preferences=preferences, questions=questions)
+
+    def still_needed() -> bool:
+        return signal_digest == systemone.signals_digest() and decision_batch.dispatchable(job, digest_base)
+
+    try:
+        with ai_budget.while_current(still_needed):
+            if facts is None:
+                if budget_reached(jev=True) or not still_needed():
+                    return None
+                facts = _ask_system_one(job, systemone.compose_facts_state(job), systemone.facts_questions())
+                store.save_job_facts(job["id"], fact_key, facts)
+            if budget_reached(jev=True) or not _systemone_calls_left():
+                return None
+            if not still_needed():
+                return None
+            answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
+            answers.update(
+                _ask_system_one(
+                    job,
+                    systemone.compose_state(job, excerpt, preferences=preferences),
+                    systemone.personal_questions(questions),
+                )
+            )
+    except ai_budget.RequestCancelled:
         return None
-    answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
-    answers.update(
-        _ask_system_one(
-            job,
-            systemone.compose_state(job, excerpt, preferences=preferences),
-            systemone.personal_questions(questions),
-        )
-    )
     signals = systemone.signals_from_answers(answers, questions)
     raw = json.dumps(signals, ensure_ascii=False)
     rank, _ = ranking.rank_for({**job, "typed_signals": raw}, preferences, feedback_data, signals, digest_base)
@@ -196,19 +201,30 @@ def signal_one(
         job["id"],
         rank,
         raw,
-        systemone.signals_key(job, excerpt, preferences=preferences, questions=questions),
+        systemone.job_signals_key(job, signal_digest),
         float(signals["confidence"]),
         expected_vote=int(job["vote"] or 0),
     )
     return signals
 
 
-def judge(mgr, job, preferences, profile_md, feedback_data, digest_base) -> float:
-    """One full LLM verdict, stored on the job; returns its score."""
+def judge(mgr, job, preferences, profile_md, feedback_data, digest_base) -> float | None:
+    """One full LLM verdict, or None when the queued request no longer applies."""
     job = ranking.for_display(job, digest_base, systemone.signals_digest(profile_md, preferences=preferences))
     digest = job_match_digest(digest_base, job)
     base, notes = rule_score(job, preferences, feedback_data)
-    text, usage = mgr.generate(verdict_prompt(job, preferences, profile_md), agent="matcher")
+    prompt = verdict_prompt(job, preferences, profile_md)
+
+    def still_needed() -> bool:
+        return digest_base == current_digest() and decision_batch.dispatchable(job, digest_base)
+
+    if not still_needed():
+        return None
+    try:
+        with ai_budget.while_current(still_needed):
+            text, usage = mgr.generate(prompt, agent="matcher")
+    except ai_budget.RequestCancelled:
+        return None
     # A completed paid call must be accounted for even when its answer
     # cannot be parsed. Record before validating the provider text.
     record_result(usage, "matching", "matcher")
@@ -225,7 +241,7 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base) -> floa
     return float(verdict["score"])
 
 
-def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
+def match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict:
     """Report all ledger charges, including incomplete responses and retries."""
     with round_cost() as total:
         summary = _match_jobs(mgr, limit)
@@ -233,13 +249,13 @@ def match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     return summary
 
 
-def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
-    limit = limit or int(env("MATCH_BATCH"))
+def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict:
+    limit = limit or number("MATCH_BATCH")
     preferences = profile.read_preferences()
     profile_md = profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2)
     feedback_data = feedback.load()
     digest_base = current_digest(preferences, profile_md)
-    summary = {
+    summary: dict = {
         "matched": 0,
         "failed": 0,
         "signals": 0,
@@ -252,8 +268,8 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
     # Batches keep going while the best-ranked vacancies still wait and the day's calls
     # allow, so a scan that brings in thousands does not leave the top of the list unassessed.
     if systemone.enabled():
-        incomplete = set()
-        for _ in range(max(1, int(env("SYSTEMONE_ROUNDS")))):
+        incomplete: set[int] = set()
+        for _ in range(max(1, number("SYSTEMONE_ROUNDS"))):
             before = summary["signals"]
             with geo.remembered_home():  # read once per batch; it was read again for every vacancy
                 outcome = _system_one_round(preferences, feedback_data, digest_base, summary, incomplete)
@@ -294,12 +310,23 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
         if budget_reached():
             summary["budget_reached"] = True
             break
-        summary["escalated" if index < len(candidates) else "sampled"] += 1
+        lane = "escalated" if index < len(candidates) else "sampled"
+        summary[lane] += 1
         try:
-            judge(mgr, job, preferences, profile_md, feedback_data, digest_base)
+            with decision_batch.assessment_lock(job["id"]):
+                score = judge(mgr, job, preferences, profile_md, feedback_data, digest_base)
+            if score is None:
+                summary[lane] -= 1  # Skipped before dispatch, so no attempt to report.
+                continue
             summary["matched"] += 1
         except BudgetExceeded:
             summary["budget_reached"] = True
+            break
+        except (LLMAuthError, LLMRateLimited) as exc:
+            # A refused key or a rate limit meets every next vacancy too: stop instead of paying to hear it again.
+            summary["failed"] += 1
+            summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
+            summary["refused"] = True  # the task must not start the next round either
             break
         except Exception as exc:
             summary["failed"] += 1
@@ -313,6 +340,9 @@ def _match_jobs(mgr: llm.ServerManager, limit: int | None = None) -> dict:
                 store.meta_set(FAILED_KEY, json.dumps({"day": now_local().date().isoformat(), "ids": sorted(failed_today)[-200:]}))
 
     # Blend the new LLM verdicts into the deterministic rank, then report where things stand.
+    # Wishes and votes can change while a round runs: the order written last must follow the current ones.
+    preferences, feedback_data = profile.read_preferences(), feedback.load()
+    digest_base = current_digest(preferences, profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2))
     ranking.rerank_all(preferences, feedback_data, digest_base)
     summary["remaining"] = ranking.queue_depth(digest_base)
     summary["routes"] = ranking.route_counts(digest_base)

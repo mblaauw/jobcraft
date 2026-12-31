@@ -19,8 +19,16 @@ def load() -> dict:
     return data if isinstance(data, dict) else {"text": ""}
 
 
+class TooLong(ValueError):
+    """Refuse, never cut: the end of someone's notes would disappear without a word."""
+
+
 def save(text: str) -> None:
-    clean = text.replace("\r\n", "\n").strip()[:MAX_CHARS]
+    clean = text.replace("\r\n", "\n").strip()
+    if len(clean) > MAX_CHARS:
+        raise TooLong(
+            "Je notities zijn te lang om op te slaan (maximaal 50.000 tekens). Kort ze in en probeer opnieuw."
+        )
     store.meta_set(KEY, json.dumps({"text": clean, "updated_at": now_iso()}, ensure_ascii=False))
 
 

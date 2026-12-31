@@ -13,6 +13,7 @@ from . import (
     career_position,  # noqa: F401  (registers its task)
     config,
     cv_ai,  # noqa: F401  (registers its tasks)
+    cv_model,
     digest,
     document_pipeline,
     feedback,
@@ -23,6 +24,7 @@ from . import (
     notifications,
     paid_work,  # noqa: F401  (registers its tasks)
     profile,
+    profile_sections,
     ranking,
     runtime,
     sources,
@@ -33,7 +35,7 @@ from . import (
 )
 from .ai_budget import budget_reached as _budget_reached
 from .ai_budget import record_result
-from .config import env
+from .config import env, number
 from .llm_client import LLMAuthError, LLMRateLimited
 from .runtime import get_manager
 
@@ -49,7 +51,7 @@ def _run_scan() -> dict | tasks.Failed:
         feedback.refresh_document_frequency()
         _refresh_index()
         store.meta_set("scan_summary", json.dumps(summary, ensure_ascii=False))
-        result = summary
+        result: dict | tasks.Failed = summary
         failed = len(summary.get("errors", []))
         if failed:
             partial = bool(summary.get("new") or summary.get("updated")) or any(
@@ -113,9 +115,11 @@ def _run_match() -> tasks.Failed | None:
     try:
         summary: dict = {}
         status = "done"
-        for _ in range(max(1, int(env("MATCH_AUTO_ROUNDS")))):
+        for _ in range(max(1, number("MATCH_AUTO_ROUNDS"))):
             if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
+                if not summary:
+                    ranking.rerank_all()  # free, and the page says the order was updated: new wishes and votes still count
                 break
             current = matching.match_jobs(runtime.manager)
             for key in ("matched", "failed", "signals", "escalated", "sampled", "cost_usd"):
@@ -125,6 +129,8 @@ def _run_match() -> tasks.Failed | None:
             summary["routes"] = current.get("routes") or summary.get("routes") or {}
             if current.get("budget_reached"):
                 status = "budget"
+                break
+            if current.get("refused"):
                 break
             if current.get("incomplete_fit") or not (current.get("matched") or current.get("signals")):
                 break
@@ -151,6 +157,7 @@ def _run_match() -> tasks.Failed | None:
         message = "Het beoordelen van de vacatures is mislukt."
         store.meta_set("match_status", f"error: {message}")
         return tasks.Failed(message)
+    return None
 
 
 DOC_STALE_SECONDS = 15 * 60
@@ -216,10 +223,10 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
         if _budget_reached():
             store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": AI_LIMIT, "started_at": started}))
             return tasks.Failed(AI_LIMIT)
-        job = store.get_job(job_id)
-        if not job:
+        vacancy = store.get_job(job_id)
+        if not vacancy:
             raise RuntimeError("vacature niet gevonden")
-        job = dict(job)
+        job = dict(vacancy)
         mgr = get_manager()
         version = None
         if kind == "plan":
@@ -267,6 +274,7 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
         store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, "started_at": started,
                                        "finished_at": datetime.now(UTC).isoformat(), **retry}))
         return tasks.Failed(message, {"partial": True, **retry} if retry else None)
+    return None
 
 
 PROPOSAL_STALE = "Je profiel, voorkeuren of antwoorden zijn gewijzigd. Maak een nieuw voorstel."
@@ -303,6 +311,8 @@ def _run_bootstrap() -> tasks.Failed | None:
         record_result(usage, "consolidation", "writer")
         # Provider diagnostics follow ai_log's opt-in and retention policy.
         data = profile.parse_consolidation(text)
+        if cv_model.load() is not None:  # Mijn cv owns these parts; a proposal that forgets one must not empty it
+            data["profile_md"] = profile_sections.keeping(data["profile_md"], profile.read_profile(), cv_model.SECTIONS)
         with editing():
             if not profile.pending_draft():
                 profile.save_draft(
@@ -327,6 +337,7 @@ def _run_bootstrap() -> tasks.Failed | None:
             message = PROPOSAL_AUTH
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
+    return None
 
 
 @tasks.handler("digest")

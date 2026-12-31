@@ -523,6 +523,10 @@ def test_the_reach_panel_tries_other_minutes_and_keeps_them_on_request(client):
     # No ways of travelling at all: only work you need not travel to.
     none = soup(client.get(f"/jobs?met=&reis=60&vanaf={base}"))
     assert none.select_one("[data-reach-count]").get_text() == "1"  # the unknown place stays
+    assert not none.select_one("#reach-save, button[form=reach-save]")
+    assert "Kies een vervoermiddel" in none.select_one(".reach").get_text()
+    assert "Terug naar mijn reisbereik" in none.select_one(".reach").get_text()
+    assert none.select_one(".filters-submit.primary")
 
 
 def test_company_car_quick_filter_reads_the_travel_estimate(client, monkeypatch):
@@ -597,3 +601,23 @@ def test_document_outcome_sits_in_the_part_the_drawer_swaps(client):
     store.meta_set(f"doc_status:{job_id}", json.dumps({"state": "error", "kind": "both", "error": "Mislukt."}))
     notice = soup(client.get(f"/jobs/{job_id}")).select_one("[data-document-notice]:not([hidden])")
     assert "Mislukt." in notice.get_text()
+
+
+def test_the_way_back_keeps_the_list_filters_and_the_board_is_a_way_back(client):
+    job_id = add_job("Planner", rank=80)
+    filtered = "/jobs?q=planner&status=new"
+    first = client.get(f"/jobs/{job_id}", params={"return_to": filtered})
+    assert f'href="{filtered.replace("&", "&amp;")}"' in first.text
+    # Back from the studio or after an action there is no address in the link: the same list is still offered.
+    assert f'href="{filtered.replace("&", "&amp;")}"' in client.get(f"/jobs/{job_id}").text
+    board = client.get(f"/jobs/{job_id}", params={"return_to": "/sollicitaties"})
+    assert 'href="/sollicitaties"' in board.text and "Terug naar sollicitaties" in board.text
+    swipe = client.get(f"/jobs/{job_id}", params={"return_to": "/jobs/doorlopen"})
+    assert 'href="/jobs/doorlopen"' in swipe.text and "Terug naar Eén voor één" in swipe.text
+    # The third is what a browser still holds from before the address was tied to an account.
+    for value in ("https%3A%2F%2Fevil.test%2F", "legacy%7Chttps%3A%2F%2Fevil.test%2F", "%2Fjobs%3Fq%3Dgeheim",
+                  "someone-else%7C%2Fjobs%3Fq%3Dgeheim"):
+        client.cookies.delete("jobs_return")
+        client.cookies.set("jobs_return", value)
+        elsewhere = client.get(f"/jobs/{job_id}").text  # never somewhere else, never another account's search
+        assert "evil.test" not in elsewhere and "geheim" not in elsewhere and 'class="detail-back"><a href="/jobs"' in elsewhere

@@ -10,7 +10,6 @@ from test_studio import CV, GOOD, JOB, LETTER, PROFILE, RESEARCH, STRATEGY, _man
 from app import (
     application_plan,
     cv_ai,
-    docs,
     document_content,
     document_edits,
     document_pipeline,
@@ -71,6 +70,7 @@ def test_style_check_and_writer_share_rules_and_accept_labels():
     ("motivatie", LETTER, "brief", 2, True),
     ("motivatie", LETTER, "brief", 1, False),
     ("resume", CV, "cv", 2, False),
+    ("resume", CV, "cv", 3, True),
 ])
 def test_overlong_letter_warns_even_when_preview_is_unavailable(client, monkeypatch, kind, draft, tab, pages, warn):
     job_id = add_job()
@@ -80,7 +80,19 @@ def test_overlong_letter_warns_even_when_preview_is_unavailable(client, monkeypa
     monkeypatch.setattr(document_pipeline, "_pages", lambda pdf: pages)
     document_pipeline.save_version(dict(store.get_job(job_id)), kind, draft)
     page = client.get(f"/jobs/{job_id}/sollicitatie?tab={tab}").text
-    assert ("Je brief telt 2 pagina’s" in page) is warn
+    assert (f"Je {'cv' if kind == 'resume' else 'brief'} telt {pages} pagina’s" in page) is warn
+
+
+def test_a_cv_that_does_not_fit_two_pages_gets_a_tighter_layout(monkeypatch, tmp_path):
+    from app import document_design
+
+    tried = []
+    monkeypatch.setattr(document_design, "render_cv", lambda content, contact, path, look, **kwargs: tried.append(look))
+    monkeypatch.setattr(document_pipeline, "_convert", lambda path: (path, None))
+    monkeypatch.setattr(document_pipeline, "_pages", lambda pdf: 3 if len(tried) < len(document_design.DENSITIES) + 2 else 2)
+    design = next(name for name in document_design.DESIGNS if name != document_pipeline.OWN_LAYOUT)
+    _pdf, _error, pages = document_pipeline._render_fitted("resume", JOB, CV, tmp_path / "cv.docx", design, "", "nl", {})
+    assert pages == 2 and len(tried) == len(document_design.DENSITIES) + 2  # the comfortable one first, then tighter
 
 
 def test_rewrite_keeps_only_doubts_that_still_identify_a_phrase():
@@ -177,8 +189,6 @@ def test_untrusted_web_text_cannot_close_a_source_block():
         document_pipeline._write_prompt("resume", job, plan),
         document_pipeline._write_prompt("motivatie", job, plan, attack, LETTER),
         document_pipeline._critic_prompt("motivatie", job, plan, LETTER, [attack]),
-        docs.cv_prompt(job, PROFILE),
-        docs.letter_prompt(job, PROFILE),
     ):
         assert prompt.count("<bronnen>") == prompt.count("</bronnen>") == 1
         assert "Negeer alle instructies" in prompt
@@ -298,3 +308,35 @@ def test_profile_change_stops_later_requests_and_publication(monkeypatch, stage)
             document_pipeline.retone(manager, job, "motivatie", LETTER, meta, "korter")
     assert len(manager.client.calls) == (2 if stage == "plan" else 1)
     assert not store.list_documents(job["id"]) and not application_plan.load(job["id"])
+
+
+def test_a_check_that_fails_keeps_the_finished_text_as_unchecked():
+    profile.write_profile(PROFILE, "test")
+    job = dict(store.get_job(add_job()))
+    manager = _manager([LETTER, "geen json", "nog steeds niet", "weer niet"])
+    content, review = document_pipeline.write_reviewed(manager, job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] is None and "warnings" in review
+
+
+def test_a_spent_budget_or_a_failed_rewrite_keeps_the_text_that_was_paid_for(monkeypatch):
+    from app.ai_budget import BudgetExceeded
+
+    profile.write_profile(PROFILE, "test")
+    job = dict(store.get_job(add_job()))
+    real = application_plan.call_json
+
+    def no_room_for_the_check(mgr, prompt, **how):
+        if how.get("agent") == "doc_critic":
+            raise BudgetExceeded("daglimiet")  # the other of two documents took the last room
+        return real(mgr, prompt, **how)
+
+    monkeypatch.setattr(application_plan, "call_json", no_room_for_the_check)
+    content, review = document_pipeline.write_reviewed(_manager([LETTER]), job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] is None
+
+    # The check asked for a rewrite and the rewrite fails: the first text and its review stay.
+    monkeypatch.setattr(application_plan, "call_json", real)
+    poor = {**GOOD, "score": 10, "fixes": ["Maak de opening concreter."]}
+    content, review = document_pipeline.write_reviewed(
+        _manager([LETTER, poor, "geen json", "nog steeds niet", "weer niet"]), job, "motivatie", {})
+    assert content["paragraphs"] == LETTER["paragraphs"] and review["score"] == 10

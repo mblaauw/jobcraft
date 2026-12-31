@@ -1,6 +1,6 @@
 {# Meer over jou: the public profile text that is neither CV nor wishes, with its warnings. #}
 {% set sections = (profile_sections or []) | selectattr('text') | rejectattr('heading', 'in', elsewhere or []) | list %}
-{% if sections or profile_warnings or unread %}
+{% if sections or profile_warnings or unread or filtered_lines %}
 <section class="section profile-more" id="overzicht" aria-labelledby="overzicht-title">
   <div class="panel-head"><h2 id="overzicht-title">Meer over jou</h2>{% if bootstrapped_at %}<span class="small subtle">Laatst bijgewerkt {{ ui.nl_date(bootstrapped_at) }}</span>{% endif %}</div>
   <p class="small muted">Wat Jobcraft verder over je weet, uit je gesprekken en eerdere teksten. De AI leest dit net als je cv. Klopt iets niet, pas dat stuk dan aan.</p>
@@ -11,6 +11,7 @@
     {% endfor %}
   </div>
   {% endif %}
+  {% include "_contact_filter.html" %}
   {% if unread %}
   <details class="cv-note" data-unread>
     <summary><span><strong>AI leest {{ unread | length }} {{ 'deel' if unread | length == 1 else 'delen' }} van je profiel niet helemaal.</strong> Bekijk waar het stopt.</span>{{ ui.icon('chevron-down', 'chev') }}</summary>

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from docx import Document
+from docx.document import Document as WordDocument
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -70,7 +71,7 @@ def look(design: str = DEFAULT_DESIGN, colour: str = DEFAULT_COLOUR, density: in
 # ---------------------------------------------------------------- word primitives
 
 
-def _new_document(the_look: Look) -> Document:
+def _new_document(the_look: Look) -> WordDocument:
     document = Document()
     section = document.sections[0]
     section.page_width, section.page_height = Cm(PAGE_WIDTH_CM), Cm(29.7)

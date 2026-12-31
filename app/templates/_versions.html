@@ -19,4 +19,5 @@
     <li class="subtle">Nog geen eerdere versies.</li>
     {% endfor %}
   </ol>
+  {% if history | length >= 15 and not request.query_params.get('alles') %}<p class="small"><a href="/profile?tab=versies&amp;alles=1">Toon ook oudere wijzigingen</a></p>{% endif %}
 </section>

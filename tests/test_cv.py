@@ -123,6 +123,8 @@ def test_each_coach_action_does_what_it_says(client, cv):
     assert [note["state"] for note in cv_ai.notes()["notes"]] == ["done", "done", "done", "dismissed"]
     assert not cv_ai.view(data)["stale"]
     assert "van de coach open" not in client.get("/jobs").text  # nothing left, so no count beside Profiel
+    client.post("/profile/cv/coach/n1", data={"actie": "antwoord", "antwoord": "Ongeveer 25 per week"})  # sent twice
+    assert [p["text"] for p in cv_model.load()["roles"][0]["points"]].count("Ongeveer 25 per week") == 1
 
 
 def test_the_navigation_shows_how_many_coach_notes_are_open(client, cv):
@@ -251,3 +253,215 @@ def test_blocked_cv_replacement_stays_editable_and_stale_retry_needs_review(clie
     page = client.post(url, data={**saved, "actie": "delen", "tekst": "stale " * 60})
     assert "al afgehandeld" in page.text and cv_ai.pending_import()["text"] == "Andere tekst"
     assert not tasks.open_count()
+
+
+HIDDEN = {**READ, "roles": [
+    {"title": "Adviseur", "organisation": "Alfa BV", "place": "Utrecht", "period": "2019 – 2021",
+     "points": ["Plant de week.", "Adres controleren bij klanten", "Sluit de dag af."]},
+    {"title": "Kok", "organisation": "Gamma", "place": "", "period": "2015 – 2019", "points": ["Kookt."]},
+]}
+
+
+def test_a_line_the_privacy_rules_hide_does_not_flatten_or_move_the_jobs(client):
+    """The hiding rules stay as they are (issue 185); the editor must not lose its parts over them."""
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    data = cv_model.load()
+    assert [(role["title"], role["organisation"], role["period"]) for role in data["roles"]] == [("Adviseur", "Alfa BV", "2019 – 2021")]
+    assert "Gamma" not in json.dumps(data, ensure_ascii=False)  # the coach reads load(): hidden text stays out
+    data["summary"] = "Nieuwe samenvatting."
+    cv_model.save(data, note="edit")
+    assert cv_model.load()["roles"][0]["organisation"] == "Alfa BV"
+    text = profile.read_profile()
+    assert text.count("Kok | Gamma") == 1 and "Adres controleren bij klanten" in text
+
+    # The hidden lines continue the last visible job: removing that job would hand them to another one.
+    client.get("/profile")
+    gone = client.post(f"/profile/cv/functie/{data['roles'][0]['id']}/verwijderen", data={"base": cv_model.digest(cv_model.load())})
+    assert "verborgen houdt" in gone.text and "Alfa BV" in profile.read_profile()
+
+    # Reading the same CV in again brings those jobs itself, so they are not added a second time.
+    cv_model.save(cv_model.from_read(HIDDEN), note="opnieuw", replacing=True)
+    text = profile.read_profile()
+    assert text.count("Kok | Gamma") == 1 and text.count("Adres controleren bij klanten") == 1
+
+
+def test_a_blank_line_under_a_job_heading_keeps_its_points_with_the_job(cv):
+    profile.merge_sections({"Werkervaring": "### 2019 — Adviseur | Alfa BV\n\n- a1\n- a2\n\n### 2015 — Kok | Zeta\n- k1"})
+    assert [(role["title"], [point["text"] for point in role["points"]]) for role in cv_model.load()["roles"]] == [
+        ("2019 — Adviseur | Alfa BV", ["a1", "a2"]), ("2015 — Kok | Zeta", ["k1"])]
+
+
+def test_a_replaced_cv_without_blank_lines_still_shows_one_job_per_period(cv):
+    profile.merge_sections({"Werkervaring": "2019 - 2021 Adviseur bij Alfa\n- Plant de week.\n2015 - 2019 Kok bij Zeta\n- Kookt."})
+    assert [(role["title"], len(role["points"])) for role in cv_model.load()["roles"]] == [
+        ("2019 - 2021 Adviseur bij Alfa", 1), ("2015 - 2019 Kok bij Zeta", 1)]
+
+
+def test_two_jobs_with_the_same_heading_keep_their_own_ids(cv):
+    twice = {**READ, "roles": [{"title": "Vrijwilliger", "organisation": "", "place": "", "period": "", "points": [text]}
+                               for text in ("Eerste.", "Tweede.")]}
+    cv_model.save(cv_model.from_read(twice), note="twee", replacing=True)
+    profile.merge_sections({"Werkervaring": "### Vrijwilliger\n- Eerste.\n- Erbij.\n\n### Vrijwilliger\n- Tweede."})
+    roles = cv_model.load()["roles"]
+    assert len({role["id"] for role in roles}) == 2 and [len(role["points"]) for role in roles] == [2, 1]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Oud\n\nPrivé\n\nGEHEIM medisch", "Gaf jarenlang Privélessen."),
+    ("Oud\n\nAdres\n\nGEHEIM straat", "Hield Adressen bij."),
+])
+def test_new_section_text_never_uncovers_what_was_hidden_under_it(client, old, new):
+    profile.write_profile(f"# Profiel\n\n## Over mij\n{old}\n", "test")
+    profile.merge_sections({"Over mij": new})
+    text = profile.read_profile()
+    assert "GEHEIM" in text and "GEHEIM" not in profile.public_excerpt(text, 5000)
+
+
+def test_accents_pasted_in_separate_parts_do_not_flatten_the_cv(cv):
+    import unicodedata
+
+    role = cv["roles"][0]
+    role["title"] = unicodedata.normalize("NFD", "Coördinator café")  # as a PDF or a Mac pastes it
+    role["points"][0]["text"] = "Eerste regel\u2028tweede regel"
+    cv_model.save(cv, note="test")
+    loaded = cv_model.load()["roles"][0]
+    assert loaded["organisation"] == "Voorbeeldbedrijf" and loaded["period"] == "jun 2024 – heden"
+    assert [point["source"] for point in loaded["points"]] == ["cv", "cv"]
+
+
+def test_putting_back_the_version_before_a_job_was_removed_brings_its_parts_back(cv):
+    before = profile.read_profile()
+    cv["roles"] = cv["roles"][:1]
+    cv_model.save(cv, note="test")
+    assert len(cv_model.load()["roles"]) == 1
+    profile.write_profile(before, "teruggezet")  # what Versies does
+    roles = cv_model.load()["roles"]
+    assert [role["organisation"] for role in roles] == ["Voorbeeldbedrijf", "Rondvaart BV"]
+    assert roles[1]["period"] == "2023 – 2024" and roles[1]["points"][0]["source"] == "cv"
+
+
+def test_a_refused_cv_edit_shows_what_was_typed(client, cv):
+    stale = cv_model.digest(cv)
+    cv["summary"] = "Elders aangepast."
+    cv_model.save(cv, note="ander tabblad")
+    refused = client.post("/profile/cv/over-mij", data={"base": stale, "tekst": "Mijn nieuwe samenvatting die ik net typte."})
+    assert "Mijn nieuwe samenvatting die ik net typte." in refused.text and "niet opgeslagen" in refused.text
+    assert cv_model.load()["summary"] == "Elders aangepast."
+
+
+def test_a_refused_cv_import_keeps_the_checked_text(client, cv):
+    text = "Planner bij Voorbeeldbedrijf. " * 6
+    refused = client.post("/profile/cv/inlezen", data={"actie": "delen", "tekst": text, "bron": "tekst", "base": "verouderd"})
+    assert text.strip() in refused.text and "intussen gewijzigd" in refused.text
+    current = client.post("/profile/cv/inlezen", data={"actie": "delen", "tekst": text, "bron": "tekst", "base": cv_model.profile_digest()})
+    assert text.strip() in current.text and "niet beschikbaar" in current.text  # no AI here: still nothing lost
+
+
+def test_older_profile_versions_stay_reachable(client):
+    for number in range(17):
+        profile.write_profile(f"# Profiel\n\n## Kern\nVersie {number} van deze tekst.\n", f"wijziging {number}")
+    page = client.get("/profile?tab=versies").text
+    assert "wijziging 1<" not in page and "Toon ook oudere wijzigingen" in page
+    assert client.get("/profile?tab=versies&alles=1").text.count("/profile/restore/") >= 16
+
+
+def test_a_proposal_that_forgets_the_cv_parts_does_not_empty_mijn_cv(cv):
+    from app import profile_sections
+
+    proposal = "# Profiel\n\n## Zoekprofiel\nBuiten, mensen en vaste dagen.\n"
+    kept = profile_sections.keeping(proposal, profile.read_profile(), cv_model.SECTIONS)
+    assert "## Zoekprofiel\nBuiten, mensen en vaste dagen." in kept and "## Privé" not in kept
+    profile.write_profile(kept, "voorstel overgenomen")
+    assert [role["organisation"] for role in cv_model.load()["roles"]] == ["Voorbeeldbedrijf", "Rondvaart BV"]
+    assert profile_sections.keeping(kept, profile.read_profile(), cv_model.SECTIONS) == kept
+
+
+def test_the_editor_only_removes_a_list_marker_never_part_of_the_text(cv):
+    assert cv_model.lines("- gewoon\n* ster\n-5 graden gewerkt\n**Vet** punt\n• bol") == ["gewoon", "ster", "-5 graden gewerkt", "**Vet** punt", "bol"]
+    points = cv_model.points_from_lines([], "-5 graden gewerkt\n**Vet** punt")
+    cv["roles"][0]["points"] = points
+    cv_model.save(cv, note="test")
+    assert [point["text"] for point in cv_model.load()["roles"][0]["points"]] == ["-5 graden gewerkt", "**Vet** punt"]
+
+
+def test_the_coach_prompt_leaves_out_an_address_like_every_other_prompt(cv):
+    cv["roles"][0]["points"].append({"id": "px1", "text": "Bereikbaar op Proefstraat 67, 1234 AB Utrecht", "source": "eigen"})
+    compact = cv_ai._compact(cv)
+    assert "Proefstraat" not in compact and "1234 AB" not in compact
+    assert f"[{cv['roles'][0]['id']}]" in compact and "Stelt offertes op" in compact
+
+
+def test_a_cv_file_above_five_megabytes_is_refused_with_a_reason(client):
+    client.headers.pop("x-csrf-token", None)  # as a browser sends it: the token travels in the form
+    from bs4 import BeautifulSoup
+
+    token = BeautifulSoup(client.get("/profile?tab=cv").text, "html.parser").select_one('input[name="_csrf"]')["value"]
+    answer = client.post(
+        "/profile/cv/inlezen",
+        data={"_csrf": token, "bron": "bestand"},
+        files={"bestand": ("cv.pdf", b"x" * 6_000_000, "application/pdf")},
+    )
+    assert answer.status_code == 200 and "maximaal 5 MB" in answer.text
+
+
+def test_a_soft_line_break_never_uncovers_a_line_the_privacy_rules_hide(cv):
+    cv["summary"] = "Planner.\x0bGeboortedatum: 1-1-1980\rAdres: Voorbeeldstraat 1"  # soft breaks, as pasted from Word
+    cv_model.save(cv, note="test")
+    assert "Planner." in profile.read_public_excerpt()
+    assert "1980" not in profile.read_public_excerpt() and "Voorbeeldstraat" not in profile.read_public_excerpt()
+    assert "1980" not in cv_ai._compact(cv_model.load())
+
+
+def test_a_private_cv_part_stays_private_and_a_bare_heading_does_not_empty_one(cv):
+    from app import profile_sections
+
+    current = "# Profiel\n\n## Kern\nPlanner.\n\n## Talen\n- Nederlands\n\n# Privé\ngeheim\n\n## Werkervaring\nGEHEIM ontslag\n"
+    proposal = "# Profiel\n\n## Kern\nPlanner met ervaring.\n\n## Talen\n"
+    kept = profile_sections.keeping(proposal, current, cv_model.SECTIONS)
+    assert "GEHEIM" not in kept and "GEHEIM" not in profile.public_excerpt(kept, 5000)
+    assert kept.count("## Talen") == 1 and "- Nederlands" in kept
+
+
+def test_jobs_keep_their_parts_whatever_hides_or_separates_them(client):
+    import unicodedata
+
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    read = {**HIDDEN, "roles": [{**HIDDEN["roles"][0], "title": unicodedata.normalize("NFD", "Coördinator")}, HIDDEN["roles"][1]]}
+    cv_model.save(cv_model.from_read(read), note="test")
+    first = cv_model.load()["roles"][0]
+    assert (first["organisation"], first["period"]) == ("Alfa BV", "2019 – 2021")  # accents and a hidden line together
+    for summary in ("Een.", "Twee."):  # unrelated edits while the second job is not on screen
+        data = cv_model.load()
+        data["summary"] = summary
+        cv_model.save(data, note="edit")
+    profile.write_profile(profile.read_profile().replace("Adres controleren bij klanten", "Controleert klantgegevens"), "herschreven")
+    assert [(role["title"], role["organisation"]) for role in cv_model.load()["roles"]][1] == ("Kok", "Gamma")
+    # One heading further down must not glue the jobs above it together.
+    roles = cv_model._plain_roles("2019 - 2021 Adviseur\n- a\n\n2015 - 2019 Kok\n- k\n\n### Overig\n- o")
+    assert [role["title"] for role in roles] == ["2019 - 2021 Adviseur", "2015 - 2019 Kok", "Overig"]
+    assert cv_model.lines("•Kookt\n-\n- \n* ster\n-5 graden") == ["Kookt", "ster", "-5 graden"]
+
+
+def test_a_job_deleted_in_the_full_text_does_not_stay_stored_out_of_sight(client):
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    text = profile.read_profile()
+    start = text.index("### ", text.index("Kok") - 60)
+    profile.write_profile(text[:start].rstrip() + "\n", "kok weg")  # deleted by the person, in Notities
+    assert "Kok" not in profile.read_profile() and "Kookt" not in profile.read_profile()
+    data = cv_model.load()
+    data["summary"] = "Anders."
+    cv_model.save(data, note="edit")
+    assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)
+
+
+def test_a_hidden_job_whose_heading_was_changed_is_another_job(client):
+    profile.write_profile("# Profiel\n\n## Zoekprofiel\nBuiten.\n", "test")
+    cv_model.save(cv_model.from_read(HIDDEN), note="test")
+    heading = next(line for line in profile.read_profile().splitlines() if line.startswith("### ") and "Kok" in line)
+    profile.write_profile(profile.read_profile().replace(heading, heading + " en afwasser"), "hernoemd")  # in Notities
+    data = cv_model.load()
+    data["summary"] = "Anders."
+    cv_model.save(data, note="edit")
+    assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)  # the old job's parts do not linger

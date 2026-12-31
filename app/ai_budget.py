@@ -8,6 +8,7 @@ stream or crash never frees money whose disposition is unknown.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -25,6 +26,23 @@ INVALID = "De AI-limieten zijn niet veilig ingesteld. Controleer de maxima per a
 
 class BudgetExceeded(RuntimeError):
     """No provider call may start."""
+
+
+class RequestCancelled(Exception):
+    """The job or profile changed before a provider attempt."""
+
+
+_admission: ContextVar[Callable[[], bool] | None] = ContextVar("admission", default=None)
+
+
+@contextmanager
+def while_current(check: Callable[[], bool]) -> Iterator[None]:
+    """Apply the caller's eligibility rule to every retry and fallback."""
+    token = _admission.set(check)
+    try:
+        yield
+    finally:
+        _admission.reset(token)
 
 
 class Booked(dict):
@@ -208,13 +226,13 @@ class Reservation:
         """Only return a verified difference. Retain the full unknown component."""
         raw = raw if isinstance(raw, dict) else {}
         price, valid = _price(raw)
-        confirmed = complete and valid and price is not None
+        confirmed = price if complete and valid else None
         before, after, counted = _tokens(raw, self.maximum.tokens)
         if not complete:
             before, after = max(before + after, self.maximum.tokens), 0
-        charged = price if confirmed else max(price or 0, self.maximum.money)
+        charged = confirmed if confirmed is not None else max(price or 0, self.maximum.money)
         breach = charged > self.maximum.money or (not self.maximum.decisions and before + after > self.maximum.tokens)
-        uncertain = not confirmed or (not self.maximum.decisions and not counted)
+        uncertain = confirmed is None or (not self.maximum.decisions and not counted)
         if not store.usage.settle(
             self.owner, self.receipt, before, after, charged / DENOMINATOR,
             uncertain=uncertain, breach_day=datetime.now(UTC).date().isoformat() if breach else None,
@@ -236,6 +254,11 @@ def reserve(agent: str, *, jev: bool = False) -> Reservation:
     }.get(agent, "documents")
     receipt = "reserved:" + uuid.uuid4().hex
     with store.usage.ledger(owner, writing=True) as ledger:
+        # A vote or profile edit may have committed while BEGIN IMMEDIATE
+        # waited. Admission predicates can only read during this transaction.
+        check = _admission.get()
+        if check and not check():
+            raise RequestCancelled()
         now = datetime.now(UTC)
         day = now.date().isoformat()
         spent = _today(ledger, day)

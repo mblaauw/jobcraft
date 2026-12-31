@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from .. import store
 from ..contracts import ClaimedTask
@@ -31,7 +32,9 @@ def _follow_up(con: sqlite3.Connection, task_id: int) -> None:
     )
 
 
-def claim_next() -> ClaimedTask | None:
+def claim_next(background_room: int | None = None) -> ClaimedTask | None:
+    """`background_room`: how many rounds nobody watches may run at once, so a worker stays free for
+    what a person asked for on screen. None means no limit."""
     with store.connect() as con:
         row = con.execute(
             "UPDATE tasks SET status='running', started_at=?, heartbeat_at=?, "
@@ -45,11 +48,15 @@ def claim_next() -> ClaimedTask | None:
             # Someone is watching the screen for a document; a background match round of
             # minutes must not hold it up. Spending is reserved per attempt, so both may run.
             "  AND NOT (t.kind='document' AND running.kind='match'))) "
+            "AND (? IS NULL OR kind NOT IN ('scan','match','index','digest') OR ("
+            "  SELECT COUNT(*) FROM tasks busy WHERE busy.status='running' "
+            "  AND busy.kind IN ('scan','match','index','digest')) < ?) "
             # Rounds nobody watches go after anything a person is waiting for on screen.
             "ORDER BY kind IN ('scan','match','index','digest'), id LIMIT 1) AND status='queued' RETURNING *",
-            (store.now(), store.now()),
+            (store.now(), store.now(), background_room, background_room),
         ).fetchone()
-        return dict(row) if row else None
+        # RETURNING * contains every task column, including the fields required by handlers.
+        return cast(ClaimedTask, dict(row)) if row else None
 
 
 def heartbeat(task_id: int) -> None:

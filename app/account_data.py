@@ -57,7 +57,7 @@ def _export_files(archive: zipfile.ZipFile, owner: str, documents: set[str]) -> 
 def export_zip() -> bytes:
     owner = tenancy.user_id()
     buffer = io.BytesIO()
-    documents = set()
+    documents: set[str] = set()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         def write_table(table: str, rows: list[dict]) -> None:
             if table == "documents":
@@ -83,7 +83,13 @@ def delete_account() -> None:
         _delete_rows(owner)
         try:
             if workspace.exists():
-                shutil.rmtree(workspace)
+                try:
+                    shutil.rmtree(workspace)
+                except OSError:  # a file in use or a full disk: try once more, then tell the operator where it is
+                    shutil.rmtree(workspace, ignore_errors=True)
+                    if workspace.exists():
+                        logging.getLogger(__name__).error(
+                            "De map van een verwijderd account kon niet worden weggehaald; verwijder hem met de hand: users/%s", owner)
         finally:
             if not account_records.checkpoint():
                 logging.getLogger(__name__).warning("Checkpoint na accountverwijdering uitgesteld door actieve lezer.")

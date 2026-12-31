@@ -5,6 +5,8 @@
   <form method="post" action="/jobs/{{ job['id'] }}/sollicitatie/gegevens" class="contact-form" id="contact-form" data-protect-draft="studio-edits" data-pending-form data-carry="plan-form">
     {% include '_csrf.html' %}
     <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="contact_key" value="{{ contact_key }}">
+    {% if review_contact %}<input type="hidden" name="review_contact" value="1">{% endif %}
     {% for key, label, autocomplete in [('name','Volledige naam','name'), ('email','E-mailadres','email'), ('phone','Telefoon','tel'), ('place','Woonplaats','address-level2'), ('linkedin','LinkedIn','url')] %}
     <div class="field">
       <label for="c-{{ key }}">{{ label }}</label>

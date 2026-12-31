@@ -59,6 +59,7 @@
   --on-moss: #ffffff;
   --lime: #c5ef63;
   --lime-strong: #a9d83f;
+  --lime-hover: #d6f58f;  /* a lime button on a forest panel, under the pointer */
   --lime-soft: #ecf8d0;
   --on-lime: #11342a;
   --selected: #11342a;      /* a chosen chip, the count on the current tab */
@@ -343,7 +344,7 @@ input[type="file"]::file-selector-button:hover { background: var(--surface-2); b
   border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--ink-3); cursor: pointer;
   transition: background-color .12s, color .12s, border-color .12s;
 }
-@media (pointer: coarse) { .icon-button { width: 44px; height: 44px; } }
+@media (pointer: coarse) { .icon-button { width: var(--touch); height: var(--touch); } }
 .icon-button:hover { background: var(--sunk); color: var(--ink); }
 .icon-button:disabled { opacity: .35; cursor: not-allowed; }
 .icon-button[aria-pressed="true"] { color: var(--moss); background: var(--ok-soft); }
@@ -650,7 +651,7 @@ a.vacancy-score:hover { transform: scale(1.06); }
 .next-step p { color: var(--on-forest-2); margin: 0; max-width: 60ch; }
 .next-step .kicker { color: var(--lime); margin-bottom: 6px; }
 .next-step .button.primary { background: var(--lime); border-color: var(--lime); color: var(--on-lime); min-height: var(--touch); padding-inline: var(--sp-5); }
-.next-step .button.primary:hover { background: #d6f58f; border-color: #d6f58f; }
+.next-step .button.primary:hover { background: var(--lime-hover); border-color: var(--lime-hover); }
 .next-step :focus-visible { outline-color: var(--lime); }
 
 /* Two columns of equal weight: what to do, and what is new. */
@@ -795,7 +796,7 @@ a.vacancy-score:hover { transform: scale(1.06); }
 @media (pointer: coarse) and (min-width: 901px) {
   .vacancy-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .vacancy-actions { position: static; }
-  .vacancy-actions .icon-button { width: 44px; height: 44px; }
+  .vacancy-actions .icon-button { width: var(--touch); height: var(--touch); }
   .vacancy-main h3 { padding-right: 0; }
 }
 .vacancy-row:not(:has(.vacancy-actions)) h3 { padding-right: 0; }
@@ -1053,7 +1054,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
 .position-invite p { max-width: 58ch; color: var(--on-forest-2); }
 .position-invite form { margin: var(--sp-4) 0 10px; }
 .position-invite .button.primary { background: var(--lime); border-color: var(--lime); color: var(--on-lime); min-height: var(--touch); }
-.position-invite .button.primary:hover { background: #d6f58f; border-color: #d6f58f; }
+.position-invite .button.primary:hover { background: var(--lime-hover); border-color: var(--lime-hover); }
 .position-next { padding: var(--sp-5) var(--sp-6); margin-bottom: 26px; }
 .position-next h3 { color: var(--white); font-size: var(--fs-md); margin: 0 0 10px; }
 .position-next ol { margin: 0; padding-left: 22px; display: grid; gap: var(--sp-2); line-height: 1.5; }
@@ -1190,7 +1191,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
 /* A page with a single question or task gets a narrow column in the middle of the canvas. */
 .main.is-focused { max-width: calc(720px + 2 * var(--sp-8)); }
 .start-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 14px; padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-3); }
-.start-steps a { display: inline-flex; align-items: center; min-height: 44px; gap: var(--sp-2); }
+.start-steps a { display: inline-flex; align-items: center; min-height: var(--touch); gap: var(--sp-2); }
 .start-steps li { display: flex; align-items: center; gap: var(--sp-2); }
 .start-steps li + li::before { content: ""; width: 20px; height: 1px; background: var(--line-strong); }
 .start-steps span { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line-strong); font-weight: 700; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
@@ -1317,7 +1318,7 @@ details.stage > summary:hover h2 { color: var(--moss); }
   .vacancy-row .vacancy-score strong { font-size: 16px; }
   .vacancy-main h3 { padding-right: 0; }
   .vacancy-actions { position: static; grid-column: 2; margin: 4px 0 -6px -10px; }
-  .vacancy-actions .icon-button { width: 44px; height: 44px; }
+  .vacancy-actions .icon-button { width: var(--touch); height: var(--touch); }
   .job-head { gap: 12px 14px; }
   .job-head h1 { hyphens: auto; font-size: 1.5rem; }
   .vacancy-score.big { --size: 60px; --ring: 4px; }

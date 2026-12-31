@@ -73,7 +73,7 @@ def facts(job: JobRow, preferences: dict, travel: dict, *, stored: bool = False)
     low, high, minimum = eligibility.limits(preferences)
     overlap = eligibility.overlapping_hours(_row_get(job, "hours"), text, low, high) if low or high else None
     pay = wishes.monthly_salary(text, normalized=stored) if minimum else None
-    conflicts = overlap is False or (pay is not None and pay < minimum)
+    conflicts = overlap is False or (minimum is not None and pay is not None and pay < minimum)
     if stored and not search:
         # Legacy rows without search text exclude the company from hard limits.
         conflicts = bool(eligibility.conflicts(job, preferences))
