@@ -6,7 +6,7 @@ import hashlib
 import re
 from html import unescape
 from html.entities import html5
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup, Tag
@@ -40,17 +40,44 @@ def overview_instead(page, url: str) -> bool:
     except RuntimeError:  # a response built without a request
         return False
     here, there = asked.path.rstrip("/"), got.path.rstrip("/")
-    if asked.netloc.removeprefix("www.") != got.netloc.removeprefix("www."):
+    if (asked.hostname or "").removeprefix("www.") != (got.hostname or "").removeprefix("www."):
         return False
+    last = there.rsplit("/", 1)[-1]
+    name, moved = last.lower(), here.lower() != there.lower()  # letter case only counts for the older rule below
+    # "/vacature/planner-12" sent on to "/vacatures", or "/vacature?id=12" to "/vacature": a list under its own name.
+    # With a query the address landed on may still be the vacancy ("/vacatures?id=12"): then the rule below decides.
+    if not got.query and (name in _LIST_PAGES if moved else asked.query and name in (*_LIST_PAGES, "vacature")):
+        return True
     # "/vacature/123/planner" sent on to "/vacature/123" is the same vacancy under a shorter address.
-    return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", there.rsplit("/", 1)[-1])
+    return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", last)
+
+
+_LIST_PAGES = {"vacatures", "vacancies", "jobs", "banen", "careers", "werken-bij"}  # never one vacancy's own address
+
+
+def posting_address(value: object) -> str:
+    """A fragment or a JSON-LD blank node identifies an object, not a page."""
+    if isinstance(value, dict):
+        return posting_address(value.get("@id")) or posting_address(value.get("url"))
+    address = value.strip() if isinstance(value, str) else ""
+    return "" if address.startswith(("#", "_:")) else address
+
+
+def names_page(value: object, url: str) -> bool:
+    address = posting_address(value)
+    if not address:
+        return False
+    try:
+        candidate = urldefrag(urljoin(url, address)).url
+        return candidate.rstrip("/") == urldefrag(url).url.rstrip("/")
+    except ValueError:
+        return False
 
 
 def same_posting(items: list[dict], page, url: str) -> bool:
     """The one posting on the page names the address that was asked for: the vacancy itself, not a list.
     The address landed on proves nothing: a list page may put its own address in the posting it features."""
-    named = str(items[0].get("url") or items[0].get("@id") or "") if len(items) == 1 else ""
-    return bool(named) and named.rstrip("/") == url.rstrip("/")
+    return len(items) == 1 and any(names_page(items[0].get(key), url) for key in ("url", "@id"))
 
 
 def safe_detail_get(client, url: str, entry: dict, *, remember: bool = True):

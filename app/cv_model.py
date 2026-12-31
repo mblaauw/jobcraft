@@ -78,6 +78,11 @@ def _clean(items) -> list[str]:
     return [str(item).strip() for item in items or [] if str(item).strip()]
 
 
+def _heading_field(value: object) -> str:
+    """The parts of a role heading each have to fit on one Markdown line."""
+    return " ".join(str(value or "").split())
+
+
 def from_read(read: dict, source: str = "cv") -> CvData:
     """The AI's reading, with an id on everything and a source on every point."""
     return {
@@ -85,10 +90,10 @@ def from_read(read: dict, source: str = "cv") -> CvData:
         "roles": [
             {
                 "id": new_id("r"),
-                "title": str(role.get("title") or "").strip(),
-                "organisation": str(role.get("organisation") or "").strip(),
-                "place": str(role.get("place") or "").strip(),
-                "period": str(role.get("period") or "").strip(),
+                "title": _heading_field(role.get("title")),
+                "organisation": _heading_field(role.get("organisation")),
+                "place": _heading_field(role.get("place")),
+                "period": _heading_field(role.get("period")),
                 "points": [{"id": new_id("p"), "text": text, "source": source} for text in _clean(role.get("points"))],
             }
             for role in read.get("roles") or []

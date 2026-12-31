@@ -283,6 +283,15 @@ def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_anothe
     assert not landed("https://example.test/vacature/123/planner", "https://example.test/vacature/123")  # the same vacancy
     assert not landed("https://example.test/vacatures/open", "https://example.test/vacatures/open")
     assert not landed("https://example.test/vacatures/a", "https://elders.test/vacatures")
+    # A list under its own name, not above the vacancy: the page's heading there is no vacancy title either.
+    assert landed("https://example.test/vacature/planner-12", "https://example.test/vacatures")
+    assert landed("https://Example.test/nl/vacatures/planner", "https://example.test/Vacatures/")  # letter case is no difference
+    assert not landed("https://example.test/vacature/12", "https://example.test/vacatures?id=12")  # may still be the vacancy
+    assert not landed("https://example.test/vacatures/Planner/Utrecht", "https://example.test/vacatures/planner")  # as before
+    assert landed("https://example.test/vacature?id=12", "https://example.test/vacature")
+    assert not landed("https://example.test/vacature?id=12", "https://example.test/vacature?id=12&taal=nl")
+    assert not landed("https://example.test/vacature/planner?bron=x", "https://example.test/vacature/planner")  # the same vacancy
+    assert not landed("https://example.test/planner-oud/vacature", "https://example.test/planner/vacature")  # moved, still a vacancy
     # A list shows other jobs; one posting that names this very address is the vacancy under a shorter address.
     from app.adapters.common import same_posting
 
@@ -293,6 +302,27 @@ def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_anothe
     assert not same_posting([{"url": "https://example.test/vacature/planner/"}], page, asked)
     assert not same_posting([{"url": "https://example.test/vacature/kok"}], page, asked)
     assert not same_posting([{"url": asked}, {"url": "https://example.test/vacature/kok"}], page, asked) and not same_posting([], page, asked)
+
+
+def test_a_vacancy_under_a_shorter_address_is_also_read_with_a_raw_line_break(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index"}
+    store.sync_sources([source])
+    asked = "https://example.test/vacature/planner/utrecht"
+    data = {"@type": "JobPosting", "title": "Planner", "url": asked, "description": "Regel een\nregel twee over het werk."}
+    page = f'<script type="application/ld+json">{json.dumps(data)}</script>'.replace("\\n", "\n")  # a raw line break
+    assert jsonld.jsonld_jobs(page) == []
+
+    def handler(request):
+        if request.url.path == "/index":
+            return httpx.Response(200, text=f"<loc>{asked}</loc>")
+        if request.url.path.endswith("/utrecht"):
+            return httpx.Response(302, headers={"location": "/vacature/planner"})
+        return httpx.Response(200, text=page)
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        _scan(client, source)
+    assert [row["title"] for row in store.list_jobs()] == ["Planner"]
 
 
 def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_dropped(monkeypatch):
@@ -412,9 +442,11 @@ def test_a_stored_vacancy_keeps_its_full_text_while_the_detail_service_is_down(m
     source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed", "per_page": 20}
     store.sync_sources([source])
     full = "De volledige tekst van de pagina, zoals die eerder is gelezen en beoordeeld."
-    store.upsert_job(make_job(source_id="test", url="https://example.test/vacatures/f1", title="Functie 1", description=full))
+    store.upsert_job(make_job(source_id="test", url="https://example.test/vacatures/f1", title="Functie 1", description=full,
+                              location="Utrecht"))  # the place the detail page gave
     feed = ("<source><items>" + "".join(
-        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
+        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url>"
+        "<short_intro>Voor onze afdeling in Den Helder zoeken wij een planner.</short_intro></item>"
         for n in (1, 2)) + "</items></source>")
     offered, real = {}, store.upsert_job
     monkeypatch.setattr(store, "upsert_job", lambda job: offered.update({job["title"]: job["description"]}) or real(job))
@@ -422,7 +454,9 @@ def test_a_stored_vacancy_keeps_its_full_text_while_the_detail_service_is_down(m
         defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
     # The feed's own short text is not offered for a vacancy that is stored; a new one comes in with what there is.
     assert offered["Functie 1"] == "" and offered["Functie 2"]
-    assert {row["title"]: row["description"] for row in store.list_jobs()}["Functie 1"] == full
+    stored = {row["title"]: row for row in store.list_jobs()}
+    assert (stored["Functie 1"]["description"], stored["Functie 1"]["location"]) == (full, "Utrecht")  # not the feed's place
+    assert stored["Functie 2"]["location"] == "Den Helder"
 
 
 @pytest.mark.parametrize("outage", ["http", "route", "part"])
@@ -457,3 +491,50 @@ def test_partial_detail_outage_preserves_assessed_content(monkeypatch, outage):
     row = store.get_job(job_id)
     assert row["description"] == job["description"]
     assert row["content_hash"] == job["content_hash"]
+
+
+@pytest.mark.parametrize("outage", ["gone", "missing_part", "not_object", "empty_part", "invalid_list", "down"])
+def test_defensie_preserves_previous_details_but_feed_only_entries_can_change(monkeypatch, outage):
+    from app.adapters import defensie
+    from app.scoring.digests import job_match_digest
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed"}
+    store.sync_sources([source])
+    refresh = False
+
+    def serve(request):
+        if request.url.path == "/feed":
+            place = "Amsterdam" if refresh else "Groningen"
+            return httpx.Response(200, text="<source>" + "".join(
+                f"<item><title>Planner</title><url>https://example.test/{n}</url>"
+                f"<short_intro>Standplaats: {place}</short_intro></item>" for n in ("rich", "feed")
+            ) + "</source>")
+        if request.url.path.endswith("/routing/route"):
+            if refresh and outage == "invalid_list":
+                return httpx.Response(200, json={"data": {"components": {"id": 5}}})
+            if request.url.params["href"] == "/feed" or (refresh and outage in ("gone", "down")):
+                return httpx.Response(503 if refresh and outage == "down" else 404)
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        if request.url.params["component_id"] == "a":
+            return httpx.Response(200, json={"data": {"body": "Eerste lange paragraaf met een toelichting op het werk."}})
+        if refresh:
+            if outage == "empty_part":
+                return httpx.Response(200, json={"data": {}})
+            return httpx.Response(404) if outage == "missing_part" else httpx.Response(200, json={"data": None})
+        return httpx.Response(200, json={"data": {"city": "Utrecht", "body": "De tweede lange paragraaf over de functie en het team."}})
+
+    def scan():
+        with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+            defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+        return {row["url"].split("/")[-1]: row for row in store.list_jobs()}
+
+    first = scan()
+    assert first["rich"]["location"] == "Utrecht" and "tweede" in first["rich"]["description"]
+    with store.connect() as con:
+        con.execute("DELETE FROM meta WHERE key LIKE 'detail_fetched:%'")
+    refresh = True
+    second = scan()
+    assert job_match_digest("test", first["rich"]) == job_match_digest("test", second["rich"])
+    assert second["rich"]["description"] == first["rich"]["description"]
+    assert second["feed"]["location"] == "Amsterdam" and "Amsterdam" in second["feed"]["description"]

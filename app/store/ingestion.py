@@ -126,6 +126,24 @@ def prune_detail_fetches(days: int = 400) -> int:
         ).rowcount
 
 
+def stored_posting(source: str, url: str) -> sqlite3.Row | None:
+    """Compare ambiguous legacy postings without reading any account state."""
+    with connect() as con:
+        return con.execute(
+            "SELECT title, description FROM jobs WHERE source_id=? AND url=?", (source, url)
+        ).fetchone()
+
+
+def stored_detail(source: str, url: str, feed_header: str) -> bool:
+    """Protect enriched descriptions, while allowing corrections to feed-only entries."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT description FROM jobs WHERE source_id=? AND url=?", (source, url)
+        ).fetchone()
+    text = (row[0] or "") if row else ""
+    return bool(text and (not text.startswith(feed_header) or "\n\n" in text))
+
+
 def fetched_within(url: str, max_age_seconds: int) -> bool:
     """Whether this page was read within the given time, whatever came of it."""
     return _recent(_detail_fetched_at(url), max_age_seconds, datetime.now(UTC))

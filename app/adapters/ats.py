@@ -33,7 +33,7 @@ from .common import (
     same_posting,
     strip_html,
 )
-from .jsonld import _locs, expired_posting, jsonld_location, posting_data
+from .jsonld import _locs, active_posting, jsonld_location, posting_data
 
 EMPLOYERS_FILE = Path(__file__).resolve().parents[2] / "seeds" / "employers.yaml"
 _NETHERLANDS = re.compile(r"\b(?:netherlands|nederland|the hague)\b|, ?NL\b|\bNL-", re.I)
@@ -232,9 +232,9 @@ def _from_page(client, item: dict, entry: dict, budget: list[int], source_id: st
     found = posting_data(page.text, item["url"], legacy=legacy)
     if overview_instead(page, item["url"]) and not same_posting(found, page, item["url"]):
         return None
-    if not found or expired_posting(found, page, item["url"], source_id):
+    data = active_posting(found, page, item["url"], source_id)
+    if data is None:
         return None  # nothing to read, or the employer says the posting is over
-    data = found[0]
     location, lat, lon = jsonld_location(data, legacy=legacy)
     if location and not dutch_office(location):
         return None
