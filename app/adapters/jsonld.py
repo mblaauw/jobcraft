@@ -227,12 +227,12 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         legacy = legacy_extraction(url)
         items = jsonld_jobs(page.text, url, legacy=legacy)
-        if overview_instead(page, url) and not same_posting(items, page, url):
-            continue  # a closed vacancy sent on to the list: that page may show another job's data
         if not items and not legacy and not source.get("html_fallback"):
             # Such a page gave nothing until now, so no stored vacancy is read differently; one that came in
             # this way must keep being read this way, or it would stop being seen while still online.
             items = jsonld_jobs(page.text, url, lenient=True)
+        if overview_instead(page, url) and not same_posting(items, page, url):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
         posting: dict | None
         if items:
             data = items[0]

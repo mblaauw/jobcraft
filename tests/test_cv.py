@@ -465,3 +465,9 @@ def test_a_hidden_job_whose_heading_was_changed_is_another_job(client):
     data["summary"] = "Anders."
     cv_model.save(data, note="edit")
     assert "Kookt" not in json.dumps(cv_model._stored(), ensure_ascii=False)  # the old job's parts do not linger
+
+
+
+def test_a_job_read_with_a_line_break_in_its_title_keeps_a_one_line_heading():
+    role = cv_model.from_read({"roles": [{"title": "Kok\nchef", "organisation": "Hotel  Zon", "period": "2020 – 2022", "points": []}]})["roles"][0]
+    assert cv_model.role_line(role) == "2020 – 2022 — Kok chef | Hotel Zon"

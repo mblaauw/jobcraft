@@ -85,10 +85,8 @@ def from_read(read: dict, source: str = "cv") -> CvData:
         "roles": [
             {
                 "id": new_id("r"),
-                "title": str(role.get("title") or "").strip(),
-                "organisation": str(role.get("organisation") or "").strip(),
-                "place": str(role.get("place") or "").strip(),
-                "period": str(role.get("period") or "").strip(),
+                # One line each: together they are the job's heading in the profile.
+                **{key: " ".join(str(role.get(key) or "").split()) for key in ("title", "organisation", "place", "period")},
                 "points": [{"id": new_id("p"), "text": text, "source": source} for text in _clean(role.get("points"))],
             }
             for role in read.get("roles") or []
