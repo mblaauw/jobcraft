@@ -72,7 +72,7 @@ def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
     max_pages = int(source.get("max_pages", 3))
     limit = limit_per_source or per_page * max_pages
     collected = 0
-    items = []
+    items: list[dict] = []
     budget = int(source.get("detail_cap", 60)) if source.get("enrich_details") else 0
     for page_number in range(1, max_pages + 1):
         params: dict = {"limit": per_page, "page": page_number}

@@ -133,7 +133,7 @@ class Index:
     vocabulary: str
     rows: dict[int, int]
 
-    def __getitem__(self, number):
+    def __getitem__(self, number: int) -> np.ndarray:
         return (self.ids, self.vectors)[number]
 
 
@@ -198,7 +198,8 @@ def _refresh() -> int:
             word for word, n in counts.items() if n >= 2 and n <= total * COMMON_SHARE
         )).encode()).hexdigest()
         same_words = index is not None and index.vocabulary == vocabulary
-        ids, hashes, keys, texts, todo, reuse = [], [], [], [], [], []
+        ids: list[int] = []
+        hashes, keys, texts, todo, reuse = [], [], [], [], []
         with public_texts(for_index=True) as rows:
             for row in rows:
                 pos = len(ids)
@@ -206,15 +207,14 @@ def _refresh() -> int:
                 ids.append(job_id)
                 hashes.append(digest)
                 old = index.rows.get(job_id) if index is not None else None
-                unchanged = old is not None and digest and digest == index.hashes[old]
-                if unchanged and same_words:
+                if index is not None and old is not None and same_words and digest and digest == index.hashes[old]:
                     keys.append(index.keys[old])
                     reuse.append((pos, old))
                     continue
                 text = key_text(row["title"], row["description"], counts, total)
                 key = hashlib.sha256(text.encode()).hexdigest()
                 keys.append(key)
-                if old is not None and digest == index.hashes[old] and key == index.keys[old]:
+                if index is not None and old is not None and digest == index.hashes[old] and key == index.keys[old]:
                     reuse.append((pos, old))
                 else:
                     texts.append(text)
@@ -226,7 +226,7 @@ def _refresh() -> int:
         path.unlink(missing_ok=True)
         _cache.clear()
         return 0
-    if not todo and same_words and len(ids) == len(index.ids):
+    if index is not None and not todo and same_words and len(ids) == len(index.ids):
         return 0
     # Release the catalogue before starting the memory-intensive short-lived child.
     fresh = embed(texts, catalogue=True) if texts else None
@@ -235,10 +235,13 @@ def _refresh() -> int:
         raise RuntimeError("Embedding model changed during refresh")
     if fresh is not None and (fresh.ndim != 2 or not fresh.shape[1] or fresh.shape[0] != len(todo) or not _finite(fresh)):
         raise ValueError("Invalid model results")
-    width = fresh.shape[1] if fresh is not None else index.vectors.shape[1]
     if not reuse:
+        assert fresh is not None  # non-empty catalogue with every row newly embedded
         vectors = fresh.astype(np.float16, copy=False)
+        width = vectors.shape[1]
     else:
+        assert index is not None  # reuse positions only come from the previous index
+        width = fresh.shape[1] if fresh is not None else index.vectors.shape[1]
         vectors = np.empty((len(ids), width), dtype=np.float16)
         for pos, old in reuse:
             vectors[pos] = index.vectors[old]

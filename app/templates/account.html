@@ -137,10 +137,11 @@
   <section class="setting" aria-labelledby="sources-title">
     <div class="setting-about">
       <h2 id="sources-title">Bronnen</h2>
-      <p>{{ 'Welke sites vacatures leveren, voor iedereen.' if account.role == 'admin' else 'Van welke sites je vacatures ziet.' }}</p>
+      <p>Van welke sites je vacatures ziet.</p>
     </div>
     <div class="setting-body">
-      <p class="small"><a class="button" href="/sources">{{ 'Beheer de vacaturesites' if account.role == 'admin' else 'Kies zelf welke vacaturesites je wilt zien' }}</a></p>
+      <p class="small"><a class="button" href="/sources{% if account.role == 'admin' %}?scope=personal{% endif %}">Kies zelf welke vacaturesites je wilt zien</a></p>
+      {% if account.role == 'admin' %}<p class="small"><a href="/sources">Beheer de vacaturesites voor iedereen</a></p>{% endif %}
     </div>
   </section>
 

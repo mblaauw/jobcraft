@@ -423,3 +423,37 @@ def test_a_stored_vacancy_keeps_its_full_text_while_the_detail_service_is_down(m
     # The feed's own short text is not offered for a vacancy that is stored; a new one comes in with what there is.
     assert offered["Functie 1"] == "" and offered["Functie 2"]
     assert {row["title"]: row["description"] for row in store.list_jobs()}["Functie 1"] == full
+
+
+@pytest.mark.parametrize("outage", ["http", "route", "part"])
+def test_partial_detail_outage_preserves_assessed_content(monkeypatch, outage):
+    from app.adapters import defensie
+    from app.adapters.common import make_job
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed"}
+    store.sync_sources([source])
+    url = "https://example.test/vacatures/f1"
+    job = make_job("test", url, "Planner", description="Volledige omschrijving " * 5)
+    job_id, _ = store.upsert_job(job)
+
+    def serve(request):
+        if request.url.path.endswith("/routing/route") and outage == "route":
+            return httpx.Response(200, text="<html>Onderhoud</html>")
+        if request.url.path == "/feed":
+            return httpx.Response(200, text=f"<source><item><title>Planner</title><url>{url}</url></item></source>")
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        if request.url.params["component_id"] == "a":
+            return httpx.Response(200, json={"data": {"menu": "home"}})
+        if outage == "part":
+            return httpx.Response(200, text="<html>Onderhoud</html>")
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        entry = {"items": 0, "new": 0, "updated": 0}
+        defensie.scan(client, source, entry, {"new": 0, "updated": 0})
+    assert entry["items"] == 1
+    row = store.get_job(job_id)
+    assert row["description"] == job["description"]
+    assert row["content_hash"] == job["content_hash"]

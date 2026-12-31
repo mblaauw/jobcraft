@@ -57,7 +57,7 @@ def _export_files(archive: zipfile.ZipFile, owner: str, documents: set[str]) -> 
 def export_zip() -> bytes:
     owner = tenancy.user_id()
     buffer = io.BytesIO()
-    documents = set()
+    documents: set[str] = set()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         def write_table(table: str, rows: list[dict]) -> None:
             if table == "documents":

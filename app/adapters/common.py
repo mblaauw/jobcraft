@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from .. import geo, store
 from ..scoring import wishes
@@ -18,7 +18,7 @@ def finish_scan(source: dict, entry: dict, *, capped: bool = False) -> None:
     """A clipped listing is useful but cannot prove a previously seen job is gone."""
     if capped:
         entry["capped"] = True
-    store.update_source_status(source["id"], "partial" if entry.get("capped") else "ok")
+    store.update_source_status(source["id"], "partial" if entry.get("capped") else "ok", entry.get("started_at"))
 
 
 def detail_get(client, url: str, **kwargs):
@@ -51,7 +51,7 @@ def same_posting(items: list[dict], page, url: str) -> bool:
     return bool(named) and named.rstrip("/") == url.rstrip("/")
 
 
-def safe_detail_get(client, url: str, entry: dict):
+def safe_detail_get(client, url: str, entry: dict, *, remember: bool = True):
     """One unreachable or robots-disallowed page skips that vacancy, not the whole source.
 
     Repeated failures still fail the source: a partial scan must not mark every
@@ -61,7 +61,7 @@ def safe_detail_get(client, url: str, entry: dict):
     otherwise be the only fetches and fail a healthy source (Unique, 2026-11-07).
     """
     try:
-        response = detail_get(client, url)
+        response = detail_get(client, url) if remember else client.get(url)
     except httpx.InvalidURL:  # one malformed link on a site is that link's defect, not the source's
         entry["details_skipped"] = entry.get("details_skipped", 0) + 1
         return None
@@ -83,7 +83,7 @@ def safe_detail_get(client, url: str, entry: dict):
         if entry["refused_streak"] >= 4 * DETAIL_FAILURE_LIMIT:
             raise httpx.HTTPStatusError(
                 f"{entry['refused_streak']} pagina's achter elkaar gaven HTTP {response.status_code}",
-                request=getattr(response, "request", None),
+                request=httpx.Request("GET", url),
                 response=response,
             )
         return response
@@ -96,7 +96,7 @@ def safe_detail_get(client, url: str, entry: dict):
         if entry["failure_streak"] >= DETAIL_FAILURE_LIMIT:
             raise httpx.HTTPStatusError(
                 f"{DETAIL_FAILURE_LIMIT} pagina's achter elkaar gaven HTTP {response.status_code}",
-                request=getattr(response, "request", None),
+                request=httpx.Request("GET", url),
                 response=response,
             )
         return response
@@ -116,7 +116,7 @@ def _skip_recent_detail(url: str, entry: dict, summary: dict) -> bool:
 
 
 
-def _plain_text(soup: BeautifulSoup, legacy: bool) -> str:
+def _plain_text(soup: Tag, legacy: bool) -> str:
     if legacy or not soup.find("li"):
         return re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
     # Flatten inline formatting while retaining item boundaries for vacancy_text.

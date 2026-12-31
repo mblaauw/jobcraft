@@ -254,7 +254,7 @@ def profile_key(source: str | None = None) -> str:
 
 
 def strategy_current(plan: dict | None) -> bool:
-    return bool(plan) and plan.get("profile_key") == profile_key()
+    return bool(plan and plan.get("profile_key") == profile_key())
 
 
 def employer_source(job: dict, plan: dict | None) -> str:

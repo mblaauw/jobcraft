@@ -9,6 +9,7 @@
   <h1>Klopt dit?</h1>
   <p class="lede">Haal weg wat niet past en vul aan wat ontbreekt. We hebben herkende namen en contactgegevens weggelaten.</p>
 </div></div>
+{% include "_contact_filter.html" %}
 <form method="post" action="/start/cv/confirm" class="panel form-stack" data-pending-form>
   {% include '_csrf.html' %}
   <input type="hidden" name="base" value="{{ base }}">

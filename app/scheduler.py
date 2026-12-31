@@ -21,8 +21,7 @@ def slots(raw: str) -> list[tuple[int, int]]:
     result = set()
     for item in raw.split(","):
         try:
-            hour, minute = item.strip().split(":")
-            hour, minute = int(hour), int(minute)
+            hour, minute = map(int, item.strip().split(":"))
             if 0 <= hour < 24 and 0 <= minute < 60:
                 result.add((hour, minute))
         except ValueError:
@@ -78,17 +77,19 @@ def run_due(now: datetime | None = None) -> str | None:
     if not raw.strip():
         return None
     last = store.meta_get("scheduler_last_fire")
-    if not _moment(last) or _moment(last) > now:
+    fired_at = _moment(last)
+    if fired_at is None or fired_at > now:
         # A new installation has no missed runs to catch up on. A time in the future comes from a
         # clock that once ran ahead: waiting for that date would stop every scan until then.
         store.meta_set("scheduler_last_fire", now.isoformat())
         return None
     changed = store.meta_get("scheduler_not_before")  # the schedule was saved then: earlier times do not count
-    if _moment(changed) and _moment(last) < _moment(changed) <= now:
+    changed_at = _moment(changed)
+    if changed_at is not None and fired_at < changed_at <= now:
         last = changed
     due = due_slot(now, raw, last)
     if due:
-        tasks.enqueue("scan", owner=None, dedupe_key="scan")
+        tasks.enqueue("scan", owner=None, dedupe_key="scan", follow=True)
         store.meta_set("scheduler_last_fire", due)
     return due
 

@@ -41,7 +41,7 @@
 {% elif error == "stale" %}
   <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="/profile?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>
 {% elif error == "notes-full" %}
-  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Je notities zijn bijna vol, dus de aantekeningen passen er niet bij. Er is niets verplaatst. Maak je notities eerst korter.</span></div>
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Je notities zouden langer worden dan 50.000 tekens. Er is niets verplaatst. Maak je notities eerst korter.</span></div>
 {% elif error == "draft" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="/profile?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
 {% endif %}
@@ -76,9 +76,7 @@
 {% elif tab == 'versies' %}
 {% include "_versions.html" %}
 {% else %}
-<div data-guard-typed>
-{% include "_notes.html" %}
-</div>
+<div data-guard-typed>{% include "_notes.html" %}</div>
 {% endif %}
 {% endblock %}
 {% block scripts %}{% if tab == 'zoek' %}<script src="/static/start.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}

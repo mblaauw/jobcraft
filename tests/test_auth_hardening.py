@@ -148,13 +148,20 @@ def test_job_seeking_administrator_lands_on_today_and_other_admin_keeps_existing
     password = _bootstrap_password("admin")
     browser = TestClient(main.app)
     assert login(browser, "admin", password).headers["location"] == "/admin"
+    assert browser.get("/").url.path == "/admin"
     assert '/account/contact' not in browser.get("/account").text
     store.set_profile("Synthetic profile", owner=admin["id"])
-    assert login(TestClient(main.app), "admin", password).headers["location"] == "/"
+    returning = TestClient(main.app)
+    home = login(returning, "admin", password).headers["location"]
+    assert home == "/"
+    today = returning.get(home, follow_redirects=False)
+    assert today.status_code == 200 and "Vandaag" in today.text
     assert '/account/contact' in browser.get("/account").text
-    # "Vandaag" in the navigation is a real page for them, and Account does not promise a personal source choice.
+    # A job-seeking administrator has separate personal and shared source controls.
     assert browser.get("/", follow_redirects=False).status_code == 200
-    assert "Beheer de vacaturesites" in browser.get("/account").text
+    account = browser.get("/account").text
+    assert 'href="/sources">Beheer de vacaturesites voor iedereen' in account
+    assert 'href="/sources?scope=personal">Kies zelf' in account
 
 
 def test_authentication_and_activity_db_calls_leave_event_loop_but_keep_owner(env, monkeypatch):

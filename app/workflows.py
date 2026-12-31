@@ -51,7 +51,7 @@ def _run_scan() -> dict | tasks.Failed:
         feedback.refresh_document_frequency()
         _refresh_index()
         store.meta_set("scan_summary", json.dumps(summary, ensure_ascii=False))
-        result = summary
+        result: dict | tasks.Failed = summary
         failed = len(summary.get("errors", []))
         if failed:
             partial = bool(summary.get("new") or summary.get("updated")) or any(
@@ -157,6 +157,7 @@ def _run_match() -> tasks.Failed | None:
         message = "Het beoordelen van de vacatures is mislukt."
         store.meta_set("match_status", f"error: {message}")
         return tasks.Failed(message)
+    return None
 
 
 DOC_STALE_SECONDS = 15 * 60
@@ -222,10 +223,10 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
         if _budget_reached():
             store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": AI_LIMIT, "started_at": started}))
             return tasks.Failed(AI_LIMIT)
-        job = store.get_job(job_id)
-        if not job:
+        vacancy = store.get_job(job_id)
+        if not vacancy:
             raise RuntimeError("vacature niet gevonden")
-        job = dict(job)
+        job = dict(vacancy)
         mgr = get_manager()
         version = None
         if kind == "plan":
@@ -273,6 +274,7 @@ def _run_document(job_id: int, kind: str) -> tasks.Failed | None:
         store.meta_set(key, json.dumps({"state": "error", "kind": kind, "error": message, "started_at": started,
                                        "finished_at": datetime.now(UTC).isoformat(), **retry}))
         return tasks.Failed(message, {"partial": True, **retry} if retry else None)
+    return None
 
 
 PROPOSAL_STALE = "Je profiel, voorkeuren of antwoorden zijn gewijzigd. Maak een nieuw voorstel."
@@ -335,6 +337,7 @@ def _run_bootstrap() -> tasks.Failed | None:
             message = PROPOSAL_AUTH
         store.meta_set("bootstrap_status", f"error: {message}")
         return tasks.Failed(message)
+    return None
 
 
 @tasks.handler("digest")

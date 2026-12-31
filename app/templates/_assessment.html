@@ -37,7 +37,9 @@
       {% endif %}
     {% elif route and route.outcome == 'excluded' %}
       {# Nothing will be asked for these, so do not promise that a later visit helps. #}
-      {% if route.code == 'too_far' %}
+      {% if route.code == 'unavailable' %}
+      <p class="muted">Deze vacature staat niet meer in je aanbod. Er volgt geen nieuwe beoordeling.</p>
+      {% elif route.code == 'too_far' %}
       <p class="muted">Deze vacature ligt buiten je reisbereik, dus een beoordeling maken we niet. Je reisbereik pas je aan bij <a href="/profile?tab=zoek">Wat ik zoek</a>.</p>
       {% elif route.code == 'limits' %}
       <p class="muted">Deze vacature valt buiten je wensen ({{ route.reason }}), dus een beoordeling maken we niet. Je wensen pas je aan bij <a href="/profile?tab=zoek">Wat ik zoek</a>.</p>

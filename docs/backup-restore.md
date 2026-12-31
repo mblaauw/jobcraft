@@ -5,7 +5,7 @@ SQLite snapshot, checks the database, and includes the following published files
 
 - `users/` contains member workspaces.
 - `jobs/`, `templates/` and `profile/` belong to the original account.
-- `sources.yaml` configures the shared catalogue.
+- `sources.yaml` holds the original source import. SQLite stores the current configuration.
 
 New archives omit diagnostic and activity files, links, staging, failed AI
 replies, vacancy readings, preview PNGs, feedback files, the meaning index
@@ -45,50 +45,89 @@ off-host location to cover disk loss.
 
 ## Daily schedule
 
-Install once as the host user that owns `~/apps/jobcraft`. The schedule uses UTC.
+Use the host account that owns `~/apps/jobcraft` and can read the application
+files. After the first startup, create and check a backup before enabling cron.
+This also creates the private log directory. A missing directory would prevent
+the shell from even starting the backup.
 
-    ( crontab -l 2>/dev/null | grep -v 'deploy/backup.py'; \
-      echo '30 2 * * * cd ~/apps/jobcraft && /usr/bin/python3 deploy/backup.py --label daily --keep 14 >> ../jobcraft-backups/backup.log 2>&1' ) | crontab -
+```sh
+cd ~/apps/jobcraft && /usr/bin/python3 deploy/backup.py --label daily --keep 14
+```
 
-Every run adds one line to `backup.log`, `backup ok: ...` or `backup mislukt: ...`.
+Check for `backup ok` and verify the printed filename as described below. Use
+`crontab -e` to add or replace this entry once. It runs at 02:30 in the cron
+daemon's time zone. Leave unrelated entries intact.
+
+    30 2 * * * cd ~/apps/jobcraft && /usr/bin/python3 deploy/backup.py --label daily --keep 14 >> ../jobcraft-backups/backup.log 2>&1
+
+Check `backup.log` regularly for successful runs and missing days.
 
 ## Check a backup
 
-    cd ~/apps/jobcraft && python3 deploy/backup.py --verify ../jobcraft-backups/<file>.tgz
+Set `ARCHIVE` to the absolute path of a trusted daily or predeploy archive.
+
+```sh
+cd ~/apps/jobcraft && python3 deploy/backup.py --verify "${ARCHIVE:?Choose a backup first}"
+```
 
 Check for exit status zero, database integrity `ok`, and the expected file and row
 counts. The embedded manifest checks for accidental damage and missing documents.
-Use archives from trusted storage only. Older archives without a manifest fail this
-check. Keep them for manual recovery and inspect them in isolation. They can lack
-the original account's generated documents even when the database is intact.
+Older archives without a manifest fail this check. Keep them for manual recovery
+and inspect them in isolation. They can lack the original account's generated
+documents even when the database is intact.
 
 ## Restore
 
-Verify the archive before stopping the app. On a rehearsal, extract it to an empty
-private directory and open a Word file and PDF from each account layout in use.
-For a live restore, stop writers first and retain the current folder.
+Use the following procedure only for a current daily or predeploy backup. **Full
+copies** (`jobcraft-full-*.tgz`) already have a top-level `data/` directory.
+They lack a manifest. Inspect a trusted copy with `tar -tzf` instead of
+`--verify`. Restoring either format can bring back deleted accounts.
+Extract full copies into an empty private directory offline and follow the
+[clean recovery guide](privacy-migration.md) on the extracted `data/`. Reconcile
+old sessions and outstanding tasks before restarting to avoid replaying charges.
 
-    cd ~/apps/jobcraft
-    docker compose -f compose.yaml -f deploy/compose.vps.yml stop app worker
-    recovery=$(mktemp -d ../jobcraft-backups/rollback.XXXXXXXX) || exit 1
-    mv data "$recovery/data" || exit 1
-    mkdir -m 700 data && tar -xzf ../jobcraft-backups/<file>.tgz -C data || exit 1
-    docker compose -f compose.yaml -f deploy/compose.vps.yml up -d
+Rehearse with the intended app version in isolation. Open a Word file and PDF
+from each account layout in use. For an authorized live restore, reserve a
+maintenance window, confirm the backup folder and app share a filesystem,
+block new requests and verify that no other process uses `data/`. Wait for
+pending work to finish. Keep the same `ARCHIVE` setting and run the entire
+block together. It stages the replacement before stopping services.
 
-Run these lines one at a time. If a line fails, stop there: the `|| exit 1` closes the
-shell so the next line cannot run on a half-moved folder.
+```sh
+(
+  set -eu
+  umask 077
+  cd ~/apps/jobcraft
+  test -d data && test ! -L data || exit 1
+  python3 deploy/backup.py --verify "${ARCHIVE:?Choose a backup first}"
+  recovery=$(mktemp -d ../jobcraft-backups/restore.XXXXXXXX)
+  mkdir "$recovery/new"
+  tar -xzf "$ARCHIVE" -C "$recovery/new"
+  test -s "$recovery/new/app.db"
+  compose() { docker compose -f compose.yaml -f deploy/compose.vps.yml "$@"; }
+  idle() {
+    python3 - <<'PYTHON'
+import sqlite3
+with sqlite3.connect("file:data/app.db?mode=ro", uri=True) as db:
+    if db.execute("SELECT 1 FROM tasks WHERE status IN ('queued','running') LIMIT 1").fetchone():
+        raise SystemExit("Unfinished work. Check tasks before restoring.")
+PYTHON
+  }
+  idle
+  compose stop app worker
+  running=$(compose ps -q app worker)
+  test -z "$running"
+  idle
+  mv data "$recovery/previous"
+  mv "$recovery/new" data
+  compose up -d
+)
+```
 
-A `jobcraft-full-<stamp>.tgz` archive from an update with `FULL_COPY=1` is a plain copy of
-the whole `data` folder, so it already contains the folder name. It has no manifest, so
-`--verify` does not apply to it: list it with `tar -tzf` instead. Restore it without
-making `data` first and without `-C data`:
-
-    tar -xzf ../jobcraft-backups/jobcraft-full-<stamp>.tgz || exit 1
-
-With `-C data` the database would land in `data/data/` and the app would start empty.
-Either kind of restore brings back accounts that were removed after the archive was made.
-
-Always pass both `-f` files so the app stays on the proxy network. The app rebuilds
-the meaning index and caches. To recover individual files, extract the member's
-`users/<id>` or the original account's `jobs/`, `templates/` and `profile/` to a
-separate directory. Do not send an entire backup to an individual account holder.
+If a step fails, keep both copies. Identify which directory is active before
+restarting. After a successful switch, check web health and the worker heartbeat
+and retain `../jobcraft-backups/restore.*/previous` for rollback. Always pass
+both `-f` files so the app stays on the proxy network. The app rebuilds the meaning index and
+caches. For individual files, extract the member's `users/<id>` or the original
+account's `jobs/`, `templates/` and `profile/` to a separate directory. Do not send
+an entire backup to an individual account holder.

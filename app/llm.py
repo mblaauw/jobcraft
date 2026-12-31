@@ -24,7 +24,7 @@ class ServerManager:
     """Shared client and accounting for model calls."""
 
     def __init__(self) -> None:
-        self.client = None
+        self.client: OpenAICompatClient | FakeLLMClient | None = None
 
     @property
     def base_url(self) -> str:
@@ -57,13 +57,16 @@ class ServerManager:
         self, agent: str, messages: list[dict], *, model: str, ref: str = "", **options
     ) -> Completion:
         started = time.monotonic()
-        if isinstance(self.client, OpenAICompatClient):
+        client = self.client
+        if client is None:
+            raise LLMError("LLM client is not configured")
+        if isinstance(client, OpenAICompatClient):
             options["agent"] = "admin-test" if ref == "admin-test" else agent
         options.setdefault("reasoning", model_routes.reasoning_for(agent) or None)
         # The OpenCode gateway refuses a call without a session; callers that keep one pass it.
         options.setdefault("session_key", f"{agent}-{uuid.uuid4().hex}")
         try:
-            completion = self.client.complete(messages, model=model, **options)
+            completion = client.complete(messages, model=model, **options)
         except Exception as exc:
             ai_log.record(
                 agent,

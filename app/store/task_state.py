@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from .. import store
 from ..contracts import ClaimedTask
@@ -54,7 +55,8 @@ def claim_next(background_room: int | None = None) -> ClaimedTask | None:
             "ORDER BY kind IN ('scan','match','index','digest'), id LIMIT 1) AND status='queued' RETURNING *",
             (store.now(), store.now(), background_room, background_room),
         ).fetchone()
-        return dict(row) if row else None
+        # RETURNING * contains every task column, including the fields required by handlers.
+        return cast(ClaimedTask, dict(row)) if row else None
 
 
 def heartbeat(task_id: int) -> None:

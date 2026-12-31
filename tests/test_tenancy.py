@@ -224,7 +224,20 @@ class FakeGenerator:
         return self.text, self.usage
 
 
+def test_missing_account_cannot_spend_through_captured_identity(isolated):
+    from app import ai_budget
+
+    with tenancy.scope(A):
+        assert ai_budget.budget_reached()
+        with pytest.raises(ai_budget.BudgetExceeded):
+            ai_budget.reserve("matcher")
+        assert store.usage_total()["calls"] == 0
+
+
 def test_failed_verdict_still_records_paid_provider_usage(isolated, monkeypatch):
+    from app.auth.users import _insert_user
+
+    _insert_user(A["id"], A["username"], A["display_name"], A["role"], "local-fixture-password")
     with tenancy.scope(A):
         jid = job()
         profile.write_profile("## Werk\nPublic profile", "fixture")

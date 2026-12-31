@@ -309,7 +309,9 @@ def test_a_malformed_assessment_is_refused_not_shown():
     for bad in ('{"score": NaN, "why": "x"}', '{"score": Infinity}', '{"score": true}'):
         with pytest.raises(ValueError):
             matching._parse_verdict(bad)
-    verdict = matching._parse_verdict('{"score": 70, "why": "past", "concerns": "één zin", "questions_for_employer": ["Uren?"]}')
+    with pytest.raises(ValueError):
+        matching._parse_verdict('{"score": 70, "why": "past", "concerns": "één zin", "questions_for_employer": ["Uren?"]}')
+    verdict = matching._parse_verdict('{"score": 70, "why": "past", "questions_for_employer": ["Uren?"]}')
     assert verdict["concerns"] == [] and verdict["questions_for_employer"] == ["Uren?"]
 
 

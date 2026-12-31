@@ -240,6 +240,9 @@ def test_the_full_profile_editor_does_not_save_over_a_newer_edit(client):
     assert "intussen op een andere plek gewijzigd" in client.post("/profile/save", data={"content": "kort", "original": original}).text
     again = soup(refused.text).select_one('form[action="/profile/save"] input[name="original"]')["value"]
     client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": again})
+    assert "Mijn eigen regel." not in profile.read_profile()
+    reviewed = soup(refused.text).select_one('form[action="/profile/save"] input[name="reviewed"]')["value"]
+    client.post("/profile/save", data={"content": text + "\nMijn eigen regel.", "original": again, "reviewed": reviewed})
     assert "Mijn eigen regel." in profile.read_profile()
 
 

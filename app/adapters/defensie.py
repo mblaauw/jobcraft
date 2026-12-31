@@ -37,7 +37,7 @@ def _defensie_component_payloads(client, href: str) -> list[dict] | None:
     except httpx.HTTPError:
         return None
     except (ValueError, AttributeError):
-        return []
+        return None  # a successful HTTP response may still be a maintenance page
     payloads: list[dict] = []
     down = False
     for component in components[:8]:
@@ -56,9 +56,9 @@ def _defensie_component_payloads(client, href: str) -> list[dict] | None:
             down = True
             continue
         except ValueError:
-            continue
+            return None
         time.sleep(0.3)
-    return None if down and not payloads else payloads  # the parts service failing counts like the route failing
+    return None if down else payloads  # a successful menu response says nothing about a missing body
 
 
 

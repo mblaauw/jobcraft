@@ -38,7 +38,10 @@
     </details>
 
     {% if row['pdf_path'] and can_preview %}
-      {% for page in range(1, (meta.pages or 1) + 1) %}
+      {% if (meta.pages or 1) > preview_pages %}
+      <p class="banner" role="status">Je ziet de eerste {{ preview_pages }} van {{ meta.pages }} pagina’s. <a href="#studio-pdf">Download de volledige PDF</a></p>
+      {% endif %}
+      {% for page in range(1, ([meta.pages or 1, preview_pages] | min) + 1) %}
       <img class="sheet" src="{{ base }}/voorbeeld/{{ page }}.png" width="910" height="1286" alt="Voorbeeld van {{ 'je cv' if is_cv else 'je brief' }}, pagina {{ page }}. De tekst staat ook onder Tekst aanpassen.">
       {% endfor %}
     {% else %}
@@ -81,9 +84,9 @@
     {% endif %}
     {% if not latest %}<p class="banner small">{{ ui.icon('clock') }}<span>Je bekijkt versie {{ row['version'] }}. <a data-version-link href="{{ studio_url }}?tab={{ tab }}">Naar de nieuwste</a></span></p>{% endif %}
 
-    {% if contact_missing %}
+    {% if contact_missing or review_contact %}
     <section class="rail-check rail-contact" aria-labelledby="contact-missing-title">
-      <h2 id="contact-missing-title">{{ ui.icon('triangle-alert') }}Je naam of contactgegevens ontbreken</h2>
+      <h2 id="contact-missing-title">{{ ui.icon('triangle-alert') }}{{ 'Controleer je gegevens' if review_contact else 'Je naam of contactgegevens ontbreken' }}</h2>
       <p class="small">Zonder kan een werkgever je niet bellen of mailen. Vul ze hier in, dan zetten we ze bovenaan je cv en brief, zonder AI.</p>
       {% include "_studio_contact.html" %}
     </section>

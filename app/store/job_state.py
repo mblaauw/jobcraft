@@ -126,7 +126,7 @@ def light_job_states(*, changed: int | None = None) -> list:
         "status, vote, match_score, profile_hash, rank_score, signals_key FROM (" + _job_select() + ") "
         f"WHERE {VISIBLE_SOURCE}"
     )
-    params = [tenancy.user_id(), import_source()]
+    params: list[str | int] = [tenancy.user_id(), import_source()]
     if changed is not None:
         # Without semantic neighbours a plain, unvoted rule score cannot change.
         # Keep stale assessments, cleared votes and every affected rank in the pass.
@@ -148,7 +148,7 @@ def record_vote(con: sqlite3.Connection, job_id: int, vote: int, *, rank: float 
         con.execute("BEGIN IMMEDIATE")
     if not con.execute(f"SELECT 1 FROM jobs WHERE id=? AND {VISIBLE_SOURCE}", (job_id, import_source())).fetchone():
         raise ValueError("unavailable vacancy")
-    fields = {"vote": vote}
+    fields: dict[str, float] = {"vote": vote}
     if rank is not None:
         fields["rank_score"] = rank
     _set_job_state(con, job_id, **fields)

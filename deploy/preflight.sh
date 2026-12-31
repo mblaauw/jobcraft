@@ -4,14 +4,14 @@
 #
 #   bash deploy/preflight.sh <folder with the new compose.yaml and deploy/> <app folder>
 #
-# It prints no value from .env or .env.local itself. Docker Compose can quote a malformed line.
+# Keep Docker Compose diagnostics local. A malformed line can contain a secret.
 set -euo pipefail
 
 new="$1"
 app="$2"
 if ! cd "$app" 2>/dev/null; then
-  echo "nog geen installatie: instellingen niet gecontroleerd"
-  exit 0
+  echo "error: maak de installatiemap aan en stel .env en .env.local in vóór de eerste upload" >&2
+  exit 1
 fi
 test -s .env.local || { echo 'error: remote .env.local ontbreekt of is leeg' >&2; exit 1; }
 
@@ -24,12 +24,12 @@ if [ -n "$container" ]; then
   network="$(setting PROXY_NETWORK)"
   address="$(docker inspect -f "{{with index .NetworkSettings.Networks \"$network\"}}{{.IPAddress}}{{end}}" "$container" 2>/dev/null || true)"
   case "$address" in
-    ""|*[!0-9a-fA-F.:]*) echo "error: geen adres gevonden voor proxy '$container' op netwerk '$network'" >&2; exit 1 ;;
+    ""|*[!0-9a-fA-F.:]*) echo "error: controleer de proxycontainer en het proxynetwerk" >&2; exit 1 ;;
   esac
   export JOBCRAFT_PROXY_IP="$address"  # the check below uses it; .env follows only when that passes
 fi
 
-if ! docker compose --project-directory "$PWD" -f "$new/compose.yaml" -f "$new/deploy/compose.vps.yml" config -q </dev/null; then
+if ! docker compose --project-directory "$PWD" -f "$new/compose.yaml" -f "$new/deploy/compose.vps.yml" config -q </dev/null >/dev/null 2>&1; then
   echo 'error: de nieuwe Compose-bestanden werken niet met de instellingen op deze host; er is niets gewijzigd' >&2
   exit 1
 fi

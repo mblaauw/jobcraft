@@ -26,6 +26,7 @@ from . import (
     tenancy,
 )
 from .ai_budget import budget_reached
+from .contracts import CvData
 from .runtime import get_manager
 from .store.task_submission import enqueue_cv
 from .util import now_iso
@@ -116,7 +117,7 @@ def request(kind: str, text: str = "", source: str = "", contact: dict | None = 
 # ------------------------------------------------------------------ reading a CV
 
 
-def source_text(choice: str, pasted: str = "", raw: bytes = b"", filename: str = "", *, contact: dict | None = None) -> str:
+def source_text(choice: str, pasted: str = "", raw: bytes = b"", filename: str = "", *, contact: dict | None = None, filtered: list[str] | None = None) -> str:
     """The text to read, without name and contact details. Raises ValueError with a message."""
     if choice == "profiel":
         # The answers people gave to help matching were promised to stay out of CVs.
@@ -125,10 +126,12 @@ def source_text(choice: str, pasted: str = "", raw: bytes = b"", filename: str =
         text = cv_text.extract_text(raw, filename)
     else:
         text = pasted
-    text = profile.public_excerpt(text, cv_text.MAX_CHARS, fill=True)
+    text = profile.public_excerpt(text, cv_text.MAX_CHARS, skip=(profile.ANSWERS_HEADING,), fill=True)
     found = cv_text.contact_of(text) if choice not in ("profiel", "controle") else {}
     if contact is not None and choice != "profiel":
         contact.update(found)
+    if filtered is not None:
+        filtered.extend(cv_text.filtered_lines(text))
     text = cv_text.redact(text, [tenancy.display_name(), found.get("name", "")])
     if len(text.strip()) < 80:
         raise ValueError("Hier staat te weinig tekst in om een cv uit te halen.")
@@ -164,7 +167,7 @@ def discard_draft() -> None:
 # ------------------------------------------------------------------ the coach
 
 
-def _compact(data: dict) -> str:
+def _compact(data: CvData | cv_model.Snapshot) -> str:
     """The CV with its ids, so every note can point at the exact part it is about."""
     out = [f"[summary] {data.get('summary') or '(leeg)'}"]
     for role in data.get("roles") or []:
@@ -191,7 +194,7 @@ def _other_sources() -> str:
     return application_plan.public_facts("\n\n".join(rest))
 
 
-def _targets(data: dict) -> set[str]:
+def _targets(data: CvData | cv_model.Snapshot) -> set[str]:
     ids = {"summary", *cv_model.LISTS}
     for role in data.get("roles") or []:
         ids.add(role["id"])
@@ -200,7 +203,7 @@ def _targets(data: dict) -> set[str]:
     return ids
 
 
-def coach(mgr, data: dict) -> list[dict]:
+def coach(mgr, data: CvData | cv_model.Snapshot) -> list[dict]:
     other = _other_sources()
     result = application_plan.call_json(
         mgr,
@@ -315,14 +318,14 @@ def _task_coach(task):
     return _scoped(task, work)
 
 
-def view(data: dict | None) -> dict:
+def view(data: CvData | cv_model.Snapshot | None) -> dict:
     """The coach's open notes, placed next to what they are about."""
     found = notes()
     open_notes = [note for note in found.get("notes", []) if note.get("state") == "open"]
     by_place: dict[str, list[dict]] = {}
     for note in open_notes:
         place = note["target"]
-        hit = cv_model.find_point(data or {}, place)
+        hit = cv_model.find_point(data, place) if data else None
         if hit:
             place = hit[0]["id"]
             note = {**note, "point": hit[1]["text"]}

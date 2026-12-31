@@ -16,7 +16,7 @@ from docx.table import Table
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from . import docx_safety, geo
+from . import docx_safety, geo, profile_sections
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 15
@@ -38,7 +38,10 @@ _IGNORED = ("referenties", "references", "hobby's", "hobbies", "interesses", "in
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _URL = re.compile(r"(?:https?://|www\.)\S+|\b(?:linkedin|github)\.com/\S+", re.I)
 _PHONE = re.compile(r"(?<![\w-])(?:\+|00)?\d(?:[\s().-]*\d){8,13}(?!\w)")
-_POSTCODE = re.compile(r"\b\d{4}\s?[A-Z]{2}\b(?:\s+[A-Z][\w'-]+)?")
+# Preserve explicit employment dates such as "sinds 2024 in Amsterdam".
+_POSTCODE = re.compile(
+    r"\b(?!(?<=(?i:sinds) )(?:19|20)\d{2} in\b)\d{4}(?:[ \t]|\r?\n)?[A-Za-z]{2}\b(?:[ \t]+[A-Z][\w'-]+)?"
+)
 _STREET = re.compile(r"\b[\w'-]*(?:straat|laan|weg|plein|gracht|kade|singel|dijk|hof|steeg)\s+\d+\w*\b", re.I)
 _IDENTITY_LINE = re.compile(
     r"^[ \t#*•\-]*(?:(?:naam|voornaam|achternaam|name)(?=[ \t]*:)|"
@@ -112,20 +115,28 @@ def _docx_text(raw: bytes) -> str:
             for row in block.rows:
                 lines.extend(_row_lines(row))
         else:
-            lines.append(block.text)
+            lines.append(_paragraph_text(block))
     return "\n".join(lines)
 
 
+def _paragraph_text(block) -> str:
+    heading = re.fullmatch(r"Heading ([1-6])", block.style.name or "") if block.style else None
+    if heading and (profile_sections.is_hidden_heading(block.text)
+                    or profile_sections.is_conversation(block.text) or _heading_key(block.text)):
+        return "#" * int(heading[1]) + " " + block.text
+    return block.text
+
+
 def _row_lines(row) -> list[str]:
-    """One line per table row; a cell with several lines keeps them apart for the reader."""
-    cells = list(dict.fromkeys(cell.text.strip() for cell in row.cells))
-    if any("\n" in cell for cell in cells):
+    """Keep Word heading boundaries, even in a table with multiple cells."""
+    cells = list(dict.fromkeys("\n".join(_paragraph_text(p) for p in cell.paragraphs).strip() for cell in row.cells))
+    if any("\n" in cell or cell.startswith("#") for cell in cells):
         return [line for cell in cells for line in cell.splitlines()]
     return [" | ".join(cells)]
 
 
 def _heading_key(line: str) -> str | None:
-    label = re.sub(r"[\s:_•\-–—]+$|^[\s•\-–—]+", "", line).casefold()
+    label = re.sub(r"[\s:_•\-–—]+$|^[\s#•\-–—]+", "", line).casefold()
     if not label or len(label) > 30:
         return None
     if label in _IGNORED:
@@ -231,11 +242,29 @@ def header_names(text: str) -> list[str]:
     return [name] if name else []
 
 
+def _street_or_gain(match: re.Match[str]) -> str:
+    # Only the standalone verb followed by an explicit percentage.
+    if match[0].lower().startswith("steeg ") and match.string[match.end():].startswith("%"):
+        return match[0]
+    return ""
+
+
+def filtered_lines(text: str) -> list[str]:
+    """Local review only. A year followed by initials can look exactly like a postcode."""
+    # Preserve line numbers when the postcode itself crosses a line break.
+    marked = _POSTCODE.sub(lambda match: "\0" + "\n\0" * match[0].count("\n"), text)
+    return [
+        line for line, check in zip(text.splitlines(), marked.splitlines(), strict=True)
+        if "\0" in check or _IDENTITY_LINE.match(line) or _STREET.sub(_street_or_gain, line) != line
+    ]
+
+
 def redact(text: str, names: list[str] | None = None) -> str:
     """Remove contact and identity details; deliberately errs on the side of removing."""
     text = _IDENTITY_LINE.sub("", text)
-    for pattern in (_EMAIL, _URL, _POSTCODE, _STREET):
+    for pattern in (_EMAIL, _URL, _POSTCODE):
         text = pattern.sub("", text)
+    text = _STREET.sub(_street_or_gain, text)
     text = _PHONE.sub(lambda match: "" if not _YEAR_RANGE.search(match.group(0)) else match.group(0), text)
     for name in names or []:
         text = re.sub(re.escape(name), "", text, flags=re.I)

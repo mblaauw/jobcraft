@@ -3,16 +3,51 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from itertools import islice
+from weakref import WeakValueDictionary
 
-from . import profile, ranking, store, systemone, tasks, tenancy
+from . import ai_budget, geo, profile, ranking, store, systemone, tasks, tenancy
 from .ai_budget import BudgetExceeded, budget_reached
 from .config import number
 from .scoring import eligibility
+from .scoring.digests import vacancy_inputs
 
 SYSTEMONE_PARALLEL = 6
+
+# The single worker can run an on-demand verdict alongside a matching round.
+# Only in-flight jobs keep a lock. Votes never wait on provider work.
+_locks: WeakValueDictionary[int, threading.Lock] = WeakValueDictionary()
+_guard = threading.Lock()
+
+
+def assessment_lock(job_id: int) -> threading.Lock:
+    with _guard:
+        return _locks.setdefault(job_id, threading.Lock())
+
+
+def current_for_dispatch(job, digest: str, *, fit_key: str | None = None) -> sqlite3.Row | None:
+    """A queued snapshot may have been voted on, withdrawn, edited or assessed."""
+    current = store.get_job(job["id"], for_matching=True)
+    if current is None or current["vote"] or current["status"] in ranking.HANDLED_STATUSES:
+        return None
+    preferences = profile.read_preferences()
+    if eligibility.conflicts(current, preferences) and store.meta_get(f"verdict_wanted:{current['id']}") != "1":
+        return None
+    if geo.too_far(ranking.travel_of(current, preferences.get("home"), persist=False)):
+        return None
+    if vacancy_inputs(current, verdict=True) != vacancy_inputs(job, verdict=True):
+        return None
+    if fit_key and current["signals_key"] == fit_key and (ranking.signals_of(current) or {}).get("fit") is not None:
+        return None
+    return None if ranking.verdict_is_fresh(current, digest) else current
+
+
+def dispatchable(job, digest: str, *, fit_key: str | None = None) -> bool:
+    return current_for_dispatch(job, digest, fit_key=fit_key) is not None
 
 
 def _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete):
@@ -77,18 +112,33 @@ def run(
         with slots:
             calls_left -= 1
         try:
-            return ask_one(job, state, questions)
+            def still_needed() -> bool:
+                return signal_digest == systemone.signals_digest() and dispatchable(
+                    job, digest_base, fit_key=systemone.job_signals_key(job, signal_digest)
+                )
+
+            with ai_budget.while_current(still_needed):
+                return ask_one(job, state, questions)
         except (systemone.SystemOneUnavailable, BudgetExceeded, tasks.Interrupted):
             stopped.set()
             raise
 
     def assess(item, ask_fit):
         job, key, fact_key, facts, _ = item
+        if not dispatchable(job, digest_base, fit_key=key):
+            return None
         if facts is None:
-            facts = ask(job, systemone.compose_facts_state(job), systemone.facts_questions())
-            store.save_job_facts(job["id"], fact_key, facts)
+            # Another account or an individual request may have just paid for them.
+            known = store.get_job_facts(job["id"])
+            if known and known.get("key") == fact_key:
+                facts = known["answers"]
+            else:
+                facts = ask(job, systemone.compose_facts_state(job), systemone.facts_questions())
+                store.save_job_facts(job["id"], fact_key, facts)
         answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
         if ask_fit:
+            if signal_digest != systemone.signals_digest() or not dispatchable(job, digest_base, fit_key=key):
+                return None
             answers.update(ask(
                 job, systemone.compose_state(job, excerpt, preferences=preferences),
                 systemone.personal_questions(questions),
@@ -115,7 +165,7 @@ def run(
     # Try the highest ranked job first. A broken provider must not receive a
     # whole wave of calls before we have seen even one successful answer.
     width = 1
-    with ThreadPoolExecutor(max_workers=SYSTEMONE_PARALLEL) as pool:
+    with ExitStack() as locks, ThreadPoolExecutor(max_workers=SYSTEMONE_PARALLEL) as pool:
         while True:
             if tasks.stopping():
                 raise tasks.Interrupted("De beoordeling is onderbroken door een herstart.")
@@ -125,6 +175,11 @@ def run(
             wave = list(islice(pending, size))
             if not wave:
                 break
+            # Hold through publication so a waiting task observes the result.
+            # Acquire in id order across owners regardless of personal ranking.
+            if calls_left:
+                for job_id in sorted({item[0]["id"] for item in wave}):
+                    locks.enter_context(assessment_lock(job_id))
             work = []
             available = calls_left
             for item in wave:
@@ -142,13 +197,17 @@ def run(
             for item, result in work:
                 job, key, *_ = item
                 try:
-                    answers, new_key = result.result() if result else assess(item, False)
-                    publish(job, key, answers, new_key)
+                    assessment = result.result() if result else assess(item, False)
+                    if assessment is None:
+                        continue
+                    publish(job, key, *assessment)
                     if result:
                         summary["signals"] += 1
                     consecutive_failures = 0
                     if incomplete and len(incomplete) >= 3:
                         outcome = "failed"
+                except ai_budget.RequestCancelled:
+                    continue
                 except tasks.Interrupted:
                     stopped.set()
                     raise
@@ -168,6 +227,7 @@ def run(
                     elif consecutive_failures == 3:
                         summary["errors"].append("systemone gestopt na 3 opeenvolgende fouten")
                         outcome = "failed"
+            locks.close()
             if outcome:
                 return outcome
             if summary["signals"] and not consecutive_failures and not summary.get("incomplete_fit"):

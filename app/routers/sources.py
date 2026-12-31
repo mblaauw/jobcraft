@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 
@@ -13,11 +14,13 @@ from fastapi.responses import (
 
 from .. import (
     auth,
+    profile,
     scheduler,
     source_policy,
     sources,
     store,
     tasks,
+    tenancy,
 )
 from ..auth import require_user
 from ..store.job_list_filters import source_overview
@@ -50,6 +53,8 @@ def sources_page(request: Request):
         "sources.html",
         {
             "sources": store.list_sources(),
+            "filter_scope": hashlib.sha256(f"sources:{request.state.auth_session_id}".encode()).hexdigest()[:20],
+            "personal": request.query_params.get("scope") == "personal" and profile.seeker(request.state.user),
             "review_terms": {key for key, meta in source_policy.seed_metadata().items() if meta.get("review_terms")},
             "user_sources": store.effective_user_sources(),
             "jobs_by_source": by_source,
@@ -64,15 +69,21 @@ def sources_page(request: Request):
 
 
 @router.post("/sources/{source_id}/toggle", dependencies=[Depends(auth.require_admin)])
-def source_toggle(request: Request, source_id: str):
+def source_toggle(request: Request, source_id: str, enabled: str = Form("")):
     auth.require_admin(request)
     known = {source["id"]: source for source in sources.load_sources()}
     source = known.get(source_id)
     if source is None:
         raise HTTPException(status_code=404, detail="unknown source")
     current = bool(source.get("enabled", True))
-    if not sources.set_enabled(source_id, not current):
-        raise HTTPException(status_code=500, detail="could not update sources.yaml")
+    desired = not current if not enabled else enabled == "1"
+    if enabled not in ("", "0", "1"):
+        raise HTTPException(status_code=400, detail="Kies aan of uit.")
+    if not sources.set_enabled(source_id, desired):
+        raise HTTPException(status_code=500, detail="De bron kon niet worden bijgewerkt.")
+    if desired != current:
+        for owner in store.active_owners_with_profile():
+            tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True, active_only=True)
     return RedirectResponse(url="/sources", status_code=303)
 
 
@@ -107,9 +118,14 @@ def sources_schedule(
 
 
 @router.post("/sources/{source_id}/preference")
-def source_preference(source_id: str, enabled: str = Form("1")):
+def source_preference(source_id: str, enabled: str = Form("1"), scope: str = Form("")):
     known = {source["id"] for source in sources.load_sources()}
     if source_id not in known:
         raise HTTPException(status_code=404, detail="unknown source")
+    if enabled not in ("0", "1"):
+        raise HTTPException(status_code=400, detail="Kies aan of uit.")
     store.set_user_source(source_id, enabled == "1")
-    return RedirectResponse(url="/sources", status_code=303)
+    owner = tenancy.user_id()
+    tasks.enqueue("rerank", owner=owner, dedupe_key=f"rerank:{owner}", follow=True)
+    target = "/sources?scope=personal" if scope == "personal" else "/sources"
+    return RedirectResponse(url=target, status_code=303)

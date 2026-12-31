@@ -46,7 +46,7 @@ def remove_story(index: int, expected: str = "") -> bool:
     return False
 
 
-def _forget_answer(question: str, answer: str) -> dict[str, str]:
+def _forget_answer(question: str | None, answer: str) -> dict[str, str]:
     """Removed means removed: no plan of this account keeps it, to send or to bring back."""
     changes = {}
     for key, raw in store.meta_like("plan:"):

@@ -57,7 +57,7 @@
       if (field.matches("input[type=range]")) return false;
       return field.value !== field.defaultValue;
     });
-    if (!dirty) return false;
+    if (!dirty && !document.querySelector("form[data-unsaved]") && !window.jobcraftStudioDirty?.()) return false;
     ended();
     return true;
   };
