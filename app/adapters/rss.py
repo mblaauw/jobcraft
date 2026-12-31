@@ -5,8 +5,8 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from .. import store
-from ..store.ingestion import legacy_extraction
-from .common import _tally, finish_scan, make_job, strip_html
+from ..store.ingestion import current_extraction, legacy_extraction
+from .common import _tally, decode_entities, finish_scan, make_job, strip_html
 
 
 def _scan_rss(client, source, entry, summary, limit_per_source=None) -> None:
@@ -41,7 +41,7 @@ def _scan_rss(client, source, entry, summary, limit_per_source=None) -> None:
             make_job(
                 source["id"],
                 link,
-                title,
+                decode_entities(title) if current_extraction(link) else title,
                 description=description,
                 posted_at=posted_at,
             )

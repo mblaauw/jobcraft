@@ -36,7 +36,9 @@
     {% elif saved == "contact" %}Je contactgegevens staan nu bij Jouw gegevens, boven je cv en brief. De AI leest ze niet meer.
     {% else %}Opgeslagen.{% endif %} <a href="/jobs">Bekijk je vacatures</a></span></div>
 {% endif %}
-{% if error == "seed" %}
+{% if error == "visibility" %}
+  <div class="banner warn" role="alert">Je profiel is gewijzigd. Er is niets gedeeld. Controleer de regels opnieuw.</div>
+{% elif error == "seed" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het bronmateriaal voor een eerste profiel ontbreekt. Begin met de <a href="/start">snelle start</a>.</span></div>
 {% elif error == "stale" %}
   <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="/profile?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>

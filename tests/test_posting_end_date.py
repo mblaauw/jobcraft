@@ -35,8 +35,7 @@ def test_a_posting_past_its_own_end_date_does_not_come_in(monkeypatch):
         _scan(client, source)
     stored = {job["title"]: job for job in store.list_jobs()}
     assert set(stored) == {"Planner"}
-    # Stated hours are not taken over: they would change the hours of vacancies already assessed, at a cost.
-    assert "24" not in (stored["Planner"]["hours"] or "")
+    assert stored["Planner"]["hours"] == "24-32 uur"
 
 
 def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date():
@@ -61,14 +60,16 @@ def test_reading_a_stored_vacancy_again_changes_no_place_and_drops_a_date_in_the
     from app import geo
     from app.adapters.common import make_job
 
-    # The newer spellings are for travel only: a place read from the text stays as it was stored and assessed.
+    # Existing rows keep the earlier place spellings.
     assert geo.place_in_text("Standplaats: Goes, Zeeland") == "Zeeland" and geo.place_in_text("Gemeente in s-Gravenhage zoekt een planner") == ""
     job = make_job(source_id="test", title="Planner", url="https://example.test/v/1", location="",
                    description="Standplaats: Goes, Zeeland\n" + "Je plant het werk. " * 20, posted_at="2026-01-05")
     job_id, _ = store.upsert_job(job)
     with store.connect() as con:  # stored before future dates were refused
         con.execute("UPDATE jobs SET posted_at='2999-01-01T00:00:00Z' WHERE id=?", (job_id,))
+    store.init_db()
     before = dict(store.get_job(job_id))
+    assert before["posted_at"] == "2999-01-01T00:00:00Z"
     store.upsert_job({**job, "posted_at": "2999-01-01"})
     after = dict(store.get_job(job_id))
     assert (after["location"], after["hours"], after["content_hash"]) == (before["location"], before["hours"], before["content_hash"])

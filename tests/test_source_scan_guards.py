@@ -314,7 +314,7 @@ def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_droppe
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
             _scan(client, source)
         titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
-    assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
+    assert titles == {"zonder": ["Planner"], "met": ["Planner"]}
     # A vacancy that is known keeps being read this way: otherwise it would stop being seen while still online.
     import time
 

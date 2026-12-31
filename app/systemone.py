@@ -242,8 +242,8 @@ def decide(
         "questions": effective_questions,
     }
     start = time.perf_counter()
+    reservation = ai_budget.reserve_decision()
     try:
-        reservation = ai_budget.reserve("jev", jev=True)
         response = httpx.post(
             endpoint(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

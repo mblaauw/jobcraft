@@ -10,11 +10,12 @@ from xml.etree import ElementTree
 import httpx
 
 from .. import store
-from ..store.ingestion import legacy_extraction
+from ..store.ingestion import current_extraction, legacy_extraction
 from .common import (
     DETAIL_FAILURE_LIMIT,
     _skip_recent_detail,
     _tally,
+    decode_entities,
     finish_scan,
     make_job,
     strip_html,
@@ -129,7 +130,7 @@ def normalize_defensie(source: dict, item: ElementTree.Element) -> dict | None:
     return make_job(
         source["id"],
         url,
-        title,
+        decode_entities(title) if current_extraction(url) else title,
         company=f"Defensie · {unit}" if unit else "Defensie",
         description="\n".join(part for part in header if part),
         posted_at="",
@@ -161,6 +162,8 @@ def _scan_defensie(client, source, entry, summary, limit_per_source=None) -> Non
                 job["description"] = ""  # no details this round: a stored vacancy keeps its full text
             if details:
                 store.record_detail_fetch(job["url"])
+                if current_extraction(job["url"]):
+                    details = decode_entities(details)
                 job["description"] = f"{job['description']}\n\n{details}"[:20000]
             if location:
                 job["location"] = location

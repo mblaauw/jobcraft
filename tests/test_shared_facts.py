@@ -5,6 +5,8 @@ import pytest
 from app import auth, matching, profile, ranking, store, systemone, tenancy
 from tests.test_jobs_page import add_job
 
+real_decide = systemone.decide
+
 
 class FakeJev:
     def __init__(self):
@@ -212,3 +214,141 @@ def test_running_out_of_calls_never_wipes_a_fit(jev, monkeypatch):
         run()
         assert not jev.calls
         assert ranking.signals_of(store.get_job(job_id))["fit"] is not None
+
+
+def test_empty_facts_wait_for_another_run_and_do_not_rebuy_fit(jev, monkeypatch):
+    job_id = add_job()
+    monkeypatch.setenv("SYSTEMONE_BATCH", "1")
+    monkeypatch.setenv("SYSTEMONE_ROUNDS", "5")
+
+    def empty_first(state, questions=None, model=None):
+        data, usage, elapsed = jev(state, questions, model)
+        if len(jev.calls) == 1:
+            data["answers"] = {}
+        return data, usage, elapsed
+
+    from app import runtime, workflows
+
+    monkeypatch.setattr(runtime, "manager", None)
+    monkeypatch.setenv("MATCH_AUTO_ROUNDS", "3")
+    monkeypatch.setattr(systemone, "decide", empty_first)
+    with tenancy.scope({"id": owner_id()}):
+        assert workflows._run_match() is None
+        assert len(fact_calls(jev)) == len(fit_calls(jev)) == 1
+        before = ranking.signals_of(store.get_job(job_id))
+        assert not before["noul"] and before["fit"] is not None
+        assert workflows._run_match() is None
+        after = ranking.signals_of(store.get_job(job_id))
+        assert after["noul"]["phone_sales_main"] == 0.9
+        assert {k: v for k, v in after.items() if k not in ("noul", "facts_confidence")} == {
+            k: v for k, v in before.items() if k not in ("noul", "facts_confidence")
+        }
+        matching.match_jobs(None)
+        assert len(fact_calls(jev)) == 2 and len(fit_calls(jev)) == 1
+        assert store.daily_usage_calls("systemone") == 3
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_shared_retry_consumed_once_even_after_error_or_restart(jev, monkeypatch, fails):
+    job_id = add_job()
+    auth._insert_user("second", "second", "Tweede", "user", "second-password-1")
+
+    def still_empty(state, questions=None, model=None):
+        data, usage, elapsed = jev(state, questions, model)
+        if "fit" not in questions:
+            if fails:
+                raise systemone.SystemOneError("no response")
+            data["answers"] = {}
+        return data, usage, elapsed
+
+    monkeypatch.setattr(systemone, "decide", still_empty)
+    with tenancy.scope({"id": owner_id()}):
+        key = systemone.facts_key(store.get_job(job_id))
+        store.save_job_facts(job_id, key, {})
+        run()
+        assert store.get_job_facts(job_id)["retried"]
+    store.init_db()
+    with tenancy.scope({"id": "second"}):
+        run()
+        run()
+        assert len(fact_calls(jev)) == 1
+        store.save_job_facts(job_id, "edited", {})
+        assert not store.claim_fact_retry(job_id, "edited")
+
+
+def test_recovered_facts_reach_accounts_that_already_have_a_fit(jev, monkeypatch):
+    job_id = add_job()
+    auth._insert_user("second", "second", "Tweede", "user", "second-password-1")
+    with tenancy.scope({"id": owner_id()}):
+        store.save_job_facts(job_id, systemone.facts_key(store.get_job(job_id)), {})
+        monkeypatch.setenv("SYSTEMONE_BATCH", "1")
+        run()
+        assert not fact_calls(jev) and not ranking.signals_of(store.get_job(job_id))["noul"]
+    with tenancy.scope({"id": "second"}):
+        monkeypatch.setenv("SYSTEMONE_BATCH", "2")
+        run()
+        assert len(fact_calls(jev)) == 1
+    with tenancy.scope({"id": owner_id()}):
+        jev.calls.clear()
+        run()
+        assert ranking.signals_of(store.get_job(job_id))["noul"] and not jev.calls
+
+
+def test_recovery_requires_budget_and_a_still_eligible_job(jev, monkeypatch):
+    job_id = add_job()
+    with tenancy.scope({"id": owner_id()}):
+        store.save_job_facts(job_id, systemone.facts_key(store.get_job(job_id)), {})
+        monkeypatch.setenv("SYSTEMONE_DAILY_LIMIT", "0")
+        run()
+        assert not store.get_job_facts(job_id).get("retried") and not jev.calls
+        monkeypatch.setenv("SYSTEMONE_DAILY_LIMIT", "10")
+        store.update_job_status(job_id, "applied")
+        run()
+        assert not store.get_job_facts(job_id).get("retried") and not jev.calls
+
+
+def test_only_one_worker_can_claim_empty_current_shared_facts(jev):
+    from concurrent.futures import ThreadPoolExecutor
+
+    job_id = add_job()
+    store.save_job_facts(job_id, "old", {})
+    assert not store.claim_fact_retry(job_id, "other")
+    store.save_job_facts(job_id, "old", {"guidance": {"noul": 0}})
+    assert not store.claim_fact_retry(job_id, "old")
+    store.save_job_facts(job_id, "current", {})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert sum(pool.map(lambda _: store.claim_fact_retry(job_id, "current"), range(8))) == 1
+
+
+@pytest.mark.parametrize("failure", ["cancel", "denied", "settle"])
+def test_claim_is_freed_only_on_confirmed_pre_dispatch_denial(jev, monkeypatch, failure):
+    from app import ai_budget
+
+    class Reservation:
+        def settle(self, usage):
+            raise ai_budget.BudgetExceeded("already sent")
+
+    def reserve(*args, **kwargs):
+        if failure == "settle":
+            return Reservation()
+        if failure == "cancel":
+            raise ai_budget.RequestCancelled()
+        raise ai_budget.BudgetExceeded("no room")
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+    calls = []
+    monkeypatch.setattr(systemone, "decide", real_decide)
+    monkeypatch.setattr(systemone, "api_key", lambda: "fake")
+    monkeypatch.setattr(ai_budget, "reserve", reserve)
+    monkeypatch.setattr(systemone.httpx, "post", lambda *a, **kw: calls.append(1) or Response())
+    job_id = add_job()
+    with tenancy.scope({"id": owner_id()}):
+        store.save_job_facts(job_id, systemone.facts_key(store.get_job(job_id)), {})
+        run()
+        assert bool(calls) == (failure == "settle")
+        assert bool(store.get_job_facts(job_id).get("retried")) == bool(calls)

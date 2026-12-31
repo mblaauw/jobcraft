@@ -61,6 +61,7 @@ _SOURCE_HOURS = re.compile(
     rf"({_HOUR_VALUE})\s*(?:uur|uren|hours|hrs?|[uh])\b", re.I
 )
 _WEEK_AFTER = re.compile(r"\s*(?:per\s+(?:werk)?week|p\.?\s?/?\s?w\b|/\s*week|in de week|per wk)", re.I)
+_STATED_WEEK = re.compile(_WEEK_AFTER.pattern + r"\b", re.I)
 _CLOCK_BEFORE = re.compile(r"\b(?:werktijden|openingstijden|om)\s*:?\s*$", re.I)
 _CLOCK_RANGE = re.compile(r"\b(?:van|tussen|from|between)\s+$", re.I)
 # "bij 36 uur" and "op basis van 36 uur" say what a salary is counted on, not what the job is.
@@ -153,6 +154,19 @@ def working_hours(text: str, *, extended: bool = False) -> re.Match | None:
             return match
         possible = possible or match
     return possible
+
+
+def stated_week(value: object) -> str:
+    """Schema.org workHours can also describe shifts. Require a weekly duration."""
+    if not isinstance(value, str):
+        return ""
+    match = working_hours(value, extended=True)
+    if not match or not _STATED_WEEK.match(value, match.end()):
+        return ""
+    numbers = sorted(_hours(match))
+    if numbers[0] < 1:
+        return ""
+    return ("-".join(f"{n:g}" for n in dict.fromkeys(numbers)) + " uur").replace(".", ",")
 
 
 def hours_range(text: str, *, extended: bool = False) -> tuple[float, float] | None:

@@ -41,6 +41,16 @@ def legacy_extraction(url: str) -> bool:
     return job_id is not None and job_id <= int(cutoff)
 
 
+def current_extraction(url: str) -> bool:
+    """A new URL or one first ingested after the v3 upgrade (ids are never reused)."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT (SELECT id FROM jobs WHERE url=?), value FROM meta WHERE key='source_parser_v3_cutoff'",
+            (url,),
+        ).fetchone()
+    return row is not None and (row[0] is None or row[0] > int(row[1]))
+
+
 def sitemap_offset(source_id: str, length: int, step: int) -> int:
     """Advance the shared scan even if every attempted page failed or lacked a posting."""
     key = "sitemap_offset:" + hashlib.sha256(source_id.encode()).hexdigest()

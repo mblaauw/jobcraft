@@ -119,6 +119,7 @@ USER = {
     ("POST", "/profile/consolidate/save-draft"),
     ("POST", "/profile/home"),
     ("POST", "/profile/save"),
+    ("POST", "/profile/werkregels"),
     ("POST", "/profile/sectie"),
     ("POST", "/profile/zoek"),
     ("POST", "/profile/notities"),

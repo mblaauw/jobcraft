@@ -14,7 +14,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from ..store.ingestion import checked_detail, legacy_extraction, sitemap_offset
+from ..store.ingestion import checked_detail, current_extraction, legacy_extraction, sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
@@ -40,8 +40,7 @@ def _decode_fields(node: dict) -> dict:
 def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: bool = False) -> list[dict]:
     """All schema.org JobPosting objects on a page (handles @graph and arrays).
 
-    lenient: also accept a raw line break inside a text. Only for a page that would otherwise
-    give nothing: where a fallback text was stored, another reading would change that vacancy."""
+    lenient: also accept a raw line break inside a text after a strict parse found nothing."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
@@ -73,6 +72,16 @@ def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: 
         found.sort(key=lambda item: _matches_page(item, url), reverse=True)
     return found
 
+
+
+def posting_data(raw_html: str, url: str, *, legacy: bool, stored_url: str = "") -> list[dict]:
+    """Strict first so malformed related postings cannot displace an existing selection.
+    Before v3 only boards without an HTML fallback tried a second parse.
+    """
+    items = jsonld_jobs(raw_html, url, legacy=legacy)
+    if not items and not legacy and current_extraction(stored_url or url):
+        items = jsonld_jobs(raw_html, url, lenient=True)
+    return items
 
 
 def _matches_page(item: dict, url: str) -> bool:
@@ -229,9 +238,8 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         items = jsonld_jobs(page.text, url, legacy=legacy)
         if overview_instead(page, url) and not same_posting(items, page, url):
             continue  # a closed vacancy sent on to the list: that page may show another job's data
-        if not items and not legacy and not source.get("html_fallback"):
-            # Such a page gave nothing until now, so no stored vacancy is read differently; one that came in
-            # this way must keep being read this way, or it would stop being seen while still online.
+        # On sitemap boards the redirect guard has always run before lenient parsing.
+        if not items and not legacy and (not source.get("html_fallback") or current_extraction(url)):
             items = jsonld_jobs(page.text, url, lenient=True)
         posting: dict | None
         if items:
@@ -262,6 +270,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             location=posting["location"] or source.get("default_location", ""),
             description=posting["description"],
             posted_at=posting["posted_at"],
+            work_hours=items[0].get("workHours") if items else None,
             lat=lat,
             lon=lon,
         )

@@ -24,6 +24,7 @@ from .. import (
     profile_check,
     profile_drafts,
     profile_versions,
+    profile_visibility,
     reach,
     store,
     tasks,
@@ -75,15 +76,6 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     wishes: dict = {}
     if tab == "versies":
         wishes["history"] = profile_versions.history(500 if query.get("alles") else 15)
-    if tab == "notities":
-        wishes = {
-            "notes": private_notes.load(),
-            "kept_sections": [
-                item
-                for item in profile.split_sections(current)
-                if item["text"] and item["private"]
-            ],
-        }
     if tab == "zoek":
         original = profile.read_preferences()
         shown = rejected_wishes["preferences"] if rejected_wishes else original
@@ -105,6 +97,8 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
             error=error,
             tab=tab,
             section_revision=preference_forms.revision,
+            visibility_revision=preference_forms.revision([tenancy.user_id(), current]),
+            unread=profile_visibility.review(current) if tab == "cv" else [],
             filtered_lines=cv_text.filtered_lines(profile.read_document_excerpt()) if tab == "cv" else [],
             **wishes,
             **edits,
@@ -281,6 +275,20 @@ def _save_profile_wishes(request: Request, form):
 
 STALE_PROFILE = "Je profiel is intussen op een andere plek gewijzigd. Vergelijk je tekst met de nieuwste versie voordat je opslaat."
 STALE_NOTES = "Je notities zijn intussen op een andere plek opgeslagen. Vergelijk de twee versies voordat je opslaat."
+
+
+@router.post("/profile/werkregels")
+@editing()
+def share_work_lines(form: SubmittedForm):
+    current = profile.read_profile()
+    if form.get("original") != preference_forms.revision([tenancy.user_id(), current]):
+        return RedirectResponse("/profile?tab=cv&error=visibility", status_code=303)
+    updated = profile_visibility.share(current, {str(value) for value in form.getlist("line")})
+    if not updated or form.get("confirm") != "yes":
+        return RedirectResponse("/profile?tab=cv&error=selection#werkregels", status_code=303)
+    profile.write_profile(updated, note="Werkregels openbaar gemaakt")
+    _assess_soon()
+    return RedirectResponse("/profile?tab=cv&saved=visibility#werkregels", status_code=303)
 
 
 @router.post("/profile/save")

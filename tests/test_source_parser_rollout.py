@@ -1,5 +1,6 @@
 """New extraction is opt-in by first ingestion, never by last scan time."""
 
+import hashlib
 import json
 
 import httpx
@@ -208,3 +209,125 @@ def test_page_id_wins_even_with_an_external_application_url():
     actual["mainEntityOfPage"] = {"@id": f"{BASE}/actual"}
     html = _script([_posting("Related", "/related"), actual])
     assert jsonld.jsonld_jobs(html, f"{BASE}/actual")[0]["title"] == "Actual"
+
+
+def _upgrade():
+    # Simulate the last start on v2, then boot twice with the new parser.
+    with store.connect() as con:
+        con.execute("DELETE FROM meta WHERE key='source_parser_v3_cutoff'")
+    store.init_db()
+
+
+def test_v3_rescans_preserve_v2_keys_and_only_new_urls_gain_the_new_fields(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    old, new = f"{BASE}/v2", f"{BASE}/v3"
+    raw = "Standplaats: Goes, Zeeland; " + "Je plant voor caf&amp;eacute; A &amp;amp; B. " * 22
+    description = strip_html(raw)
+    title = "Planner"
+
+    def handler(request):
+        if request.url.path == "/sitemap":
+            return httpx.Response(200, text=f"<loc>{old}</loc><loc>{new}</loc>")
+        return httpx.Response(200, text=_script({
+            "@type": "JobPosting", "title": title, "description": raw, "workHours": "24–32 uur per week",
+        }))
+
+    assert not legacy_extraction(old)
+    original = make_job("test", old, title, location="Zeeland")
+    old_id, _ = store.upsert_job({**original, "description": description,
+                                 "content_hash": hashlib.sha256(f"{title}:{description}".encode()).hexdigest()})
+    key = _key(store.get_job(old_id))
+    _upgrade()
+    for _ in range(2):
+        _refresh()
+        _scan(jsonld, SOURCE, handler)
+        jobs = {row["url"]: row for row in store.list_jobs()}
+        assert _key(jobs[old]) == key and not jobs[old]["hours"]
+        assert jobs[new]["hours"] == "24-32 uur" and "café A & B" in jobs[new]["description"]
+        assert jobs[new]["location"] == "Goes"
+        store.init_db()
+    title = "Nieuwe functie"
+    _refresh()
+    _scan(jsonld, SOURCE, handler)
+    assert store.get_job(old_id)["title"] == title
+
+
+def test_v3_preserves_fallback_even_when_v2_could_read_other_boards(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    old, new = f"{BASE}/v2", f"{BASE}/v3"
+    assert not legacy_extraction(old)
+    old_id, _ = store.upsert_job(make_job("test", old, "Pagina", description="Pagina"))
+    original = _key(store.get_job(old_id))
+    _upgrade()
+
+    def handler(request):
+        if request.url.path == "/sitemap":
+            return httpx.Response(200, text=f"<loc>{old}</loc><loc>{new}</loc>")
+        return httpx.Response(200, text='<h1>Pagina</h1><script type="application/ld+json">'
+                              '{"@type":"JobPosting","title":"Planner","description":"team\nwerk"}</script>')
+
+    _scan(jsonld, {**SOURCE, "html_fallback": True}, handler)
+    assert _key(store.get_job(old_id)) == original
+    assert {row["url"]: row["title"] for row in store.list_jobs()} == {old: "Pagina", new: "Planner"}
+
+
+def test_v3_feed_entities_and_place_spellings_are_stable_across_upgrade():
+    old, new = f"{BASE}/v2", f"{BASE}/v3"
+    assert not legacy_extraction(old)
+    old_id, _ = store.upsert_job(make_job("test", old, "R&amp;D", description="Standplaats: s-Gravenhage"))
+    original = _key(store.get_job(old_id))
+    _upgrade()
+    feed = "<rss>" + "".join(
+        f"<item><title><![CDATA[R&amp;D]]></title><link>{url}</link>"
+        "<description>Standplaats: s-Gravenhage</description></item>" for url in (old, new)
+    ) + "</rss>"
+    _scan(rss, {"id": "test", "kind": "rss", "feed_url": BASE}, lambda _: httpx.Response(200, text=feed))
+    assert _key(store.get_job(old_id)) == original
+    job = next(row for row in store.list_jobs() if row["url"] == new)
+    assert (job["title"], job["location"]) == ("R&D", "'s-Gravenhage")
+
+
+@pytest.mark.parametrize("value", ["9-17", "9-17 uur", "8 uur per dag", "09:30 uur", "32 per week", 36, [], "90 uur per week",
+                                   "9 tot 17 uur per weekdag", "7 hours per weekday", "32 uur per weekend"])
+def test_work_hours_needs_an_explicit_week_and_unit(value):
+    assert not make_job("test", BASE, "Planner", work_hours=value)["hours"]
+
+
+def test_v3_flattened_province_does_not_invent_a_commute():
+    for text in ("Standplaats: Goes, Zeeland\nJe werkt er iedere dag.", "Standplaats: Goes, Zeeland - Netherlands"):
+        assert make_job("test", BASE, "Planner", description=strip_html(text))["location"] == "Goes"
+    assert not make_job("test", BASE, "Planner", description="Locatie: een locatie in Zeeland")["location"]
+
+
+def test_v3_enriched_text_and_unknown_entities(monkeypatch):
+    from app.adapters import defensie
+    from app.adapters.common import decode_entities
+
+    assert decode_entities("A &copycat; &notable; &#233;") == "A &copycat; &notable; é"
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda *_: [
+        {"data": {"body": "Een mooie functie als planner bij Caf&amp;eacute; A &amp;amp; B"}}])
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": f"{BASE}/feed"}
+    feed = f"<item><title>Planner</title><url>{BASE}/jobs/1</url></item>"
+    _scan(defensie, source, lambda _: httpx.Response(200, text=feed))
+    assert "Café A & B" in store.list_jobs()[0]["description"]
+
+
+def test_v2_no_fallback_redirect_is_checked_before_lenient_parsing(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    url = f"{BASE}/jobs/abc"
+    assert not legacy_extraction(url)
+    job_id, _ = store.upsert_job(make_job("test", url, "Ongewijzigd"))
+    key = _key(store.get_job(job_id))
+    _upgrade()
+
+    def handler(request):
+        if request.url.path == "/sitemap":
+            return httpx.Response(200, text=f"<loc>{url}</loc>")
+        return httpx.Response(200, request=httpx.Request("GET", f"{BASE}/jobs"), text=(
+            '<script type="application/ld+json">{"@type":"JobPosting","url":"' + url +
+            '","title":"Anders","description":"team\nwerk"}</script>'))
+
+    monkeypatch.setattr(jsonld, "safe_detail_get", lambda *args: handler(httpx.Request("GET", url)))
+    _scan(jsonld, SOURCE, handler)
+    assert _key(store.get_job(job_id)) == key

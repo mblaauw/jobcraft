@@ -12,13 +12,13 @@ from . import (
     career_position,
     config,
     geo,
+    private_notes,
     profile,
     profile_check,
     store,
     tasks,
     tenancy,
 )
-from .profile_sections import unread
 
 log = logging.getLogger("jobcraft")
 
@@ -53,10 +53,10 @@ def _profile_context(**extra) -> dict:
                 lineterm="",
             )
         )
+    sections = profile.split_sections(current)
     context = {
         "profile_md": current,
-        "profile_sections": profile.split_sections(current),
-        "unread": unread(current),
+        "profile_sections": sections,
         "profile_warnings": profile_check.warnings(current),
         "preferences": profile.read_preferences(),
         "editor_chars": len(current),
@@ -76,6 +76,9 @@ def _profile_context(**extra) -> dict:
         ),
         "new_answer_chars": len(profile.new_answer_log()),
     }
+    if extra.get("tab") == "notities":
+        context["notes"] = private_notes.load()
+        context["kept_sections"] = [part for part in sections if part["text"] and part["private"]]
     context.update(extra)
     context["position"] = career_position.load()
     context["position_status"] = career_position.status()

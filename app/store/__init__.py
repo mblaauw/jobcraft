@@ -53,7 +53,13 @@ from .ingestion import (
     touch_recent_detail as touch_recent_detail,
 )
 from .job_events import list_job_events, record_job_event, record_routes, status_funnel  # noqa: F401
-from .job_facts import get_job_facts, load_job_facts, save_job_facts  # noqa: F401
+from .job_facts import (  # noqa: F401
+    claim_fact_retry,
+    get_job_facts,
+    load_job_facts,
+    release_fact_retry,
+    save_job_facts,
+)
 from .job_list_filters import full_text_share_by_source  # noqa: F401
 from .job_state import (  # noqa: F401
     _set_job_state,

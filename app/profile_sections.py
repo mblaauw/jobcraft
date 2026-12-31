@@ -180,7 +180,8 @@ def left_out(text: str) -> bool:
 _SUBHEADING = re.compile(r"^\s*(#{3,6})\s+(.*)$")
 
 
-def body_lines(body: str, *, conversation: bool = False, skip: tuple[str, ...] = ()) -> Iterator[tuple[str, bool]]:
+def body_lines(body: str, *, conversation: bool = False, skip: tuple[str, ...] = (),
+               whole_lines: bool = False) -> Iterator[tuple[str, bool]]:
     """One visibility walk for prompts and local edits, in original line order."""
     hidden_level = 0
     for line in unicodedata.normalize("NFC", body).splitlines():
@@ -195,11 +196,12 @@ def body_lines(body: str, *, conversation: bool = False, skip: tuple[str, ...] =
             is_hidden_heading(found.group(2)) or _heading(found.group(2)) in skip
         ):
             hidden_level = len(found.group(1))
-        if not hidden_level and (conversation or line.startswith("**Antwoord:**") or "##" in line):
+        if not hidden_level and (conversation or line.lstrip().startswith("**Antwoord:**") or "##" in line):
             marker = _PRIVATE.search(line)
             if marker:
-                yield line[:marker.start()], False
-                line = line[marker.start():]
+                if not whole_lines:
+                    yield line[:marker.start()], False
+                    line = line[marker.start():]
                 hidden_level = len(found[1]) if found else 1
         yield line, bool(hidden_level)
 
@@ -213,7 +215,27 @@ def partition_body(body: str, *, conversation: bool = False, skip: tuple[str, ..
     return "\n".join(kept).strip(), "\n".join(private).strip()
 
 
-def unread(markdown: str) -> list[dict]:
+def _review_lines(part: dict) -> list[tuple[str, bool]]:
+    """Include the whole source line locally. Never offer interview or private subtrees."""
+    result = []
+    protected = 1 if part["conversation"] else 0
+    for line, hidden in body_lines(part["text"], conversation=part["conversation"], whole_lines=True):
+        sub = _SUBHEADING.match(line)
+        if sub and protected and len(sub[1]) <= protected and _public_heading(sub[2]):
+            protected = 0
+        if sub and is_conversation(sub[2]):
+            protected = protected or len(sub[1])
+        elif not sub and (is_conversation(line) or line.lstrip().startswith(("**Antwoord:**", "**Vraag:**"))):
+            protected = 1
+        if line.strip() and (part["private"] or hidden):
+            result.append((line, bool(protected)))
+        if not protected and sub and is_hidden_heading(sub[2]):
+            # A hidden heading may itself be a job title. Never offer the text beneath it.
+            protected = len(sub[1])
+    return result
+
+
+def unread(markdown: str, *, lines: bool = False) -> list[dict]:
     """For the person's own page, never for a prompt: each section AI does not read in full,
     with the text where reading stops or the earlier line that keeps the whole section apart."""
     sections, found = split_sections(markdown), []
@@ -227,7 +249,10 @@ def unread(markdown: str) -> list[dict]:
                 cause = cause[marker.start():]
         if cause.strip():
             line = re.sub(r"^\s*(?:#{1,6}|[-*•])\s+", "", cause).strip()
-            found.append({"heading": part["heading"] or "Inleiding", "whole": part["private"], "line": line})
+            item = {"heading": part["heading"] or "Inleiding", "whole": part["private"], "line": line}
+            if lines:
+                item["hidden"] = _review_lines(part)
+            found.append(item)
     return found
 
 

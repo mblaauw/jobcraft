@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from html import unescape
+from html.entities import html5
 from urllib.parse import urlsplit
 
 import httpx
@@ -11,7 +13,7 @@ from bs4 import BeautifulSoup, Tag
 
 from .. import geo, store
 from ..scoring import wishes
-from ..store.ingestion import legacy_extraction
+from ..store.ingestion import current_extraction, legacy_extraction
 
 
 def finish_scan(source: dict, entry: dict, *, capped: bool = False) -> None:
@@ -180,6 +182,12 @@ def _source_hours(url: str, hours: str, description: str) -> str:
     return (f"{low:g}-{high:g} uur" if low != high else f"{low:g} uur").replace(".", ",")
 
 
+def decode_entities(text: str) -> str:
+    """One remaining HTML layer in plain feed text. Leave literal &copycat etc. alone."""
+    return re.sub(r"&(?:#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,8}|[a-zA-Z][a-zA-Z0-9]{1,31});",
+                  lambda m: unescape(m[0]) if m[0][1] == "#" else html5.get(m[0][1:], m[0]), text)
+
+
 def make_job(
     source_id: str,
     url: str,
@@ -191,14 +199,19 @@ def make_job(
     posted_at: str = "",
     lat=None,
     lon=None,
+    work_hours: object = None,
 ) -> dict:
+    current = current_extraction(url)
+    if current:
+        description = decode_entities(description or "")
+        hours = wishes.stated_week(work_hours) or hours
     return {
         "source_id": source_id,
         "url": url,
         "title": title.strip(),
         "company": (company or "").strip(),
         # Many boards leave the place out of their fields but state it in the text.
-        "location": (location or "").strip() or geo.place_in_text(description),
+        "location": (location or "").strip() or geo.place_in_text(description, spellings=current),
         "hours": _source_hours(url, hours, description),
         "description": description or "",
         "posted_at": store.normalize_posted_at(posted_at),

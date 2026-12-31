@@ -33,7 +33,7 @@ from .common import (
     same_posting,
     strip_html,
 )
-from .jsonld import _locs, expired_posting, jsonld_jobs, jsonld_location
+from .jsonld import _locs, expired_posting, jsonld_location, posting_data
 
 EMPLOYERS_FILE = Path(__file__).resolve().parents[2] / "seeds" / "employers.yaml"
 _NETHERLANDS = re.compile(r"\b(?:netherlands|nederland|the hague)\b|, ?NL\b|\bNL-", re.I)
@@ -229,7 +229,7 @@ def _from_page(client, item: dict, entry: dict, budget: list[int], source_id: st
     if page is None or page.status_code >= 400:
         return None
     legacy = legacy_extraction(item["url"])
-    found = jsonld_jobs(page.text, item["url"], legacy=legacy)
+    found = posting_data(page.text, item["url"], legacy=legacy)
     if overview_instead(page, item["url"]) and not same_posting(found, page, item["url"]):
         return None
     if not found or expired_posting(found, page, item["url"], source_id):
@@ -241,6 +241,7 @@ def _from_page(client, item: dict, entry: dict, budget: list[int], source_id: st
     return item | {
         "title": str(data.get("title") or "").strip(),
         "location": location,
+        "work_hours": data.get("workHours"),
         "lat": lat,
         "lon": lon,
         "description": best_description(strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy),
@@ -311,6 +312,7 @@ def _scan_ats(client, source, entry, summary, limit_per_source=None) -> None:
                     company=employer["name"],
                     location=item["location"],
                     hours=item.get("hours") or "",
+                    work_hours=item.get("work_hours"),
                     description=description,
                     posted_at=str(item["posted_at"]),
                     lat=item.get("lat"),

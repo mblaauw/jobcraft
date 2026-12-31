@@ -28,6 +28,10 @@ class BudgetExceeded(RuntimeError):
     """No provider call may start."""
 
 
+class AdmissionDenied(BudgetExceeded):
+    """The ledger refused a quick assessment before any HTTP request."""
+
+
 class RequestCancelled(Exception):
     """The job or profile changed before a provider attempt."""
 
@@ -269,6 +273,14 @@ def reserve(agent: str, *, jev: bool = False) -> Reservation:
         ledger.reserve(receipt, agent, kind, now.isoformat(), maximum.money / DENOMINATOR, maximum.tokens)
     _track(maximum.money)
     return Reservation(owner, receipt, maximum)
+
+
+def reserve_decision() -> Reservation:
+    """Distinguish a pre-dispatch denial from a ceiling breach during settlement."""
+    try:
+        return reserve("jev", jev=True)
+    except BudgetExceeded as exc:
+        raise AdmissionDenied(str(exc)) from exc
 
 
 def record_result(usage: dict, kind: str, agent: str) -> None:

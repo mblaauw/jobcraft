@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 
 from . import geo, store, tenancy
 from .adapters.common import make_job, page_text, strip_html
-from .adapters.jsonld import jsonld_company, jsonld_jobs, jsonld_location
+from .adapters.jsonld import jsonld_company, jsonld_location, posting_data
 from .source_http import USER_AGENT, landed_public
 from .store.ingestion import legacy_extraction, parser_cutoff
 
@@ -109,13 +109,14 @@ def fetch_page(url: str) -> dict:
     if page.status_code >= 400:
         raise ImportBlocked(CLOSED)
     legacy = legacy_extraction(_private_url(url, ""))
-    items = jsonld_jobs(page.text, url, legacy=legacy)
+    items = posting_data(page.text, url, legacy=legacy, stored_url=_private_url(url, ""))
     if items:
         data = items[0]
         location, lat, lon = jsonld_location(data, legacy=legacy)
         return {
             "title": str(data.get("title") or "").strip(),
             "company": jsonld_company(data),
+            "work_hours": data.get("workHours"),
             "location": location,
             "description": strip_html(data.get("description"), legacy=legacy) or page_text(page.text, legacy=legacy),
             "posted_at": str(data.get("datePosted") or ""),
@@ -165,6 +166,7 @@ def add(fields: dict, url: str = "") -> int:
         fields.get("title") or "Vacature zonder titel",
         company=fields.get("company") or company_in_text(fields.get("description") or ""),
         location=fields.get("location") or "",
+        work_hours=fields.get("work_hours"),
         description=fields.get("description") or "",
         posted_at=fields.get("posted_at") or "",
         lat=fields.get("lat"),
