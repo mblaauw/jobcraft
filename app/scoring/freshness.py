@@ -87,11 +87,11 @@ def fit_calibration(
     """
     pairs: list[tuple[float, float]] = []
     for job in jobs:
-        signals = current_signals(job, signal_digest)
-        if not signals or signals.get("fit") is None:
-            continue
         if digest is not None and verdict_is_fresh(job, digest):
-            pairs.append((float(signals["fit"]), float(job["match_score"])))
+            # Calibrate the same confidence-adjusted score that the ranker consumes.
+            fit = effective_fit(current_signals(job, signal_digest))
+            if fit is not None:
+                pairs.append((fit, float(job["match_score"])))
     if len(pairs) < 20:
         return (1.0, 0.0)
     n = len(pairs)

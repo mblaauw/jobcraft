@@ -275,6 +275,7 @@ def upsert_job(job: dict, *, fetched: bool = False) -> tuple[int, bool]:
                     if key in ("title", "description") and existing[key]:
                         merged_content = True
                     job[key] = existing[key]
+            job["posted_at"] = normalize_posted_at(job["posted_at"])  # a kept date in the future goes, as a new one would
             if merged_content or (
                 job.get("content_hash") == existing["content_hash"]
                 and any(job[key] != existing[key] for key in ("title", "description"))

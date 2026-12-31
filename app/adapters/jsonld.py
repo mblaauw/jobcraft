@@ -4,14 +4,17 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import suppress
+from datetime import datetime
 from html import unescape
 from urllib.parse import urldefrag, urljoin
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from ..store.ingestion import legacy_extraction, sitemap_offset
+from ..store.ingestion import checked_detail, legacy_extraction, sitemap_offset
 from .common import (
     _skip_recent_detail,
     _tally,
@@ -67,24 +70,25 @@ def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: 
                 stack.extend(current if legacy else reversed(current))
     if not legacy and url and len(found) > 1:
         # Keep document order as the fallback. A direct page match outranks related jobs.
-        def matches_page(item: dict) -> bool:
-            for field in ("url", "mainEntityOfPage", "@id"):
-                address = item.get(field)
-                if isinstance(address, dict):
-                    address = address.get("@id") or address.get("url")
-                if not isinstance(address, str) or not address or address.startswith("#"):
-                    continue
-                try:
-                    candidate = urldefrag(urljoin(url, address)).url
-                except ValueError:
-                    continue
-                if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
-                    return True
-            return False
-
-        found.sort(key=matches_page, reverse=True)
+        found.sort(key=lambda item: _matches_page(item, url), reverse=True)
     return found
 
+
+
+def _matches_page(item: dict, url: str) -> bool:
+    for field in ("url", "mainEntityOfPage", "@id"):
+        address = item.get(field)
+        if isinstance(address, dict):
+            address = address.get("@id") or address.get("url")
+        if not isinstance(address, str) or not address or address.startswith("#"):
+            continue
+        try:
+            candidate = urldefrag(urljoin(url, address)).url
+        except ValueError:
+            continue
+        if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
+            return True
+    return False
 
 
 def jsonld_company(data: dict) -> str:
@@ -232,6 +236,8 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         posting: dict | None
         if items:
             data = items[0]
+            if expired_posting(items, page, url, source["id"]):
+                continue  # the employer says it is over: an old page must not come in as a new vacancy
             location, lat, lon = jsonld_location(data, legacy=legacy)
             posting = {
                 "title": str(data.get("title") or "").strip(),
@@ -263,6 +269,44 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
         _tally(entry, summary, created)
     finish_scan(source, entry)
 
+
+
+_END_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}-\d{4}")  # year first or day first; nothing else is trusted
+
+
+def _closed(valid_through) -> bool:
+    """The posting's own end date has passed: the day as written and, for a time with a zone, also that
+    day in the Netherlands (midnight there is often written as 23:00 UTC the day before). It counts
+    through its end; a placeholder such as 0001-01-01 or 9999-12-31 is no end date. In doubt: open."""
+    text = valid_through.strip() if isinstance(valid_through, str) else ""
+    end = store.parse_job_date(text) if _END_DATE.match(text) else None
+    if not end or not 2000 <= end.year < 9999:  # 9999 is "never": moving it to another zone would overflow
+        return False
+    local = ZoneInfo("Europe/Amsterdam")
+    today = datetime.now(local).date()
+    try:
+        written = datetime.fromisoformat(text)
+    except ValueError:  # day-first dates have no time zone
+        return end.date() < today
+    if written.tzinfo is not None and end.astimezone(local).date() >= today:
+        return False
+    return written.date() < today
+
+
+def expired_posting(items: list[dict], page, url: str, source_id: str) -> bool:
+    """A capped feed can retire an old vacancy only with evidence for this exact URL."""
+    posting = items[0]
+    if not _closed(posting.get("validThrough")):
+        return False
+    # A featured vacancy may name the surrounding page as mainEntityOfPage.
+    identity = posting.get("url") or posting.get("@id") or posting.get("mainEntityOfPage")
+    direct = False
+    if not identity and len(items) == 1:
+        with suppress(RuntimeError):  # an offline response may not have a request URL
+            direct = str(page.url).rstrip("/") == url.rstrip("/")
+    if direct or _matches_page({"url": identity}, url):
+        checked_detail(source_id, url, closed=True)
+    return True
 
 
 scan = _scan_sitemap_jsonld

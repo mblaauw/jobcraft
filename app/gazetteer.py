@@ -39,7 +39,9 @@ def load_gazetteer(path: Path) -> tuple[dict, set, dict, dict]:
 
 
 def valid_coordinates(lat: float, lon: float) -> bool:
-    return math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+    # 0,0 is what a feed sends when it has no place: a point in the sea, never a workplace.
+    return (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+            and (lat, lon) != (0, 0))
 
 
 def _core_places(path: Path) -> set[str]:

@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v8"  # v8: "Heel Nederland" is the country, not the villages Heel or Nederland
+TRAVEL_VERSION = "travel-times-v9"  # v9: 0,0 is no workplace; "Goes, Zeeland" is in Zeeland
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -205,16 +205,23 @@ def _contains_place(text: str, place: str) -> bool:
 _COUNTRY = re.compile(r"(?<!\w)(?:(?:heel|midden|noord|oost|zuid|west)[- ])?nederland(?!\w)")
 
 
-def _place_text(text: str) -> str:
+def _place_text(text: str, spellings: bool = False) -> str:
     # "Bergen, NH" is how boards write the catalogue's "Bergen (NH)".
     text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
     # The country is no place to travel to (Nederland and Heel are also villages).
-    return _COUNTRY.sub(" ", text).strip(" ,")
+    text = _COUNTRY.sub(" ", text).strip(" ,")
+    if spellings:  # for travel only: what is stored as a vacancy's place keeps the earlier reading (it is assessed on it)
+        text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
+        # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
+        rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
+        whole = re.search(r"(?:^|\s)heel$", rest)  # "heel Zeeland" is the province, and Heel is a village too
+        text = rest if rest != text and not whole and _find_place(rest) else text
+    return text
 
 
 @lru_cache(maxsize=8192)
-def _find_place(text: str) -> str | None:
-    text = _place_text(text)
+def _find_place(text: str, spellings: bool = False) -> str | None:
+    text = _place_text(text, spellings)
     for city, districts in DISTRICTS.items():
         if _contains_place(text, city) and any(_contains_place(text, item) for item in districts):
             return city
@@ -225,7 +232,7 @@ def _find_place(text: str) -> str | None:
 
 def _listed_places(text: str) -> list[str]:
     """Each town of a location that is a plain list of towns ("Utrecht, Amsterdam en Zwolle")."""
-    text = _place_text(text)
+    text = _place_text(text, True)
     found = []
     for piece in re.split(r"\s*[,;/|·]\s*", text):
         # "Beek en Donk" is one town; only a piece that is no town itself is split on "en".
@@ -256,7 +263,8 @@ _DOT_PLACE = re.compile(r"· ([^·|\n]{2,30}?) (?:parttime|fulltime|tijdelijk|va
 
 def place_in_text(text: str | None) -> str:
     """The work place a vacancy states itself ("X in Utrecht zoekt", "Standplaats: Delft",
-    or "Organisatie, Plaats" as its header), never a place merely mentioned somewhere."""
+    or "Organisatie, Plaats" as its header), never a place merely mentioned somewhere.
+    shortcut: reads without the newer travel spellings, a changed stored place is assessed again at a cost."""
     text = (text or "").replace("\u2018", "'").replace("\u2019", "'")
     # After a label the place comes first; "locatie in overleg met een collega" names none
     # (Een is also a village), so a labelled place must open the text that follows.
@@ -309,7 +317,7 @@ def times(
     if not result["home"]:
         return result
     start = (settings["lat"], settings["lon"])
-    place = _nearest_place(location or "", start) or _find_place(location or "")
+    place = _nearest_place(location or "", start) or _find_place(location or "", True)
     work, source = None, "unknown"
     if lat is not None and lon is not None:
         try:
@@ -322,7 +330,7 @@ def times(
     if work is None:
         return result
     distance = haversine_km(*start, *work)
-    in_city = source == "place" and distance < 1 and place == _find_place(settings["label"])
+    in_city = source == "place" and distance < 1 and place == _find_place(settings["label"], True)
     if in_city:
         distance = IN_CITY_KM
     transit = round(bus_minutes(distance)) if in_city else transit_minutes(start, work, distance)
