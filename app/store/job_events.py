@@ -55,7 +55,8 @@ def record_routes(routes: dict[int, str]) -> None:
 
 def list_job_events(job_id: int | None = None, kind: str | None = None) -> list[dict]:
     """This account's events, oldest first, optionally for one vacancy or one kind."""
-    clauses, params = ["owner=?"], [tenancy.user_id()]
+    clauses = ["owner=?"]
+    params: list[str | int] = [tenancy.user_id()]
     if job_id is not None:
         clauses.append("job_id=?")
         params.append(job_id)

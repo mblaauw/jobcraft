@@ -38,12 +38,12 @@ def _parse_hn_cards(html: str) -> list[dict]:
             icon = item.select_one(".job-short-info__icon")
             value = item.select_one(".job-short-info__value")
             label = (icon.get("title") if icon else "") or ""
-            if label and value is not None:
+            if isinstance(label, str) and label and value is not None:
                 labels[label] = value.get_text(" ", strip=True)
         cards.append(
             {
                 "title": link.get_text(" ", strip=True),
-                "href": (link.get("href") or "").strip(),
+                "href": str(link.get("href") or "").strip(),
                 "employer": employer.get_text(" ", strip=True) if employer else "",
                 "labels": labels,
             }
@@ -62,7 +62,7 @@ def _rijksoverheid_detail(client, url: str, entry: dict) -> tuple[str, str, str,
     for element in soup.find_all("meta"):
         key = element.get("property") or element.get("name")
         if key in ("description", "og:title") and element.get("content"):
-            meta[key] = element["content"]
+            meta[key] = str(element["content"])
     main = soup.find("main") or soup
     heading = main.find("h1")
     title = heading.get_text(" ", strip=True) if heading else ""

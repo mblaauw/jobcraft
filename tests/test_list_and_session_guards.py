@@ -45,6 +45,13 @@ def test_new_stays_new_for_the_whole_sitting():
     assert today.last_visit() > long_ago  # a later sitting counts from the previous one
 
 
+def test_invalid_visit_time_does_not_hide_matches_or_break_today():
+    for invalid in ("2026-03-04T10:00:00", "unknown"):
+        store.meta_set(today.VISIT_KEY, invalid)
+        assert today.last_visit() is None
+        assert today.last_visit() is None
+
+
 def test_the_new_matches_page_survives_a_reload(client):
     store.meta_set("matches_seen_at", "2020-01-01T00:00:00+00:00")
     add_job("Sterk", rank=90)

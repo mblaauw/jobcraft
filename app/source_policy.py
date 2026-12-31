@@ -25,6 +25,8 @@ def effective_metadata(source: dict) -> dict:
 
 def selection(source: dict, home: dict, override: bool | None = None) -> dict:
     source = effective_metadata(source)
+    if not source.get("enabled", True):
+        return {"selected": False, "explicit": override is not None, "reason": "Voor iedereen uit"}
     if override is not None:
         return {"selected": override, "explicit": True, "reason": "Je eigen keuze"}
     if source["scope"] != "regional":

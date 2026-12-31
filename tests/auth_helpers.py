@@ -42,9 +42,9 @@ def user_id(env, username: str) -> str:
         return con.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()["id"]
 
 
-def one_time_password(html: str) -> str:
+def generated_password(html: str) -> str:
     match = re.search(r'<pre class="doc" tabindex="0">([^<]+)</pre>', html)
-    assert match, "no one-time password on the page"
+    assert match, "no generated password on the page"
     return match.group(1).strip()
 
 

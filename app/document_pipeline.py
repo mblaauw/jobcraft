@@ -174,7 +174,7 @@ def own_layout_available() -> bool:
     if not path.exists() or cv_uploads.is_generated():
         return False
     try:
-        docs.require_public(Document(path))
+        docs.require_public(Document(str(path)))
         return True
     except (OSError, ValueError):
         return False

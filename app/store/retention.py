@@ -13,7 +13,7 @@ from ..migrations import MIGRATIONS
 from .connection import stale_cutoff
 from .ingestion import bump_catalogue
 from .job_list_filters import _OVERVIEW
-from .jobs import PUBLIC_SOURCE
+from .jobs import DISAPPEARED, PUBLIC_SOURCE
 
 JOB_DAYS = 180
 USAGE_DAYS = 365
@@ -21,11 +21,10 @@ USAGE_DAYS = 365
 # Match the catalogue's stale rule. An old disappearance during a failed scan
 # is not evidence that a posting has closed. Keep all legacy or owned signals.
 _EXPIRED = f"""
-    SELECT j.id FROM sources src JOIN jobs j ON j.source_id=src.id
-    WHERE {PUBLIC_SOURCE} AND src.last_status='ok'
-      AND j.last_seen GLOB '????-??-??*' AND src.last_scan_at GLOB '????-??-??*'
+    SELECT j.id FROM jobs j
+    WHERE {PUBLIC_SOURCE} AND {DISAPPEARED}
+      AND j.last_seen GLOB '????-??-??*'
       AND j.last_seen < ? AND julianday(j.last_seen) < julianday(?)
-      AND julianday(src.last_scan_at) > julianday(j.last_seen)
       AND j.status='new' AND j.vote=0 AND j.match_score IS NULL
       AND j.match_reason IS NULL AND j.profile_hash IS NULL AND j.rank_score IS NULL
       AND j.typed_signals IS NULL AND j.signals_key IS NULL AND j.signal_confidence IS NULL
@@ -44,7 +43,7 @@ _LISTS = {
     "match_alerted", "verdict_failed",
 }
 _NUMBERS = re.compile(r"(?<!\d)\d{1,19}(?!\d)")
-_DERIVED = re.compile(r"(?:list:v\d+|job_facts):(\d{1,19})")
+_DERIVED = re.compile(r"(?:list:v\d+|job_facts|closed|recheck):(\d{1,19})")
 
 
 def _protect(candidates: set[int], text: str | None) -> None:
@@ -82,7 +81,10 @@ def _remove_jobs(con: sqlite3.Connection, ids: set[int]) -> None:
         raise RuntimeError("Refusing to remove a linked embedding index.")
     con.execute("DELETE FROM jobs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),))
     keys = [
-        (key,) for (key,) in con.execute("SELECT key FROM meta WHERE key GLOB 'list:v*:*' OR key GLOB 'job_facts:*'")
+        (key,) for (key,) in con.execute(
+            "SELECT key FROM meta WHERE key GLOB 'list:v*:*' OR key GLOB 'job_facts:*' "
+            "OR key GLOB 'closed:*' OR key GLOB 'recheck:*'"
+        )
         if (match := _DERIVED.fullmatch(key)) and int(match[1]) in ids
     ]
     con.executemany("DELETE FROM meta WHERE key=?", keys)

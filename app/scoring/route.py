@@ -150,7 +150,7 @@ class RouteSummary:
 
 def shortlist(decided: Iterable[tuple], limit: int, sample: int) -> list:
     """Keep only the leading rows in each paid lane, preserving newest-first ties."""
-    pools = {"sure": [], "escalate": []}
+    pools: dict[str, list[tuple[float, int, tuple]]] = {"sure": [], "escalate": []}
     for position, row in enumerate(decided):
         decision, rank, _ = row
         lane = "sure" if decision.code == "sure" else decision.outcome

@@ -38,7 +38,7 @@ def _profile_meta() -> dict:
 def _profile_context(**extra) -> dict:
     from .workflows import proposal_failure
 
-    status = store.meta_get("bootstrap_status", "idle")
+    status = store.meta_get("bootstrap_status") or "idle"
     draft_pair = profile.pending_draft()
     draft = draft_pair[1] if draft_pair else None
     current = profile.read_profile()

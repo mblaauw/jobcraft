@@ -21,8 +21,7 @@ def slots(raw: str) -> list[tuple[int, int]]:
     result = set()
     for item in raw.split(","):
         try:
-            hour, minute = item.strip().split(":")
-            hour, minute = int(hour), int(minute)
+            hour, minute = map(int, item.strip().split(":"))
             if 0 <= hour < 24 and 0 <= minute < 60:
                 result.add((hour, minute))
         except ValueError:
@@ -76,7 +75,7 @@ def run_due(now: datetime | None = None) -> str | None:
         return None
     due = due_slot(now, raw, last)
     if due:
-        tasks.enqueue("scan", owner=None, dedupe_key="scan")
+        tasks.enqueue("scan", owner=None, dedupe_key="scan", follow=True)
         store.meta_set("scheduler_last_fire", due)
     return due
 

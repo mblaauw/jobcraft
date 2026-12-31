@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -90,7 +90,7 @@ def _about_links(html: str, base: str) -> list[str]:
     host = urlsplit(base).hostname
     links = []
     for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
-        target = urljoin(base, anchor["href"]).split("#")[0]
+        target = urljoin(base, str(anchor["href"])).split("#")[0]
         if urlsplit(target).hostname != host or target.rstrip("/") == base.rstrip("/"):
             continue
         label = f"{anchor.get_text(' ', strip=True)} {urlsplit(target).path}"
@@ -157,7 +157,7 @@ def gather(job: dict) -> list[dict]:
     if len(company) < 3 or tasks.stopping():
         return []
     deadline = time.monotonic() + RESEARCH_SECONDS
-    pending = {}
+    pending: dict[Future, int | None] = {}
     websites = {}
     encyclopedia = None
     try:
@@ -173,11 +173,11 @@ def gather(job: dict) -> list[dict]:
             done, _ = wait(pending, timeout=min(remaining, 0.25), return_when=FIRST_COMPLETED)
             for future in done:
                 priority = pending.pop(future)
-                if future is wiki:
+                if priority is None:
                     encyclopedia = future.result()
                 elif pages := future.result():
                     websites[priority] = pages
-            if websites and wiki not in pending and all(index > min(websites) for index in pending.values()):
+            if websites and all(index is not None and index > min(websites) for index in pending.values()):
                 break
     except Exception as exc:  # Research is optional even if a link is malformed.
         log.warning("employer research failed: %s", type(exc).__name__)

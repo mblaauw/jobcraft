@@ -523,6 +523,10 @@ def test_the_reach_panel_tries_other_minutes_and_keeps_them_on_request(client):
     # No ways of travelling at all: only work you need not travel to.
     none = soup(client.get(f"/jobs?met=&reis=60&vanaf={base}"))
     assert none.select_one("[data-reach-count]").get_text() == "1"  # the unknown place stays
+    assert not none.select_one("#reach-save, button[form=reach-save]")
+    assert "Kies een vervoermiddel" in none.select_one(".reach").get_text()
+    assert "Terug naar mijn reisbereik" in none.select_one(".reach").get_text()
+    assert none.select_one(".filters-submit.primary")
 
 
 def test_company_car_quick_filter_reads_the_travel_estimate(client, monkeypatch):

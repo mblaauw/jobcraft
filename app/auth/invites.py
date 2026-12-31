@@ -43,7 +43,7 @@ def _key(token: str) -> str:
 
 def _open(value: str | None) -> bool:
     try:
-        return bool(value) and datetime.fromisoformat(json.loads(value)["expires"]) > datetime.now(UTC)
+        return value is not None and datetime.fromisoformat(json.loads(value)["expires"]) > datetime.now(UTC)
     except (ValueError, KeyError, TypeError):
         return False
 

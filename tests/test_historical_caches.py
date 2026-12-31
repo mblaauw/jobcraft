@@ -140,14 +140,16 @@ def test_deploy_checks_host_settings_before_upload_and_never_deletes_beside_data
     app, new = tmp_path / "app", tmp_path / "new"
     app.mkdir()
     docker = tmp_path / "docker"
-    docker.write_text('#!/bin/sh\ncase "$1 $2" in "inspect -f") [ "$4" = proxy ] && echo 10.0.0.7 ;; *) exit "${COMPOSE_EXIT:-0}" ;; esac\n')
+    docker.write_text('#!/bin/sh\ncase "$1 $2" in "inspect -f") [ "$4" = proxy ] && echo 10.0.0.7 ;; *) echo "$DIAGNOSTIC" >&2; exit "${COMPOSE_EXIT:-0}" ;; esac\n')
     docker.chmod(0o700)
 
     def check(folder=app, **extra):
         return subprocess.run(["bash", str(ROOT / "deploy/preflight.sh"), str(new), str(folder)], capture_output=True, text=True,
                               env={"PATH": f"{tmp_path}:{os.environ['PATH']}", **extra})
 
-    assert check(tmp_path / "absent").returncode == 0  # no installation yet: the first deploy gets through
+    # Even on the first deploy the destination must have settings before private data is transferred.
+    missing = check(tmp_path / "absent")
+    assert missing.returncode != 0 and ".env.local" in missing.stderr
     assert check().returncode == 1 and "ontbreekt" in check().stderr  # a folder without settings
     (app / ".env.local").write_text("APP_PASSWORD=" + SENSITIVE + "\nLLM_MAX_CALL_USD=0\nLLM_MAX_CALL_TOKENS=\n")
     (app / ".env").write_text("PROXY_NETWORK=shared\nJOBCRAFT_PROXY_IP=10.0.0.2\nJOBCRAFT_PROXY_CONTAINER=proxy\nJOBCRAFT_PORT=18080\n")
@@ -158,7 +160,8 @@ def test_deploy_checks_host_settings_before_upload_and_never_deletes_beside_data
         "JOBCRAFT_PORT=18080", "JOBCRAFT_PROXY_CONTAINER=proxy", "JOBCRAFT_PROXY_IP=10.0.0.7", "PROXY_NETWORK=shared"]
     warned = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("!!")]
     assert warned == ["LLM_MAX_CALL_TOKENS", "SYSTEMONE_MAX_CALL_USD"]  # empty counts as missing
-    assert check(COMPOSE_EXIT="15").returncode == 1  # the new Compose files do not fit: stop before the upload
+    failed = check(COMPOSE_EXIT="15", DIAGNOSTIC=SENSITIVE)
+    assert failed.returncode == 1 and SENSITIVE not in failed.stdout + failed.stderr
     (app / ".env").write_text("PROXY_NETWORK=shared\nJOBCRAFT_PROXY_CONTAINER=gone\n")
     assert check().returncode == 1 and "JOBCRAFT_PROXY_IP" not in (app / ".env").read_text()
 

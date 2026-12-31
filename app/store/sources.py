@@ -24,6 +24,7 @@ def set_user_source(source_id: str, enabled: bool, owner: str | None = None) -> 
             "ON CONFLICT(owner, source_id) DO UPDATE SET enabled=excluded.enabled",
             (owner or tenancy.user_id(), source_id, 1 if enabled else 0),
         )
+        con.execute("DELETE FROM user_meta WHERE owner=? AND key='queue_depth_digest'", (owner or tenancy.user_id(),))
 
 
 
@@ -66,7 +67,11 @@ def set_source_config_enabled(source_id: str, enabled: bool) -> bool:
             "UPDATE source_configs SET enabled=?, updated_at=? WHERE id=?",
             (1 if enabled else 0, now(), source_id),
         )
-    return cursor.rowcount > 0
+        if not cursor.rowcount:
+            return False
+        con.execute("UPDATE sources SET enabled=? WHERE id=?", (enabled, source_id))
+        con.execute("DELETE FROM user_meta WHERE key='queue_depth_digest'")
+    return True
 
 
 
@@ -98,10 +103,11 @@ def list_sources() -> list:
 
 
 
-def update_source_status(source_id: str, status: str) -> None:
+def update_source_status(source_id: str, status: str, started_at: str | None = None) -> None:
+    """Only a successful round that started after the sighting can prove absence."""
     with connect() as con:
         con.execute(
             "UPDATE sources SET last_scan_at=?, last_status=? WHERE id=?",
-            (now(), status, source_id),
+            (started_at or now(), status, source_id),
         )
 

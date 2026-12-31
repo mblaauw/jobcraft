@@ -42,10 +42,9 @@ LibreOffice (`SOFFICE_BIN`) or the Docker image (`DOC_PDF_IMAGE`); without eithe
 
 ```sh
 uv sync
-test -e .env.local || cp .env.example .env.local
+test -e .env.local || (umask 077 && cp -n .env.example .env.local)
 # edit .env.local: APP_USER and a unique APP_PASSWORD. Leave unused provider keys empty.
-set -a; source .env.local; set +a
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8080 --no-access-log
+uv run uvicorn app.main:app --env-file .env.local --host 127.0.0.1 --port 8080 --no-access-log
 ```
 
 Open <http://127.0.0.1:8080/login>. On first startup the app creates the first
@@ -164,6 +163,11 @@ Keep private text under `Privé`, `Persoonsgegevens` or `Open vragen`. Private l
 also cover compounds like `Privéadres`. A workplace such as `Privékliniek` remains
 visible. Unrecognised sibling headings stay private until a recognised public section,
 such as `Werkervaring`, resumes. See `app/profile_sections.py` for the full list.
+Moving private notes keeps other private sections protected. A stale profile or
+an oversized note needs review before saving. Keep the edit tab open until you
+have copied or saved the text. In CV review, expand the contact filter to check
+omitted lines. Rephrase a work fact if the filter mistakes it for an address.
+
 SQLite holds the current profile. The Markdown file is a local export and a fallback
 for older workspaces without a database profile. Review the text shown before you send a CV. Automatic
 redaction can miss identifiers in prose. Provider retention is separate from
@@ -210,8 +214,15 @@ truncation. Existing backups and exports need their own retention policy.
 
 1. **System One gate** answers typed questions per vacancy and caches signals.
 2. **Deterministic ranker** blends rule score, signals and a fresh LLM verdict.
-3. **LLM escalation** only for unvoted, unprocessed vacancies above the rank
-   threshold with uncertain signals.
+3. **Detailed assessments** can cost money. For eligible unvoted jobs the
+   matcher considers the highest ranks with uncertain signals or no quick
+   assessment available. A request for a deeper assessment can bypass the
+   rank threshold. Each round can also sample confident matches for calibration
+   within the same batch. Set `MATCH_SAMPLE=0` to disable sampling (default 2).
+   Opening an eligible job can also start a paid assessment. If the quick
+   check is unavailable or has used its daily allowance, opening the job can
+   trigger a full assessment even outside the batch shortlist. Provider
+   limits apply to all these routes.
 
 Known conflicts with weekly hours or minimum monthly pay remove new jobs
 from the default list. Use the wider-search switch to inspect them. Jobs with
@@ -291,15 +302,19 @@ uv run python scripts/matching_quality.py --user name  # another account
 
 The first startup waits for a scheduled scan. The default `SCAN_TIMES=07:30,17:30`
 uses Amsterdam time. An empty value disables the default schedule. Saved admin settings
-take precedence. A partial scan leaves older jobs visible. The four administrator
+take precedence. A partial scan alone cannot retire a missing vacancy. Getro and
+EURES spend part of their existing detail allowance rechecking older listings.
+An explicit closure can hide an old vacancy from discovery. Saved applications
+remain available. The four administrator
 review flags leave the current source choices unchanged.
 
 Active adapters and examples live in
 `seeds/sources.yaml`. A new installation copies them to `data/sources.yaml` and from
 there into the database once; after that the database counts and edits to the data
 file are not read. To change a source on an existing installation, edit the seed and
-raise its `revision`. Admin-only controls
-on `/sources` scan or toggle the shared catalogue. Browser-only sources use
+raise its `revision`. Admin controls on `/sources` scan or toggle the shared
+catalogue. An administrator with a search profile can switch to personal choices
+there to hide a source for their account alone. Browser-only sources use
 `local-json` imports so the container stays browser-free.
 
 ## Documents
@@ -336,7 +351,8 @@ Docker image as converter.
 ## Docker
 
 ```sh
-cp .env.example .env.local   # fill provider keys and the first account
+test -e .env.local || (umask 077 && cp -n .env.example .env.local)
+# Set APP_USER and a unique APP_PASSWORD. Leave unused provider keys empty.
 docker compose up --build
 ```
 
@@ -352,8 +368,9 @@ seed filenames. Both remote data and seed directories must be absent.
 The host backup runs as the deployment account. With the default image and
 bind mounts it needs UID 1000 or root to read owner-only files. A root first
 installation assigns the new read-only seed directory to the app UID.
-Environment files are excluded. The remote `.env.local` is required
-and stays `0600`. A failed image build aborts before the container is recreated.
+Environment files are excluded. Before the first deploy, create the remote
+application directory and provision `.env` and `.env.local` there as described
+below. Keep both files private (mode `0600`). A failed image build aborts before the container is recreated.
 
 Before the upload, `deploy/preflight.sh` from the new commit checks the new Compose
 files against the settings on the host and names AI ceilings that are missing.
@@ -435,6 +452,10 @@ NODE_PATH="$tools/node_modules" uv run --frozen node scripts/browser_regression.
 
 Browser checks launch a disposable local web process and remove its workspace
 on exit. Set `CHROMIUM` to an existing executable to skip the install step.
+
+For a supplementary type check after `uv sync --locked`, run
+`uv tool run --isolated --from mypy==2.5.0 mypy --python-executable .venv/bin/python --ignore-missing-imports --follow-imports=silent app`.
+This checks annotated application code and leaves the runtime dependencies unchanged.
 
 Tests use temporary databases and never call paid providers. Personal data and
 the working database are not part of the repository or its history.

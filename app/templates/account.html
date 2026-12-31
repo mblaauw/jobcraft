@@ -140,7 +140,7 @@
       <p>Van welke sites je vacatures ziet.</p>
     </div>
     <div class="setting-body">
-      <p class="small"><a class="button" href="/sources">Kies zelf welke vacaturesites je wilt zien</a></p>
+      <p class="small"><a class="button" href="/sources{% if account.role == 'admin' %}?scope=personal{% endif %}">Kies zelf welke vacaturesites je wilt zien</a></p>
     </div>
   </section>
 

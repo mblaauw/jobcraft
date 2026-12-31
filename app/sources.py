@@ -19,7 +19,6 @@ Polite scanning: sequential requests with a small delay per source.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import time
 
@@ -98,112 +97,8 @@ def load_sources() -> list[dict]:
 
 
 def set_enabled(source_id: str, enabled: bool) -> bool:
-    """Flip one source's `enabled` flag in data/sources.yaml, keeping the file's comments."""
-    ensure_sources_file()
-    text = DATA_FILE.read_text()
-    block = re.compile(
-        rf"(^[ \t]*-[ \t]*id:[ \t]*{re.escape(source_id)}[ \t]*\n)(.*?)(?=^[ \t]*-[ \t]*id:|\Z)",
-        re.M | re.S,
-    )
-    match = block.search(text)
-    if not match:
-        return store.set_source_config_enabled(source_id, enabled)
-    body = match.group(2)
-    desired = "true" if enabled else "false"
-    if re.search(r"^[ \t]*enabled:[ \t]*(true|false)[ \t]*$", body, re.M):
-        new_body = re.sub(
-            r"^([ \t]*enabled:[ \t]*)(true|false)([ \t]*)$",
-            lambda m: f"{m.group(1)}{desired}{m.group(3)}",
-            body,
-            count=1,
-            flags=re.M,
-        )
-    else:
-        new_body = body.rstrip("\n") + f"\n    enabled: {desired}\n"
-    DATA_FILE.write_text(text[: match.start(2)] + new_body + text[match.end(2) :])
-    store.set_source_config_enabled(source_id, enabled)
-    return True
-
-
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- WordPress
-
-
-
-
-# ---------------------------------------------------------------- fondsen.org
-
-
-
-
-# ---------------------------------------------------------------- JSON-LD
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- html-listing
-
-
-
-
-# ---------------------------------------------------------------- RSS / Atom
-
-
-
-
-# ---------------------------------------------------------------- Exenzo API
-
-
-
-
-
-
-# ---------------------------------------------------------------- Defensie
-
-
-DEFENSIE_HOST = "https://werkenbijdefensie.nl"
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- Rijksoverheid
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- local-json import
-
-
-
-
-# ---------------------------------------------------------------- runner
+    """YAML is a first-install input. The active catalogue belongs to SQLite."""
+    return store.set_source_config_enabled(source_id, enabled)
 
 
 HEALTH_ROUNDS = 14
@@ -259,8 +154,9 @@ def scan(limit_per_source: int | None = None) -> dict:
             kind = source.get("kind")
             entry: dict = {"status": "ok", "new": 0, "updated": 0, "items": 0}
             try:
-                adapter = registry().get(kind)
+                adapter = registry().get(kind or "")
                 if adapter is not None:
+                    entry["started_at"] = now_iso()
                     adapter(client, source, entry, summary, limit_per_source)
                 else:
                     entry["status"] = "skipped"
@@ -274,6 +170,7 @@ def scan(limit_per_source: int | None = None) -> dict:
                 entry["reason"] = f"{type(exc).__name__}: {exc}"[:300]
                 summary["errors"].append({"source": source["id"], "reason": entry["reason"]})
                 store.update_source_status(source["id"], "error")
+            entry.pop("started_at", None)  # Internal scan boundary, not part of the summary.
             summary["sources"][source["id"]] = entry
             if entry.get("new") and (ranked_at is None or time.monotonic() - ranked_at >= RANK_DURING_SCAN_SECONDS):
                 _rank_new_vacancies()  # at once after the first new ones, then at most every few minutes

@@ -12,7 +12,7 @@ from .connection import connect, now
 
 
 def record_usage(
-    session_id: str,
+    session_id: str | None,
     kind: str,
     input_tokens: int,
     output_tokens: int,
@@ -131,6 +131,11 @@ class Ledger:
     owner: str
 
     def blocked(self, day: str) -> bool:
+        # Workers may still hold a captured identity after deactivation.
+        # Standalone offline workspaces can predate the auth schema.
+        with_accounts = self.con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+        if with_accounts and not self.con.execute("SELECT 1 FROM users WHERE id=? AND active=1", (self.owner,)).fetchone():
+            return True
         return bool(self.con.execute(
             "SELECT 1 FROM user_meta WHERE owner=? AND key='ai_ceiling_breach' AND value>=?",
             (self.owner, day),

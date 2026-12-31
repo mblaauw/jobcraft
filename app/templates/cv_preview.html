@@ -3,9 +3,15 @@
 {% block main_class %} is-focused{% endblock %}
 {% block content %}
 <div class="page-head"><div>
+  {% if retry_paste %}
+  <h1>Vul je cv aan</h1>
+  <p class="lede">Hier staat je oorspronkelijke tekst. Controleer de tekst in de volgende stap voordat je die deelt.</p>
+  {% else %}
   <h1>Wat mag de AI lezen?</h1>
   <p class="lede">We hebben herkende contactgegevens weggehaald. Controleer ook je naam en verwijder alle privégegevens die er nog staan.</p>
+  {% endif %}
 </div></div>
+{% include "_contact_filter.html" %}
 {% if problem %}<p class="banner warn" role="alert">{{ problem }}</p>{% endif %}
 <form method="post" action="/profile/cv/inlezen" class="panel form-stack" data-pending-form>
   {% include '_csrf.html' %}
@@ -13,12 +19,13 @@
   <input type="hidden" name="contact_token" value="{{ contact_token }}">
   {% if attempt %}<input type="hidden" name="attempt" value="{{ attempt }}">{% endif %}
   <input type="hidden" name="base" value="{{ base }}">
-  <div class="field"><label for="cv-preview">Tekst voor de AI</label>
+  <div class="field"><label for="cv-preview">{{ "Je cv-tekst" if retry_paste else "Tekst voor de AI" }}</label>
     <textarea id="cv-preview" name="tekst" class="prose-edit" rows="16">{{ text }}</textarea>
   </div>
   <p class="small">Je controleert de indeling nog voordat je cv wordt opgeslagen. Na het opslaan kan de AI ook tips geven.</p>
   <div class="btn-row">
-    {% if ai_available() %}<button class="button primary" name="actie" value="delen">Stuur naar de AI</button>
+    {% if retry_paste %}<button class="button primary" name="actie" value="controle">Controleer de tekst</button>
+    {% elif ai_available() %}<button class="button primary" name="actie" value="delen">Stuur naar de AI</button>
     {% else %}<p>AI is nu niet beschikbaar, dus je cv kan nu niet worden ingelezen. <a href="/profile?tab=notities">Bewerk je profiel zelf</a>.</p>{% endif %}
     <button class="button" name="actie" value="annuleren">{{ 'Annuleren' if ai_available() else 'Terug naar je profiel' }}</button>
   </div>

@@ -93,12 +93,9 @@ def start_cv_upload(request: Request, form: SubmittedForm, cv: UploadFile = File
     filename = cv.filename or ""
     display_name = tenancy.display_name()
 
-    def read() -> tuple[dict, dict]:
-        text = profile.public_excerpt(cv_text.extract_text(raw, filename), cv_text.MAX_CHARS)
-        return cv_text.read_cv(text, display_name), cv_text.contact_of(text)
-
     try:
-        found, contact = read()
+        text = profile.public_excerpt(cv_text.extract_text(raw, filename), cv_text.MAX_CHARS, skip=(profile.ANSWERS_HEADING,))
+        found, contact = cv_text.read_cv(text, display_name), cv_text.contact_of(text)
     except ValueError as exc:
         return _page(request, "start_cv.html", step, update=update, error=str(exc))
     token = ""
@@ -114,6 +111,7 @@ def start_cv_upload(request: Request, form: SubmittedForm, cv: UploadFile = File
         step,
         update=update,
         found=found,
+        filtered_lines=cv_text.filtered_lines(text),
         titles=cv_text.SECTION_TITLES,
         cv_token=token,
         base=cv_model.profile_digest(),
@@ -226,6 +224,7 @@ def start_choices(request: Request):
 def start_count(request: Request, form: SubmittedForm):
     preferences = profile.read_preferences()
     preference_forms.apply_choices(preferences, form)
+    home: dict | None
     if "original_home" in form:
         home, error = preference_forms.profile_home(form, preferences["home"])
         if error:
@@ -264,11 +263,10 @@ def start_choices_save(request: Request, form: SubmittedForm):
 @router.get("/start/vacatures", response_class=HTMLResponse)
 def start_swipe(request: Request):
     queue = onboarding.swipe_queue()
-    job = store.get_job(queue[0]) if queue else None
-    if job is not None:
-        job = ranking.for_display(job)
-    if job is None:
+    row = store.get_job(queue[0]) if queue else None
+    if row is None:
         return RedirectResponse(url="/start/vragen", status_code=303)
+    job = ranking.for_display(row)
     answered = int(store.meta_get("start_swipe_done") or 0)
     return _page(
         request,

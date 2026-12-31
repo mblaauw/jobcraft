@@ -122,7 +122,14 @@ def available_models() -> list[str]:
             timeout=10,
         )
         response.raise_for_status()
-        models = sorted(str(item["id"]) for item in response.json().get("data") or [])
+        payload = response.json()
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("id"), str) and valid_model(item["id"])
+            for item in rows
+        ):
+            return models
+        models = sorted({item["id"] for item in rows})
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return models
     _available = (time.monotonic(), models)

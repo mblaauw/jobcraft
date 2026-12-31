@@ -9,7 +9,10 @@ from pathlib import Path
 
 def load_gazetteer(path: Path) -> tuple[dict, set, dict, dict]:
     """Load completely before publishing; missing data leaves manual coordinates usable."""
-    places, rail, districts, labels = {}, set(), {}, {}
+    places: dict[str, tuple[float, float]] = {}
+    rail: set[str] = set()
+    districts: dict[str, set[str]] = {}
+    labels: dict[str, str] = {}
     try:
         handle = path.open(newline="", encoding="utf-8")
     except FileNotFoundError:

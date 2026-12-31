@@ -78,7 +78,7 @@ def vacancy_inputs(job: JobRow, *, verdict: bool = False) -> list:
     content_hash covers the title and description. Keep the extra fields explicit so a
     change to an account's vote, state or rank cannot affect a paid key.
     """
-    fields = ("content_hash", "title", "company", "location", "hours")
+    fields: tuple[str, ...] = ("content_hash", "title", "company", "location", "hours")
     if verdict:
         fields += ("source_id", "url", "lat", "lon")
     keys = job.keys()

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 
 
 def split_sections(markdown: str) -> list[dict]:
@@ -20,15 +21,16 @@ def split_sections(markdown: str) -> list[dict]:
     lines: list[str] = []
     seen_text = False
     for line in (markdown or "").splitlines():
-        marker = "## " if line.startswith("## ") else "# " if line.startswith("# ") and (seen_text or is_hidden_heading(line[2:])) else ""
-        seen_text = seen_text or bool(line.strip())  # a "# " on the first line is the title
-        if marker:
+        header = re.match(r"^\s*(#{1,2})\s+(.+)$", line)
+        title = header[2].strip() if header else ""
+        if header and (header[1] == "##" or seen_text or is_hidden_heading(title) or is_conversation(title)):
             if heading or any(part.strip() for part in lines):
                 sections.append({"heading": heading, "text": "\n".join(lines).strip(), "level": level})
-            heading, level = line[len(marker) :].strip(), len(marker) - 1
+            heading, level = title, len(header[1])
             lines = []
         else:
             lines.append(line)
+        seen_text = seen_text or bool(line.strip())
     if heading or any(part.strip() for part in lines):
         sections.append({"heading": heading, "text": "\n".join(lines).strip(), "level": level})
     _mark_visibility(sections)
@@ -41,10 +43,18 @@ def section_body(text: str) -> str:
 
 
 def join_sections(sections: list[dict]) -> str:
-    """The reverse of split_sections, keeping each heading's level."""
+    """Preserve inherited privacy even if an edit removed or split the parent block."""
+    parts = [{"level": 2, **item} for item in sections]
+    _mark_visibility(parts)
+    for old, part in zip(sections, parts, strict=True):
+        if old.get("private") and not part["private"]:
+            part["heading"] = f"Privé — {part['heading']}"
+        elif old.get("conversation") and not part["conversation"] and not part["private"]:
+            part["text"] = f"### {part['heading']}\n{part['text']}"
+            part["heading"] = ANSWERS_HEADING
     return "\n\n".join(
         (f"{'#' * item.get('level', 2)} {item['heading']}\n" if item["heading"] else "") + item["text"]
-        for item in sections
+        for item in parts
     )
 
 
@@ -57,9 +67,20 @@ _PRIVATE = re.compile(
 )
 
 
+def _normalized(text: str) -> str:
+    # Dropping all non-ASCII characters joins words across en dashes and bullets.
+    plain = unicodedata.normalize("NFKD", text or "")
+    return "".join(char for char in plain if not unicodedata.combining(char)).casefold()
+
+
 def is_hidden_heading(heading: str) -> bool:
-    """Treat a private label in any flattened Word table cell as applying to the row."""
-    plain = unicodedata.normalize("NFKD", heading or "").encode("ascii", "ignore").decode().casefold()
+    """In a heading the privacy label can come last, as in 'Werk en privé'."""
+    return bool(_PRIVATE.search(_normalized(heading)))
+
+
+def _label(line: str) -> bool:
+    """In prose a label must start a line or a flattened Word table cell."""
+    plain = _normalized(line)
     return any(_PRIVATE.match(re.sub(r"^[^a-z]+", "", cell)) for cell in plain.split("|"))
 
 
@@ -72,6 +93,14 @@ _PUBLIC = {
 }
 
 
+def _heading(name: str) -> str:
+    return " ".join(name.strip(" :#*_").casefold().split())
+
+
+def is_conversation(name: str) -> bool:
+    return _heading(name) == ANSWERS_HEADING.casefold()
+
+
 def _public_heading(name: str) -> bool:
     return name.strip(" :#*").casefold() in _PUBLIC
 
@@ -82,7 +111,13 @@ def _mark_visibility(sections: list[dict]) -> list[str]:
     Returns, for each section, the line in an earlier section that keeps it private; empty
     when it is public or its own heading says so."""
     hidden, cause, causes = 0, "", []
+    conversation = 0
     for part in sections:
+        if part["level"] <= conversation:
+            conversation = 0
+        if not conversation and is_conversation(part["heading"]):
+            conversation = part["level"]
+        part["conversation"] = bool(conversation)
         own = is_hidden_heading(part["heading"])
         if own:
             cause = cause if hidden and part["level"] > hidden else ""
@@ -92,7 +127,7 @@ def _mark_visibility(sections: list[dict]) -> list[str]:
         part["private"] = bool(hidden)
         causes.append(cause if hidden and not own else "")
         label = "" if hidden else next(
-            (line for line in part["text"].splitlines() if not _SUBHEADING.match(line) and is_hidden_heading(line)), "")
+            (line for line in part["text"].splitlines() if not _SUBHEADING.match(line) and _label(line)), "")
         if label:
             hidden, cause = part["level"], label
     return causes
@@ -114,30 +149,39 @@ def left_out(text: str) -> bool:
     return _plain(public_answer(text)) != _plain(unicodedata.normalize("NFC", text))
 
 
-_SUBHEADING = re.compile(r"^(#{3,6})\s+(.*)$")
+_SUBHEADING = re.compile(r"^\s*(#{3,6})\s+(.*)$")
 
 
-def partition_body(body: str, *, conversation: bool = False) -> tuple[str, str]:
-    """Project public text and retain the excluded lines locally for consolidation."""
-    kept, private = [], []
+def body_lines(body: str, *, conversation: bool = False, skip: tuple[str, ...] = ()) -> Iterator[tuple[str, bool]]:
+    """One visibility walk for prompts and local edits, in original line order."""
     hidden_level = 0
     for line in unicodedata.normalize("NFC", body).splitlines():
         found = _SUBHEADING.match(line)
-        if hidden_level == 1 and _public_heading(line):
+        if hidden_level == 1 and not found and _public_heading(line):
             hidden_level = 0  # Plain-text CV exports often lose the Markdown markers.
-        if not found and not hidden_level and is_hidden_heading(line):
+        if not found and not hidden_level and (_label(line) or _heading(line) in skip):
             hidden_level = 1  # A flattened label hides the rest of the section.
         if found and hidden_level and len(found.group(1)) <= hidden_level and _public_heading(found.group(2)):
             hidden_level = 0
-        if found and not hidden_level and is_hidden_heading(found.group(2)):
+        if found and not hidden_level and (
+            is_hidden_heading(found.group(2)) or _heading(found.group(2)) in skip
+        ):
             hidden_level = len(found.group(1))
         if not hidden_level and (conversation or line.startswith("**Antwoord:**") or "##" in line):
             marker = _PRIVATE.search(line)
             if marker:
-                kept.append(line[:marker.start()])
+                yield line[:marker.start()], False
                 line = line[marker.start():]
-                hidden_level = 1
-        (private if hidden_level else kept).append(line)
+                hidden_level = len(found[1]) if found else 1
+        yield line, bool(hidden_level)
+
+
+def partition_body(body: str, *, conversation: bool = False, skip: tuple[str, ...] = ()) -> tuple[str, str]:
+    """Project public text and retain the excluded lines locally for consolidation."""
+    kept: list[str] = []
+    private: list[str] = []
+    for line, hidden in body_lines(body, conversation=conversation, skip=skip):
+        (private if hidden else kept).append(line)
     return "\n".join(kept).strip(), "\n".join(private).strip()
 
 
@@ -147,8 +191,12 @@ def unread(markdown: str) -> list[dict]:
     sections, found = split_sections(markdown), []
     for part, cause in zip(sections, _mark_visibility(sections), strict=True):
         if not part["private"]:
-            rest = partition_body(part["text"], conversation=part["heading"].casefold() == ANSWERS_HEADING.casefold())[1]
+            rest = partition_body(part["text"], conversation=part["conversation"])[1]
             cause = rest.splitlines()[0] if rest else ""
+            # Display the matching phrase without splitting the stored heading.
+            subheading = _SUBHEADING.match(cause)
+            if subheading and not _label(subheading[2]) and (marker := _PRIVATE.search(cause)):
+                cause = cause[marker.start():]
         if cause.strip():
             line = re.sub(r"^\s*(?:#{1,6}|[-*•])\s+", "", cause).strip()
             found.append({"heading": part["heading"] or "Inleiding", "whole": part["private"], "line": line})
@@ -174,11 +222,14 @@ def public_excerpt(markdown: str, max_chars: int = 6000, skip: tuple[str, ...] =
     section keeps a fair share instead, so one long section cannot push out all the others.
     """
     chunks: list[str] = []
+    skip = tuple(_heading(name) for name in skip)
     for section in split_sections(markdown):
         heading = section["heading"]
-        if section["private"] or heading in skip:
+        if section["conversation"] and ANSWERS_HEADING.casefold() in skip:
             continue
-        body, _ = partition_body(section["text"], conversation=heading.casefold() == ANSWERS_HEADING.casefold())
+        if section["private"] or _heading(heading) in skip:
+            continue
+        body, _ = partition_body(section["text"], conversation=section["conversation"], skip=skip)
         if not body and not heading:
             continue
         chunks.append(f"## {heading}\n{body}".rstrip() if heading else body)

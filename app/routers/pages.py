@@ -45,7 +45,7 @@ router = APIRouter()
 @router.get("/", response_class=HTMLResponse, dependencies=[Depends(auth.require_user)])
 def dashboard(request: Request):
     """Today: what to do to get closer to an interview, what is new, and how the week goes."""
-    if auth.require_user(request)["role"] == auth.ROLE_ADMIN:
+    if not profile.seeker(auth.require_user(request)):
         return RedirectResponse(url="/admin", status_code=303)
     if profile.needs_start():
         return RedirectResponse(url="/start", status_code=303)

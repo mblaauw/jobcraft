@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import overload
 
 from fastapi import Request
 from fastapi.responses import Response
@@ -19,6 +20,20 @@ from .users import _get_user_by_id, _public_user
 
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+@overload
+def _create_session(
+    user_id: str | None, ttl: int, user_agent: str | None = None, *,
+    expected_hash: None = None, transaction=None,
+) -> tuple[str, str]: ...
+
+
+@overload
+def _create_session(
+    user_id: str | None, ttl: int, user_agent: str | None = None, *,
+    expected_hash: str, transaction=None,
+) -> tuple[str, str] | None: ...
 
 
 def _create_session(

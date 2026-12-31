@@ -74,7 +74,7 @@
 {% elif tab == 'versies' %}
 {% include "_versions.html" %}
 {% else %}
-{% include "_notes.html" %}
+<div data-guard-typed>{% include "_notes.html" %}</div>
 {% endif %}
 {% endblock %}
 {% block scripts %}{% if tab == 'zoek' %}<script src="/static/start.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}

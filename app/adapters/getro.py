@@ -14,7 +14,7 @@ import re
 import time
 
 from .. import store
-from ..store.ingestion import legacy_extraction
+from ..store.ingestion import checked_detail, legacy_extraction, sitemap_offset
 from .ats import in_netherlands
 from .common import (
     SHORT_SUMMARY,
@@ -57,31 +57,43 @@ def _scan_getro(client, source, entry, summary, limit_per_source=None) -> None:
     listed = [_job_url(base, job) for job in jobs.get("found") or []]
     if jobs.get("total") and not any(listed):
         raise RuntimeError("Het bord meldt vacatures, maar de pagina noemt er geen")
-    recheck = int(source.get("recheck", 60))
-    known = store.source_urls_seen_longest_ago(source["id"], recheck + 1)
-    if len(known) > recheck:
-        entry["capped"] = True
-        known = known[:recheck]
+    # Only the newest listings are shown. A missing URL is never proof of closure.
+    entry["capped"] = True
+    recheck = max(0, int(source.get("recheck", 60)))
     budget = limit_per_source or int(source.get("detail_cap", PAGE_CAP))
-    for url in dict.fromkeys(url for url in [*listed, *known] if url):
-        if _skip_recent_detail(url, entry, summary):
+    listed = list(dict.fromkeys(url for url in listed if url))
+    known = store.source_urls_seen_longest_ago(source["id"], recheck + len(listed))
+    pending = [url for url in known if url not in listed and url.startswith(base + "/companies/")
+               and not store.fetched_within(url, 3 * 86400)][:recheck]
+    reserve = max(1, budget // 4)
+    if budget == 1 and listed and pending:
+        reserve = sitemap_offset(source["id"] + ":rechecks", 2, 1)
+    for url in [*pending[:reserve], *listed, *pending[reserve:]]:
+        if url in listed and _skip_recent_detail(url, entry, summary):
             continue
         if budget <= 0:
-            entry["capped"] = True
             break
         budget -= 1
-        page = safe_detail_get(client, url, entry)
+        page = safe_detail_get(client, url, entry, remember=False)
         time.sleep(float(source.get("delay", 1.0)))
         if page is None or page.status_code >= 400:
+            checked_detail(source["id"], url, closed=page is not None and page.status_code in (404, 410))
             continue
         try:
             job = (next_state(page.text).get("jobs") or {}).get("currentJob") or {}
         except ValueError:
+            checked_detail(source["id"], url)
             continue
-        if not job.get("title") or job.get("status") != "active" or job.get("closedAt") or job.get("deactivatedAt"):
-            continue  # closed: no longer seen, so it expires on its own
+        if job.get("status") == "closed" or job.get("closedAt") or job.get("deactivatedAt"):
+            checked_detail(source["id"], url, closed=True)
+            store.record_detail_fetch(url)
+            continue
+        if not job.get("title") or job.get("status") != "active":
+            checked_detail(source["id"], url)
+            continue
         place = _place(job.get("locations") or [])
         if not place and job.get("locations"):
+            store.record_detail_fetch(url)
             continue  # abroad
         legacy = legacy_extraction(url)
         text = strip_html(job.get("description") or "", legacy=legacy)
@@ -95,7 +107,7 @@ def _scan_getro(client, source, entry, summary, limit_per_source=None) -> None:
             description=description,
             posted_at=str(job.get("postedAt") or ""),
         )
-        _, created = store.upsert_job(stored)
+        _, created = store.upsert_job(stored, fetched=True)
         _tally(entry, summary, created)
     finish_scan(source, entry)
 
