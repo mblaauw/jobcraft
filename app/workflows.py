@@ -109,6 +109,7 @@ def _refresh_notifications() -> None:
         log.exception("match notifications failed")
 
 
+@matching.matching_task()
 def _run_match() -> tasks.Failed | None:
     """Work through the queue in a few rounds, stopping at the budget or without progress."""
     store.meta_set("match_status", "running")

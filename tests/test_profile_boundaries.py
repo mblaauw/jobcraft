@@ -328,3 +328,156 @@ def test_consolidation_keeps_hidden_children_separate_from_omitted_public_cv(hea
     assert "Adviseur" in excerpt and "Verborgen" not in excerpt
     profile.accept_draft(draft["draft_key"])
     assert cv_model._profile_sections()["Werkervaring"] == "Adviseur"
+
+
+WORK = ("## Werkervaring\n- Postcode Loterij, accountmanager\n- Teamleider bij Bol\n"
+        "- Privéchauffeur bij familie X\n- Privéleraar\n- Privéleraar voor mijn zoon met dyslexie\n"
+        "Privé/werk telefoon: 0612345678\n## Nevenactiviteiten\nBestuurslid\n"
+        "## Privé\nAlleen lokaal\n## Open vragen\nNog te doen\n")
+
+
+def _work_form(client):
+    form = soup(client.get("/profile?tab=cv")).select_one("#werkregels form")
+    labels = {label.get_text(strip=True): label.select_one("input")["value"]
+              for label in form.select("label") if label.select_one('input[name="line"]')}
+    return form, labels, {"original": form.select_one('[name="original"]')["value"], "confirm": "yes"}
+
+
+def test_only_selected_work_lines_reach_matching_and_document_sources(client):
+    from app import application_plan, cv_model, store
+    from app.scoring.digests import public_profile_digest
+
+    profile.write_profile(WORK, "test")
+    before = public_profile_digest()
+    form, choices, data = _work_form(client)
+    assert "Teamleider bij Bol" in form.text and "Nevenactiviteiten" in form.text
+    assert "Alleen lokaal" not in form.text and "Nog te doen" not in form.text
+    assert "0612345678" in form.text and not any("0612345678" in name for name in choices)
+    assert not form.select("input[checked]") and "Postcode" not in profile.read_public_excerpt()
+    selected = ["Postcode Loterij, accountmanager", "Privéleraar", "Bestuurslid"]
+    response = client.post("/profile/werkregels", data={**data, "line": [choices["Werk: " + s] for s in selected]})
+    assert "Werkregels toegevoegd" in response.text and public_profile_digest() != before
+    for public in (profile.read_public_excerpt(), profile.read_document_excerpt(), application_plan.person_source()):
+        assert all(text in public for text in selected)
+        for hidden in ("Teamleider", "Privéchauffeur", "dyslexie", "0612345678", "Alleen lokaal", "Nog te doen"):
+            assert hidden not in public
+    assert not cv_model._profile_sections()["Werkervaring"]  # never invent a CV role
+    assert WORK.split("\n", 1)[1] in profile.read_profile()
+    assert store.list_profile_versions(1)
+    assert "Werk: Privéleraar" not in _work_form(client)[1]  # no duplicate copies
+
+    # Delete one public copy using the existing editor. The original remains protected.
+    edited = profile.read_profile().replace("Werk: Privéleraar\n", "")
+    client.post("/profile/save", data={"content": edited})
+    assert "Privéleraar" not in profile.read_public_excerpt()
+    assert "Privéleraar" in profile.read_profile()
+
+
+def test_visibility_decisions_cannot_be_forged_or_replayed_after_an_edit(client):
+    from app.routers.preference_forms import revision
+
+    profile.write_profile(WORK, "test")
+    _, choices, data = _work_form(client)
+    data["line"] = choices["Werk: Privéchauffeur bij familie X"]
+    for change in ({"original": ""}, {"original": revision(["different-owner", WORK])},
+                   {"line": "0-5"}, {"line": "made up"}, {"line": ""}, {"confirm": ""}):
+        reply = client.post("/profile/werkregels", data=data | change, follow_redirects=False)
+        assert "error=" in reply.headers["location"] and profile.read_profile() == WORK
+    newer = WORK.replace("Privéchauffeur bij familie X", "Dit is nu privé")
+    profile.write_profile(newer, "andere tab")
+    reply = client.post("/profile/werkregels", data=data)
+    assert "Er is niets gedeeld" in reply.text and profile.read_profile() == newer
+
+
+def test_visibility_copy_does_not_change_subheadings_conversation_or_private_siblings(client):
+    text = ("## Werkervaring\n- Privéchauffeur\n### Werk en privé\nGescheiden, twee kinderen, schulden.\n"
+            "## Uit het gesprek\n**Antwoord:** Privé verborgen\n## Privé\nNotitie\n## Anders\nVerborgen\n")
+    profile.write_profile(text, "test")
+    form, choices, data = _work_form(client)
+    assert "Gescheiden" in form.text and not any("Gescheiden" in name or "verborgen" in name.lower() for name in choices)
+    client.post("/profile/werkregels", data={**data, "line": choices["Werk: Privéchauffeur"]})
+    for public in (profile.read_public_excerpt(), profile.read_document_excerpt()):
+        assert "Privéchauffeur" in public
+        assert "Gescheiden" not in public and "verborgen" not in public.lower()
+
+
+def test_public_work_copy_of_a_formatted_heading_is_a_single_line(client):
+    profile.write_profile("## Werkervaring\r\n### 2020 — Manager | Postcode Loterij\r\n- Niet delen\r\n", "test")
+    _, choices, data = _work_form(client)
+    client.post("/profile/werkregels", data={**data, "line": choices["Werk: 2020 — Manager — Postcode Loterij"]})
+    assert "Werk: 2020 — Manager — Postcode Loterij" in profile.read_document_excerpt()
+    assert "Niet delen" not in profile.read_document_excerpt()
+
+
+def test_one_copy_never_unmasks_indented_answers_and_spillover(client):
+    text = "## Werkervaring\n- Postcode Loterij\n- Teamleider\n## Aanvullend\n  **Antwoord:** Prima Privé niet publiceren\n- Schulden\n"
+    profile.write_profile(text, "test")
+    _, choices, data = _work_form(client)
+    before = profile.read_public_excerpt()
+    assert not any("Schulden" in name or "Antwoord" in name for name in choices)
+    client.post("/profile/werkregels", data={**data, "line": choices["Werk: Teamleider"]})
+    assert profile.read_public_excerpt() == before + "\n\n## Verder\nWerk: Teamleider"
+    assert "Schulden" not in profile.read_document_excerpt()
+
+
+def test_nested_interview_cannot_be_promoted_even_with_a_crafted_choice(client):
+    text = "## Werkervaring\n- Postcode Loterij\n### Uit het gesprek\n- privé antwoord\n"
+    profile.write_profile(text, "test")
+    _, choices, data = _work_form(client)
+    assert list(choices) == ["Werk: Postcode Loterij"]
+    client.post("/profile/werkregels", data={**data, "line": "0-2"})
+    assert profile.read_profile() == text
+
+
+def test_work_line_survives_cv_edits_without_becoming_a_role(client):
+    from app import cv_model
+
+    roles = [{"title": "Projectleider", "organisation": "ABC", "period": "2019", "place": "",
+              "points": ["Taken", "Postcode Loterij, manager", "Verborgen details"]}]
+    cv_model.save(cv_model.from_read({"summary": "Planner.", "roles": roles}), "test")
+    _, choices, data = _work_form(client)
+    client.post("/profile/werkregels", data={**data, "line": choices["Werk: Postcode Loterij, manager"]})
+    cv = cv_model.load()
+    assert [role["title"] for role in cv["roles"]] == ["Projectleider"]
+    cv["roles"][0]["title"] = "Teamleider"
+    cv_model.save(cv, "test")
+    assert [role["title"] for role in cv_model.load()["roles"]] == ["Teamleider"]
+    public = profile.read_document_excerpt()
+    assert "Teamleider" in public and "Postcode Loterij, manager" in public and "Verborgen details" not in public
+
+
+@pytest.mark.parametrize("heading", ["Uit het gesprek", "Werk en privé"])
+def test_ambiguous_sibling_cannot_end_a_protected_subtree(client, heading):
+    original = f"## Werkervaring\n- Postcode Loterij\n### {heading}\n### Vraag 1\nGescheiden en schulden\n"
+    profile.write_profile(original, "test")
+    _, choices, data = _work_form(client)
+    assert not any("schulden" in name for name in choices)
+    client.post("/profile/werkregels", data={**data, "line": "0-3"})
+    assert profile.read_profile() == original
+
+
+@pytest.mark.parametrize("tail", ["## Interesses\nFietsen", "### Uit het gesprek\nAlleen voor matching",
+                                  "## Verder\n### Uit het gesprek\nAlleen voor matching",
+                                  "## Verder\nWerk: Manager | Postcode Loterij"])
+def test_shared_work_fact_never_overrides_cv_extras_or_joins_an_interview(client, tail):
+    from app import cv_model
+
+    original = f"## Werkervaring\n- Postcode Loterij\n- Teamleider\n## Aanvullend\n- VCA certificaat\n{tail}\n"
+    profile.write_profile(original, "test")
+    before = cv_model._profile_sections()
+    for name in ("Postcode Loterij", "Teamleider"):
+        _, choices, data = _work_form(client)
+        client.post("/profile/werkregels", data={**data, "line": choices["Werk: " + name]})
+    assert cv_model._profile_sections() == before
+    visible = profile.read_document_excerpt()
+    assert "Alleen voor matching" not in visible and "VCA certificaat" in visible
+    assert "Werk: Postcode Loterij" in visible and "Werk: Teamleider" in visible
+
+
+def test_full_width_column_delimiter_cannot_hide_a_new_copy_or_its_neighbour(client):
+    profile.write_profile("## Werkervaring\n- Manager \uff5c Postcode Loterij\n- Teamleider\n", "test")
+    _, choices, data = _work_form(client)
+    assert list(choices) == ["Werk: Manager — Postcode Loterij", "Werk: Teamleider"]
+    client.post("/profile/werkregels", data={**data, "line": list(choices.values())})
+    for public in (profile.read_public_excerpt(), profile.read_document_excerpt()):
+        assert all(line in public for line in choices)

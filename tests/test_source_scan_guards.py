@@ -344,7 +344,7 @@ def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_droppe
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
             _scan(client, source)
         titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
-    assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
+    assert titles == {"zonder": ["Planner"], "met": ["Planner"]}
     # A vacancy that is known keeps being read this way: otherwise it would stop being seen while still online.
     import time
 
@@ -491,3 +491,50 @@ def test_partial_detail_outage_preserves_assessed_content(monkeypatch, outage):
     row = store.get_job(job_id)
     assert row["description"] == job["description"]
     assert row["content_hash"] == job["content_hash"]
+
+
+@pytest.mark.parametrize("outage", ["gone", "missing_part", "not_object", "empty_part", "invalid_list", "down"])
+def test_defensie_preserves_previous_details_but_feed_only_entries_can_change(monkeypatch, outage):
+    from app.adapters import defensie
+    from app.scoring.digests import job_match_digest
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed"}
+    store.sync_sources([source])
+    refresh = False
+
+    def serve(request):
+        if request.url.path == "/feed":
+            place = "Amsterdam" if refresh else "Groningen"
+            return httpx.Response(200, text="<source>" + "".join(
+                f"<item><title>Planner</title><url>https://example.test/{n}</url>"
+                f"<short_intro>Standplaats: {place}</short_intro></item>" for n in ("rich", "feed")
+            ) + "</source>")
+        if request.url.path.endswith("/routing/route"):
+            if refresh and outage == "invalid_list":
+                return httpx.Response(200, json={"data": {"components": {"id": 5}}})
+            if request.url.params["href"] == "/feed" or (refresh and outage in ("gone", "down")):
+                return httpx.Response(503 if refresh and outage == "down" else 404)
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        if request.url.params["component_id"] == "a":
+            return httpx.Response(200, json={"data": {"body": "Eerste lange paragraaf met een toelichting op het werk."}})
+        if refresh:
+            if outage == "empty_part":
+                return httpx.Response(200, json={"data": {}})
+            return httpx.Response(404) if outage == "missing_part" else httpx.Response(200, json={"data": None})
+        return httpx.Response(200, json={"data": {"city": "Utrecht", "body": "De tweede lange paragraaf over de functie en het team."}})
+
+    def scan():
+        with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+            defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+        return {row["url"].split("/")[-1]: row for row in store.list_jobs()}
+
+    first = scan()
+    assert first["rich"]["location"] == "Utrecht" and "tweede" in first["rich"]["description"]
+    with store.connect() as con:
+        con.execute("DELETE FROM meta WHERE key LIKE 'detail_fetched:%'")
+    refresh = True
+    second = scan()
+    assert job_match_digest("test", first["rich"]) == job_match_digest("test", second["rich"])
+    assert second["rich"]["description"] == first["rich"]["description"]
+    assert second["feed"]["location"] == "Amsterdam" and "Amsterdam" in second["feed"]["description"]

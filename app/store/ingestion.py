@@ -41,6 +41,16 @@ def legacy_extraction(url: str) -> bool:
     return job_id is not None and job_id <= int(cutoff)
 
 
+def current_extraction(url: str) -> bool:
+    """A new URL or one first ingested after the v3 upgrade (ids are never reused)."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT (SELECT id FROM jobs WHERE url=?), value FROM meta WHERE key='source_parser_v3_cutoff'",
+            (url,),
+        ).fetchone()
+    return row is not None and (row[0] is None or row[0] > int(row[1]))
+
+
 def sitemap_offset(source_id: str, length: int, step: int) -> int:
     """Advance the shared scan even if every attempted page failed or lacked a posting."""
     key = "sitemap_offset:" + hashlib.sha256(source_id.encode()).hexdigest()
@@ -114,6 +124,24 @@ def prune_detail_fetches(days: int = 400) -> int:
         return con.execute(
             "DELETE FROM meta WHERE key >= 'detail_fetched:' AND key < 'detail_fetched;' AND value < ?", (cutoff,)
         ).rowcount
+
+
+def stored_posting(source: str, url: str) -> sqlite3.Row | None:
+    """Compare ambiguous legacy postings without reading any account state."""
+    with connect() as con:
+        return con.execute(
+            "SELECT title, description FROM jobs WHERE source_id=? AND url=?", (source, url)
+        ).fetchone()
+
+
+def stored_detail(source: str, url: str, feed_header: str) -> bool:
+    """Protect enriched descriptions, while allowing corrections to feed-only entries."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT description FROM jobs WHERE source_id=? AND url=?", (source, url)
+        ).fetchone()
+    text = (row[0] or "") if row else ""
+    return bool(text and (not text.startswith(feed_header) or "\n\n" in text))
 
 
 def fetched_within(url: str, max_age_seconds: int) -> bool:

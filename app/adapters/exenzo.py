@@ -19,7 +19,7 @@ from .common import (
     safe_detail_get,
     strip_html,
 )
-from .jsonld import jsonld_jobs
+from .jsonld import posting_data
 
 DETAIL_DAYS = 14
 
@@ -53,16 +53,18 @@ def normalize_exenzo(source: dict, item: dict) -> dict | None:
 
 
 
-def _full_text(client, url: str, entry: dict) -> str | None:
+def _full_text(client, url: str, entry: dict) -> dict | None:
     page = safe_detail_get(client, url, entry)
     time.sleep(0.4)
     if page is None or page.status_code >= 400:
         return None
     legacy = legacy_extraction(url)
-    found = jsonld_jobs(page.text, url, legacy=legacy)
+    found = posting_data(page.text, url, legacy=legacy)
     summary = strip_html(found[0].get("description"), legacy=legacy) if found else ""
     text = best_description(summary, page.text, legacy=legacy)
-    return text if len(text) >= SHORT_SUMMARY else None
+    if len(text) < SHORT_SUMMARY:
+        return None
+    return {"description": text, "work_hours": found[0].get("workHours") if found else None}
 
 
 def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
@@ -99,7 +101,7 @@ def _scan_exenzo(client, source, entry, summary, limit_per_source=None) -> None:
                     budget -= 1
                     full = _full_text(client, job["url"], entry)
                     if full:
-                        job = make_job(**{**_job_args(job), "description": full})
+                        job = make_job(**{**_job_args(job), **full})
             _, created = store.upsert_job(job)
             _tally(entry, summary, created)
             collected += 1

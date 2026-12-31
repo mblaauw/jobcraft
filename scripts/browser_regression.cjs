@@ -56,6 +56,26 @@ with socket.socket() as sock:
     server.run(sockets=[sock])
 `;
 
+async function checkWorkLines(page, visit) {
+  await visit("/profile?tab=notities");
+  await page.locator("#bewerken summary").click();
+  await page.fill("#profile-editor", "## Werkervaring\n- Postcode Loterij, planner\n- Teamleider bij Bol\n- " + "x".repeat(180));
+  await page.locator("#bewerken button[type=submit]").click();
+  await page.waitForURL(/saved=profile/);
+  for (const width of [1440, 1024, 375]) {
+    await page.setViewportSize({width, height:812});
+    await visit("/profile?tab=cv");
+    await page.locator("#werkregels summary").press("Enter");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await page.locator("#werkregels input:checked").count(), 0);
+  }
+  await page.getByLabel("Werk: Postcode Loterij, planner").press("Space");
+  await page.locator("#werkregels input[name=confirm]").check();
+  await page.locator("#werkregels button").press("Enter");
+  await page.getByText("Werkregels toegevoegd.", {exact:true}).waitFor();
+  assert.equal(await page.locator("#werkregels input[name=line]").count(), 2);
+}
+
 async function checkContactTheme(page, visit) {
   await visit("/account");
   await page.fill("#contact-name", "Nog niet opgeslagen");
@@ -513,6 +533,7 @@ async function check(browser, baseURL, password) {
   await page.locator('.detail-back a[href="/#vijf"]').press("Enter");
   await page.waitForURL("**/#vijf");
   await page.locator("#vijf").waitFor();
+  await checkWorkLines(page, visit);
   // Profile and onboarding share the counter. Only onboarding has travel inputs.
   await visit("/profile?tab=zoek");
   const requested = [];

@@ -163,6 +163,13 @@ Keep private text under `Privé`, `Persoonsgegevens` or `Open vragen`. Private l
 also cover compounds like `Privéadres`. A workplace such as `Privékliniek` remains
 visible. Unrecognised sibling headings stay private until a recognised public section,
 such as `Werkervaring`, resumes. See `app/profile_sections.py` for the full list.
+Under **Mijn cv → Meer over jou**, expand the warning about unread text to
+inspect a possible false positive. Select only work lines you want to share.
+Confirmation adds the displayed copies to `Verder` and
+can trigger new assessments. Other hidden lines stay hidden. To withdraw a
+copy, delete it from the full profile editor under **Notities**. Earlier
+documents and information already sent to a provider are unaffected.
+
 Moving private notes keeps other private sections protected. A stale profile or
 an oversized note needs review before saving. Keep the edit tab open until you
 have copied or saved the text. In CV review, expand the contact filter to check
@@ -213,6 +220,10 @@ truncation. Existing backups and exports need their own retention policy.
 ## Matching
 
 1. **System One gate** answers typed questions per vacancy and caches signals.
+   An empty shared facts answer can get one additional paid facts request on
+   a later matching run, subject to eligibility and budget. This allowance is
+   shared across accounts. A failed retry consumes it. No retry runs on a vote
+   or at startup. Personal fit is kept when missing facts are recovered.
 2. **Deterministic ranker** blends rule score, signals and a fresh LLM verdict.
 3. **Detailed assessments** can cost money. For eligible unvoted jobs the
    matcher considers the highest ranks with uncertain signals or no quick
@@ -316,6 +327,13 @@ raise its `revision`. Admin controls on `/sources` scan or toggle the shared
 catalogue. An administrator with a search profile can switch to personal choices
 there to hide a source for their account alone. Browser-only sources use
 `local-json` imports so the container stays browser-free.
+
+A one-time `source_parser_v3_cutoff` in SQLite separates existing vacancies
+from new arrivals. Only new arrivals use structured weekly hours, updated
+place spellings in text, additional entity decoding and recovery of malformed
+structured postings on pages with a text fallback. Older vacancies still
+receive genuine source edits. Future publication dates are repaired on normal
+rescans without a bulk rewrite.
 
 ## Documents
 

@@ -65,6 +65,11 @@
 .cv-note > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .cv-note[open] > summary { margin-bottom: var(--sp-2); }
 .profile-more > .cv-note { margin: 0 0 var(--sp-3); }
+#werkregels { overflow-wrap: anywhere; }
+.work-lines { min-width: 0; border: 0; padding: 0; margin: 14px 0; }
+.work-lines legend { font-weight: 700; padding: 0; max-width: 100%; }
+.work-lines label, .work-confirm { display: flex; align-items: baseline; gap: 8px; padding: 7px 0; cursor: pointer; }
+.work-confirm { margin-bottom: 8px; }
 .cv-note-kind { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink); }
 .cv-note-was { color: var(--ink-3); text-decoration: line-through; }
 .cv-note-new { font-weight: 600; }

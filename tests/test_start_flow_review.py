@@ -119,3 +119,12 @@ def test_an_expired_form_explains_itself_to_a_person(client):
     assert response.status_code == 403
     assert "Ververs de pagina" in response.text
     assert "CSRF" not in response.text
+
+
+@pytest.mark.parametrize("header, expected", [
+    ("4461 AB Goes, Zeeland\nNederland", "Goes"), ("s-Gravenhage", "'s-Gravenhage"),
+    ("Den\nHaag", "Den Haag"), ("Amsterdam-Noord\nRotterdam", "Amsterdam"),
+])
+def test_cv_home_uses_province_spelling_and_keeps_context_across_lines(header, expected):
+    text = f"Jan de Vries\n{header}\n\nProfiel\nWerkt graag samen."
+    assert cv_text.read_cv(text)["place"] == expected

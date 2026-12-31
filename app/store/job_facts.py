@@ -41,6 +41,28 @@ def get_job_facts(job_id: int) -> dict | None:
     return load_job_facts([job_id]).get(job_id)
 
 
+def claim_fact_retry(job_id: int, key: str) -> bool:
+    """Consume the single shared retry before dispatch, even if the worker crashes."""
+    with connect() as con:
+        return con.execute(
+            "UPDATE meta SET value=json_set(value, '$.retried', 1) "
+            "WHERE key=? AND json_valid(value) AND json_extract(value,'$.key')=? "
+            "AND json_extract(value,'$.answers')='{}' AND json_extract(value,'$.retried') IS NULL "
+            f"AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND {PUBLIC_SOURCE})",
+            (f"{_PREFIX}{job_id}", key, job_id),
+        ).rowcount == 1
+
+
+def release_fact_retry(job_id: int, key: str) -> None:
+    """Undo a claim only on a confirmed denial before transport admission."""
+    with connect() as con:
+        con.execute(
+            "UPDATE meta SET value=json_remove(value, '$.retried') "
+            "WHERE key=? AND json_extract(value,'$.key')=? AND json_extract(value,'$.answers')='{}'",
+            (f"{_PREFIX}{job_id}", key),
+        )
+
+
 def save_job_facts(job_id: int, key: str, answers: dict) -> None:
     name = f"{_PREFIX}{job_id}"
     value = json.dumps({"key": key, "answers": answers}, ensure_ascii=False)
@@ -51,7 +73,11 @@ def save_job_facts(job_id: int, key: str, answers: dict) -> None:
         ).fetchone()
         if row and row["public"]:
             con.execute(
-                "INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                # Keep the once-per-vacancy bound across real source edits too.
+                "INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value="
+                "CASE WHEN NOT json_valid(meta.value) THEN excluded.value "
+                "WHEN json_extract(meta.value,'$.retried')=1 "
+                "THEN json_set(excluded.value,'$.retried',1) ELSE excluded.value END",
                 (name, value),
             )
         elif row and tenancy.current() and row["source_id"] == import_source():

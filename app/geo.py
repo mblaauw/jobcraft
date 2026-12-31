@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .commute import bike_minutes, bus_minutes, car_minutes, haversine_km, transit_minutes
-from .gazetteer import _core_places, load_gazetteer, valid_coordinates
+from .gazetteer import _core_places, labelled_place, load_gazetteer, valid_coordinates
 
 BIKE_MINUTES = 30
 TRANSIT_MINUTES = 35
@@ -210,7 +210,7 @@ def _place_text(text: str, spellings: bool = False) -> str:
     text = re.sub(r",\s*(nh|nb|l|zh|gld)\b", r" (\1)", _norm(text).replace("\u2019", "'"))
     # The country is no place to travel to (Nederland and Heel are also villages).
     text = _COUNTRY.sub(" ", text).strip(" ,")
-    if spellings:  # for travel only: what is stored as a vacancy's place keeps the earlier reading (it is assessed on it)
+    if spellings:
         text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
         # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
         rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(-]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
@@ -261,16 +261,17 @@ _SEEKS_IN = re.compile(
 _DOT_PLACE = re.compile(r"· ([^·|\n]{2,30}?) (?:parttime|fulltime|tijdelijk|vast|\d)")
 
 
-def place_in_text(text: str | None) -> str:
+def place_in_text(text: str | None, *, spellings: bool = False) -> str:
     """The work place a vacancy states itself ("X in Utrecht zoekt", "Standplaats: Delft",
     or "Organisatie, Plaats" as its header), never a place merely mentioned somewhere.
-    shortcut: reads without the newer travel spellings, a changed stored place is assessed again at a cost."""
+    Keep the earlier spellings for vacancies stored before the parser upgrade."""
     text = (text or "").replace("\u2018", "'").replace("\u2019", "'")
     # After a label the place comes first; "locatie in overleg met een collega" names none
     # (Een is also a village), so a labelled place must open the text that follows.
     for match in _PLACE_LABEL.finditer(_norm_lines(text[:3000])):
-        place = _find_place(match.group(1))
-        if place and _norm(match.group(1)).startswith(place):
+        label = labelled_place(match.group(1), PLACES) if spellings else match.group(1)
+        place = _find_place(label, spellings)
+        if place and (_place_text(label, True) if spellings else _norm(label)).startswith(place):
             return PLACE_LABELS.get(place, "") or place.title()
     candidates = [match.group(1) for match in _SEEKS_IN.finditer(_norm(text[:400]))]
     candidates += [match.group(1) for match in _DOT_PLACE.finditer(_norm(text[:600]))]
@@ -278,7 +279,7 @@ def place_in_text(text: str | None) -> str:
     for line in [line for line in text.splitlines()[:3] if len(line) <= 80]:
         candidates += [part for part in re.split(r"[,|·]", line)[1:] if 0 < len(part.split()) <= 2]
     for candidate in candidates:
-        place = _find_place(candidate)
+        place = _find_place(candidate, spellings)
         if place:
             return PLACE_LABELS.get(place, "") or place.title()
     return ""

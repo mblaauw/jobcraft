@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import (
     ai_budget,
@@ -138,10 +141,10 @@ def _ranked_with_facts():
             yield job, shared.get(job["id"])
 
 
-def _system_one_round(preferences, feedback_data, digest_base, summary, incomplete=None) -> str:
+def _system_one_round(preferences, feedback_data, digest_base, summary, incomplete=None, deferred=None) -> str:
     return decision_batch.run(
         _ranked_with_facts(), preferences, feedback_data, digest_base, summary, incomplete,
-        ask_one=_ask_system_one, calls_remaining=_systemone_calls_left,
+        ask_one=_ask_system_one, calls_remaining=_systemone_calls_left, deferred=deferred,
     )
 
 
@@ -241,6 +244,19 @@ def judge(mgr, job, preferences, profile_md, feedback_data, digest_base) -> floa
     return float(verdict["score"])
 
 
+_fresh_empty: ContextVar[set[int] | None] = ContextVar("fresh_empty_facts", default=None)
+
+
+@contextmanager
+def matching_task() -> Iterator[None]:
+    """All automatic rounds of one worker task share one deferral window."""
+    token = _fresh_empty.set(set())
+    try:
+        yield
+    finally:
+        _fresh_empty.reset(token)
+
+
 def match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict:
     """Report all ledger charges, including incomplete responses and retries."""
     with round_cost() as total:
@@ -269,10 +285,13 @@ def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict
     # allow, so a scan that brings in thousands does not leave the top of the list unassessed.
     if systemone.enabled():
         incomplete: set[int] = set()
+        deferred = _fresh_empty.get()
+        if deferred is None:
+            deferred = set()  # a standalone match_jobs call may still run multiple batches
         for _ in range(max(1, number("SYSTEMONE_ROUNDS"))):
             before = summary["signals"]
             with geo.remembered_home():  # read once per batch; it was read again for every vacancy
-                outcome = _system_one_round(preferences, feedback_data, digest_base, summary, incomplete)
+                outcome = _system_one_round(preferences, feedback_data, digest_base, summary, incomplete, deferred)
             if outcome != "spent" or summary["signals"] == before or _systemone_calls_left() <= 0:
                 break  # covered, failed, a batch that answered nothing, or the day's calls are spent
 

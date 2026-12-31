@@ -35,8 +35,7 @@ def test_a_posting_past_its_own_end_date_does_not_come_in(monkeypatch):
         _scan(client, source)
     stored = {job["title"]: job for job in store.list_jobs()}
     assert set(stored) == {"Planner"}
-    # Stated hours are not taken over: they would change the hours of vacancies already assessed, at a cost.
-    assert "24" not in (stored["Planner"]["hours"] or "")
+    assert stored["Planner"]["hours"] == "24-32 uur"
 
 
 def test_the_end_date_counts_as_written_and_a_placeholder_is_no_end_date():
@@ -61,14 +60,16 @@ def test_reading_a_stored_vacancy_again_changes_no_place_and_drops_a_date_in_the
     from app import geo
     from app.adapters.common import make_job
 
-    # The newer spellings are for travel only: a place read from the text stays as it was stored and assessed.
+    # Existing rows keep the earlier place spellings.
     assert geo.place_in_text("Standplaats: Goes, Zeeland") == "Zeeland" and geo.place_in_text("Gemeente in s-Gravenhage zoekt een planner") == ""
     job = make_job(source_id="test", title="Planner", url="https://example.test/v/1", location="",
                    description="Standplaats: Goes, Zeeland\n" + "Je plant het werk. " * 20, posted_at="2026-01-05")
     job_id, _ = store.upsert_job(job)
     with store.connect() as con:  # stored before future dates were refused
         con.execute("UPDATE jobs SET posted_at='2999-01-01T00:00:00Z' WHERE id=?", (job_id,))
+    store.init_db()
     before = dict(store.get_job(job_id))
+    assert before["posted_at"] == "2999-01-01T00:00:00Z"
     store.upsert_job({**job, "posted_at": "2999-01-01"})
     after = dict(store.get_job(job_id))
     assert (after["location"], after["hours"], after["content_hash"]) == (before["location"], before["hours"], before["content_hash"])
@@ -95,7 +96,8 @@ def test_a_page_board_posting_past_its_end_date_does_not_come_in(monkeypatch):
 
 
 @pytest.mark.parametrize("board", ["sitemap-jsonld", "ats-registry"])
-@pytest.mark.parametrize("case", ["expired", "canonical", "overview", "other", "redirect", "conflict", "id_conflict"])
+@pytest.mark.parametrize("case", ["expired", "canonical", "overview", "other", "redirect", "conflict", "id_conflict",
+                                  "fragment", "blank_node", "featured", "featured_only"])
 def test_capped_boards_only_retire_the_confirmed_posting(monkeypatch, board, case):
     from app.adapters import ats
     from app.adapters.common import make_job
@@ -127,6 +129,11 @@ def test_capped_boards_only_retire_the_confirmed_posting(monkeypatch, board, cas
             data["@id"] = "/jobs/other"
         if case in ("conflict", "id_conflict"):
             data["mainEntityOfPage"] = url
+        if case in ("fragment", "blank_node", "featured"):
+            data["@id"] = "_:b0" if case == "blank_node" else "#job"
+        if case in ("featured", "featured_only"):
+            data["mainEntityOfPage"] = url
+            data = [data, {"@type": "JobPosting", "url": "/jobs/unrelated"}]
         return httpx.Response(200, text=f'<script type="application/ld+json">{json.dumps(data)}</script>')
 
     adapter = ats if board == "ats-registry" else jsonld
@@ -142,7 +149,7 @@ def test_capped_boards_only_retire_the_confirmed_posting(monkeypatch, board, cas
         entry = {"items": 0, "new": 0, "updated": 0}
         adapter.scan(client, source, entry, {"new": 0, "updated": 0}, limit_per_source=1)
     assert entry["capped"] and store.get_job(job_id)["title"] == "Planner"
-    expired = case in ("expired", "canonical")
+    expired = case in ("expired", "canonical", "fragment", "blank_node")
     assert bool(store.list_jobs()) == bool(store.list_jobs_for_matching()) == (not expired)
     if expired:
         store.update_job_status(job_id, "saved")
@@ -150,3 +157,93 @@ def test_capped_boards_only_retire_the_confirmed_posting(monkeypatch, board, cas
         store.update_job_status(job_id, "new")
         store.upsert_job(job)
         assert store.list_jobs()[0]["id"] == job_id
+
+
+@pytest.mark.parametrize("address", ["url", "@id"])
+@pytest.mark.parametrize("closed", [True, False])
+def test_legacy_end_date_uses_the_posting_address_not_the_surrounding_page(monkeypatch, address, closed):
+    from app.adapters.common import make_job
+
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index"}
+    store.sync_sources([source])
+    url = "https://example.test/jobs/a"
+    job_id, _ = store.upsert_job(make_job("test", url, "Planner", description="Volledige omschrijving"))
+    with store.connect() as con:
+        con.execute("UPDATE jobs SET last_seen='2020-01-02T00:00:00+00:00' WHERE id=?", (job_id,))
+    old, future = "2020-01-31", "2999-01-01"
+    page = [
+        {"@type": "JobPosting", address: "/jobs/a#vacature", "title": "Planner",
+         "description": "Volledige omschrijving", "validThrough": old if closed else future},
+        {"@type": "JobPosting", "url": "/jobs/b", "title": "Andere functie",
+         "mainEntityOfPage": url, "validThrough": future if closed else old},
+    ]
+    text = f'<script type="application/ld+json">{json.dumps(page)}</script>'
+    assert jsonld.jsonld_jobs(text, legacy=True)[0]["title"] == "Andere functie"
+
+    def handler(request):
+        return httpx.Response(200, text=f"<loc>{url}</loc>" if request.url.path == "/index" else text)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        _scan(client, source)
+    assert bool(store.list_jobs()) == (not closed)
+    assert store.get_job(job_id)["title"] == "Planner"
+    assert store.get_job(job_id)["last_seen"].startswith("2020") == closed
+
+
+@pytest.mark.parametrize("address, expected", [
+    ({"url": "/jobs/123/#posting"}, True), ({"url": "/other", "@id": "123#job"}, True),
+    ({"@id": {"url": "/jobs/123"}}, True), ({"@id": "  "}, False), ({"url": " #job"}, False),
+    ({"url": "_:b0"}, False), ({"mainEntityOfPage": "/jobs/123"}, False),
+    ({"url": "http://[invalid"}, False), ({"url": "/jobs"}, False),
+])
+def test_shorter_redirect_requires_the_requested_vacancy_identity(address, expected):
+    from app.adapters.common import same_posting
+
+    page = httpx.Response(200, request=httpx.Request("GET", "https://example.test/jobs"))
+    assert same_posting([address], page, "https://example.test/jobs/123") is expected
+
+
+def test_related_job_expiry_and_renewal_never_swap_an_existing_planners_inputs(monkeypatch):
+    from app.adapters.common import make_job
+    from app.scoring.digests import job_match_digest
+
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index"}
+    store.sync_sources([source])
+    url = "https://example.test/jobs/a"
+    job_id, _ = store.upsert_job(make_job("test", url, "Planner", description="Volledige omschrijving"))
+    original = job_match_digest("test", store.get_job(job_id))
+    with store.connect() as con:
+        con.execute("UPDATE meta SET value=? WHERE key='source_parser_v3_cutoff'", (job_id,))
+    related = {"@type": "JobPosting", "title": "Kok", "url": "/jobs/b", "mainEntityOfPage": url}
+    actual = {"@type": "JobPosting", "title": "Planner", "url": url, "description": "Volledige omschrijving"}
+
+    def handler(request):
+        if request.url.path == "/index":
+            return httpx.Response(200, text=f"<loc>{url}</loc>")
+        return httpx.Response(200, text=f'<script type="application/ld+json">{json.dumps([actual, related])}</script>')
+
+    for date in ("2999-01-01", "2020-01-01", "2999-01-01"):
+        related["validThrough"] = date
+        with store.connect() as con:
+            con.execute("DELETE FROM meta WHERE key LIKE 'detail_fetched:%'")
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            _scan(client, source)
+        assert job_match_digest("test", store.get_job(job_id)) == original
+
+
+@pytest.mark.parametrize("sibling_date", ["2020-01-01", "2999-01-01"])
+@pytest.mark.parametrize("sibling_title", ["Kok", "Planner"])
+def test_renamed_planner_is_not_replaced_by_an_unrelated_job(sibling_date, sibling_title):
+    from app.adapters.common import make_job
+
+    url = "https://example.test/jobs/a"
+    job_id, _ = store.upsert_job(make_job("test", url, "Planner", description="Het plannen van roosters"))
+    with store.connect() as con:
+        con.execute("UPDATE meta SET value=? WHERE key='source_parser_v3_cutoff'", (job_id,))
+    related = {"title": sibling_title, "url": "/jobs/b", "mainEntityOfPage": url, "validThrough": sibling_date,
+               "description": "Een andere vacature"}
+    actual = {"title": "Senior Planner", "url": url, "description": "Het plannen van roosters"}
+    page = httpx.Response(200, request=httpx.Request("GET", url))
+    assert jsonld.active_posting([related, actual], page, url, "test") == actual

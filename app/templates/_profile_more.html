@@ -13,11 +13,35 @@
   {% endif %}
   {% include "_contact_filter.html" %}
   {% if unread %}
-  <details class="cv-note" data-unread>
+  <details class="cv-note" id="werkregels" data-unread{% if saved == 'visibility' or error in ('selection', 'visibility') %} open{% endif %}>
     <summary><span><strong>AI leest {{ unread | length }} {{ 'deel' if unread | length == 1 else 'delen' }} van je profiel niet helemaal.</strong> Bekijk waar het stopt.</span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <p>Jobcraft ziet op deze plekken een woord voor privégegevens, zoals privé, adres of postcode, en houdt de tekst vanaf daar apart, tot een volgend kopje dat het herkent.</p>
     <ul>{% for item in unread %}<li><strong>{{ item.heading }}</strong>: {% if item.whole %}het hele stuk, door ‘{{ item.line | truncate(120) }}’ in een eerder stuk{% else %}vanaf ‘{{ item.line | truncate(120) }}’{% endif %}</li>{% endfor %}</ul>
-    <p>Gaat het gewoon over werk? Schrijf het dan anders. Daarna zie je hier of het lezen verderop opnieuw stopt. Staat het woord in Werkervaring, dan ontbreken in Mijn cv ook de rest van die functie en de functies eronder. De tekst zelf vind je bij <a href="/profile?tab=notities#bewerken">je hele profiel in één keer bewerken</a>.</p>
+    <p>Hieronder zie je de verborgen regels. Je kunt werkgegevens openbaar maken voor de AI, je cv en brieven. Je kunt ook <a href="/profile?tab=notities#bewerken">je hele profiel in één keer bewerken</a>.</p>
+    {% if saved == 'visibility' %}<p role="status"><strong>Werkregels toegevoegd.</strong> Verwijder de openbare kopie in je profiel om deze niet meer te gebruiken. Eerdere documenten blijven ongewijzigd.</p>{% endif %}
+    {% if error == 'selection' %}<p role="alert">Kies minstens één werkregel en bevestig dat je deze wilt delen.</p>{% endif %}
+    <form method="post" action="/profile/werkregels" data-pending-form>
+      {% include '_csrf.html' %}
+      <input type="hidden" name="original" value="{{ visibility_revision }}">
+      {% set state = namespace(available=false) %}
+      {% for item in unread %}
+      <fieldset class="work-lines">
+        <legend>{{ item.heading }}</legend>
+        {% for choice in item.choices %}
+          {% if choice.shared %}<p>{{ choice.preview }} <strong>(openbare kopie)</strong></p>
+          {% elif choice.preview %}
+            {% set state.available = true %}
+            <label><input type="checkbox" name="line" value="{{ choice.id }}"><span>{{ choice.preview }}</span></label>
+          {% else %}<p>{{ choice.raw }} <strong>(blijft privé)</strong></p>{% endif %}
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
+      {% if state.available %}
+      <p>Alleen de aangevinkte tekst komt als kopie in het openbare onderdeel ‘Verder’. De oorspronkelijke regels blijven afgeschermd. Een profielwijziging kan nieuwe AI-beoordelingen kosten.</p>
+      <label class="work-confirm"><input type="checkbox" name="confirm" value="yes" required> Ik heb de gekozen regels gecontroleerd op privégegevens.</label>
+      <button class="button small" type="submit">Gekozen regels openbaar maken</button>
+      {% endif %}
+    </form>
   </details>
   {% endif %}
   {% if sections %}

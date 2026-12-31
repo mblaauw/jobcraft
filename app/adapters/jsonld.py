@@ -7,22 +7,29 @@ import time
 from contextlib import suppress
 from datetime import datetime
 from html import unescape
-from urllib.parse import urldefrag, urljoin
 from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
 
 from .. import store
-from ..store.ingestion import checked_detail, legacy_extraction, sitemap_offset
+from ..store.ingestion import (
+    checked_detail,
+    current_extraction,
+    legacy_extraction,
+    sitemap_offset,
+    stored_posting,
+)
 from .common import (
     _skip_recent_detail,
     _tally,
     best_description,
     finish_scan,
     make_job,
+    names_page,
     overview_instead,
     page_text,
+    posting_address,
     safe_detail_get,
     same_posting,
     strip_html,
@@ -40,8 +47,7 @@ def _decode_fields(node: dict) -> dict:
 def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: bool = False) -> list[dict]:
     """All schema.org JobPosting objects on a page (handles @graph and arrays).
 
-    lenient: also accept a raw line break inside a text. Only for a page that would otherwise
-    give nothing: where a fallback text was stored, another reading would change that vacancy."""
+    lenient: also accept a raw line break inside a text after a strict parse found nothing."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
@@ -75,20 +81,18 @@ def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: 
 
 
 
+def posting_data(raw_html: str, url: str, *, legacy: bool, stored_url: str = "") -> list[dict]:
+    """Strict first so malformed related postings cannot displace an existing selection.
+    Before v3 only boards without an HTML fallback tried a second parse.
+    """
+    items = jsonld_jobs(raw_html, url, legacy=legacy)
+    if not items and not legacy and current_extraction(stored_url or url):
+        items = jsonld_jobs(raw_html, url, lenient=True)
+    return items
+
+
 def _matches_page(item: dict, url: str) -> bool:
-    for field in ("url", "mainEntityOfPage", "@id"):
-        address = item.get(field)
-        if isinstance(address, dict):
-            address = address.get("@id") or address.get("url")
-        if not isinstance(address, str) or not address or address.startswith("#"):
-            continue
-        try:
-            candidate = urldefrag(urljoin(url, address)).url
-        except ValueError:
-            continue
-        if candidate.rstrip("/") == urldefrag(url).url.rstrip("/"):
-            return True
-    return False
+    return any(names_page(item.get(key), url) for key in ("url", "mainEntityOfPage", "@id"))
 
 
 def jsonld_company(data: dict) -> str:
@@ -227,22 +231,24 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         legacy = legacy_extraction(url)
         items = jsonld_jobs(page.text, url, legacy=legacy)
-        if not items and not legacy and not source.get("html_fallback"):
-            # Such a page gave nothing until now, so no stored vacancy is read differently; one that came in
-            # this way must keep being read this way, or it would stop being seen while still online.
+        overview = overview_instead(page, url)
+        # New pages get a chance to prove a shorter URL names the same job. A
+        # pre-upgrade fallback or redirected page keeps the earlier parser.
+        if not items and not legacy and (current_extraction(url) or not (source.get("html_fallback") or overview)):
             items = jsonld_jobs(page.text, url, lenient=True)
-        if overview_instead(page, url) and not same_posting(items, page, url):
+        if overview and not same_posting(items, page, url):
             continue  # a closed vacancy sent on to the list: that page may show another job's data
         posting: dict | None
         if items:
-            data = items[0]
-            if expired_posting(items, page, url, source["id"]):
+            data = active_posting(items, page, url, source["id"])
+            if data is None:
                 continue  # the employer says it is over: an old page must not come in as a new vacancy
             location, lat, lon = jsonld_location(data, legacy=legacy)
             posting = {
                 "title": str(data.get("title") or "").strip(),
                 "company": jsonld_company(data),
                 "location": location,
+                "work_hours": data.get("workHours"),
                 "description": best_description(
                     strip_html(data.get("description"), legacy=legacy), page.text, legacy=legacy
                 ),
@@ -262,6 +268,7 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             location=posting["location"] or source.get("default_location", ""),
             description=posting["description"],
             posted_at=posting["posted_at"],
+            work_hours=posting.get("work_hours"),
             lat=lat,
             lon=lon,
         )
@@ -293,20 +300,46 @@ def _closed(valid_through) -> bool:
     return written.date() < today
 
 
-def expired_posting(items: list[dict], page, url: str, source_id: str) -> bool:
-    """A capped feed can retire an old vacancy only with evidence for this exact URL."""
-    posting = items[0]
-    if not _closed(posting.get("validThrough")):
-        return False
-    # A featured vacancy may name the surrounding page as mainEntityOfPage.
-    identity = posting.get("url") or posting.get("@id") or posting.get("mainEntityOfPage")
-    direct = False
-    if not identity and len(items) == 1:
-        with suppress(RuntimeError):  # an offline response may not have a request URL
+def active_posting(items: list[dict], page, url: str, source_id: str) -> dict | None:
+    """A capped feed can retire a vacancy only with evidence for this exact URL."""
+    if not items:
+        return None
+    # Legacy parsing can put a related vacancy first. Only a posting's own address
+    # can settle its end date. A featured job may name the surrounding page.
+    first = items[0]
+    own = [item for item in items if names_page(item.get("url"), url)]
+    if not own:
+        own = [item for item in items if not posting_address(item.get("url")) and names_page(item.get("@id"), url)]
+    if own:
+        active = next((item for item in own if not _closed(item.get("validThrough"))), None)
+        if active is None:
+            checked_detail(source_id, url, closed=True)
+            return None
+        # Only follow the older parser's choice when it is still open and
+        # matches stored content. A renamed job does not make a sibling its replacement.
+        if first not in own and not _closed(first.get("validThrough")) and not current_extraction(url):
+            previous = stored_posting(source_id, url)
+            if previous and previous["title"] != str(active.get("title") or "").strip():
+                legacy = legacy_extraction(url)
+                old_text = strip_html(first.get("description"), legacy=legacy)
+                own_text = strip_html(active.get("description"), legacy=legacy)
+                if own_text and own_text != old_text and own_text == previous["description"]:
+                    return active
+                if (previous["title"] == str(first.get("title") or "").strip()
+                        or (old_text and old_text == previous["description"])):
+                    return first
+        return active
+
+    if not _closed(first.get("validThrough")):
+        return first
+    if len(items) == 1 and not any(posting_address(first.get(k)) for k in ("url", "@id")):
+        identity = posting_address(first.get("mainEntityOfPage"))
+        direct = False
+        with suppress(RuntimeError):  # offline responses may have no request URL
             direct = str(page.url).rstrip("/") == url.rstrip("/")
-    if direct or _matches_page({"url": identity}, url):
-        checked_detail(source_id, url, closed=True)
-    return True
+        if (not identity and direct) or names_page(identity, url):
+            checked_detail(source_id, url, closed=True)
+    return None
 
 
 scan = _scan_sitemap_jsonld

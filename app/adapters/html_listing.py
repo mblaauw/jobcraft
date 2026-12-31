@@ -21,7 +21,7 @@ from .common import (
     same_posting,
     strip_html,
 )
-from .jsonld import jsonld_company, jsonld_jobs, jsonld_location
+from .jsonld import jsonld_company, jsonld_location, posting_data
 
 
 def _scan_html_listing(client, source, entry, summary, limit_per_source=None) -> None:
@@ -70,7 +70,7 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         if page is None or page.status_code >= 400:
             continue
         legacy = legacy_extraction(link)
-        items = jsonld_jobs(page.text, link, legacy=legacy)
+        items = posting_data(page.text, link, legacy=legacy)
         if overview_instead(page, link) and not same_posting(items, page, link):
             continue  # a closed vacancy sent on to the list: that page may show another job's data
         title = company = location = ""
@@ -104,7 +104,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
         if not title:
             continue
         job = make_job(
-            source["id"], link, title, company=company, location=location, description=description
+            source["id"], link, title, company=company, location=location, description=description,
+            work_hours=items[0].get("workHours") if items else None,
         )
         _, created = store.upsert_job(job)
         _tally(entry, summary, created)

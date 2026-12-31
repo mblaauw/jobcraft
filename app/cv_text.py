@@ -322,7 +322,9 @@ def read_cv(text: str, display_name: str = "") -> dict:
     header, sections = split_cv(text)
     names = _names_in(header, display_name)
     # Without the name: "de Vries" must not suggest the village of Vries.
-    place = geo._find_place(" ".join(line for line in header if line.strip() not in names)) or ""
+    # Remove province suffixes per line, then keep the combined district and split-town context.
+    address = " ".join(geo._place_text(line, True) for line in header if line.strip() not in names)
+    place = geo._find_place(address, True) or ""
     clean = {key: redact("\n".join(lines), names).strip() for key, lines in sections.items()}
     clean = {key: re.sub(r"\n{3,}", "\n\n", value) for key, value in clean.items() if value}
     if not clean:  # no recognisable headings: keep the body, without the identity block

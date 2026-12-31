@@ -50,7 +50,7 @@ def dispatchable(job, digest: str, *, fit_key: str | None = None) -> bool:
     return current_for_dispatch(job, digest, fit_key=fit_key) is not None
 
 
-def _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete):
+def _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete, deferred):
     """Keep the ranked walk lazy. A later wave observes the results of earlier ones."""
     position = 0
     for job, known in ranked:
@@ -62,27 +62,32 @@ def _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete):
         facts = known["answers"] if known and known.get("key") == fact_key else None
         if incomplete and job["id"] in incomplete:
             continue  # no second paid attempt within the same match run
-        if job["signals_key"] == key:
-            saved = ranking.signals_of(job) or {}
-            if facts is None:  # A combined answer from before facts were shared.
-                old = systemone.facts_from_signals(saved)
-                if old:
-                    store.save_job_facts(job["id"], fact_key, old)
-                    facts = old
-            if saved.get("fit") is not None:
+        current_fit = job["signals_key"] == key
+        current_facts = job["signals_key"] == f"facts:{fact_key}"
+        saved = (ranking.signals_of(job) or {}) if current_fit or current_facts else {}
+        if not facts and saved.get("noul"):
+            old = systemone.facts_from_signals(saved)
+            if old:
+                store.save_job_facts(job["id"], fact_key, old)
+                facts = old
+        has_fit = current_fit and saved.get("fit") is not None
+        wants_fit = position <= fit_top and not has_fit
+        retry = (facts == {} and not known.get("retried") and job["id"] not in deferred
+                 and not (job["source_id"] or "").lower().startswith("import:"))
+        if has_fit or (current_facts and not wants_fit and facts is not None):
+            # Another account may have filled in the missing facts since our last pass.
+            refresh = facts and known and known.get("retried") and not saved.get("noul")
+            if not retry and not refresh:
                 continue
-        wants_fit = position <= fit_top
-        if facts is not None and not wants_fit and job["signals_key"] == f"facts:{fact_key}":
-            continue
-        yield job, key, fact_key, facts, wants_fit
+        yield job, key, fact_key, facts, wants_fit, retry
 
 
 def run(
-    ranked, preferences, feedback_data, digest_base, summary, incomplete, *, ask_one, calls_remaining
+    ranked, preferences, feedback_data, digest_base, summary, incomplete, *, ask_one, calls_remaining, deferred=None
 ) -> str:
     """Spend one batch of the daily calls on the most promising jobs first.
 
-    Facts about a vacancy are asked once for all accounts and survive profile edits; the
+    Facts are shared across accounts, with one later retry for an empty answer. The
     personal fit is only asked for the jobs ranked highest for this account. Returns
     "covered" when every job above the fit line has its answer, "spent" when the batch
     ran out, "budget" for the shared cap and "failed" on repeated errors.
@@ -97,11 +102,12 @@ def run(
     ranking.rerank_all(preferences, feedback_data, digest_base, route=False)
     signal_digest = systemone.signals_digest(excerpt, preferences=preferences, questions=questions)
     consecutive_failures = 0
-    pending = _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete)
+    deferred = set() if deferred is None else deferred
+    pending = _pending_decisions(ranked, preferences, signal_digest, fit_top, incomplete, deferred)
     slots = threading.Lock()
     stopped = threading.Event()
 
-    def ask(job, state, questions):
+    def ask(job, state, questions, *, retry_key=None):
         nonlocal calls_left
         if tasks.stopping():
             raise tasks.Interrupted("De beoordeling is onderbroken door een herstart.")
@@ -109,25 +115,38 @@ def run(
         # each real charge atomically against concurrent work and the daily cap.
         if stopped.is_set() or budget_reached(jev=True) or not calls_remaining():
             raise BudgetExceeded()
-        with slots:
-            calls_left -= 1
         try:
             def still_needed() -> bool:
                 return signal_digest == systemone.signals_digest() and dispatchable(
-                    job, digest_base, fit_key=systemone.job_signals_key(job, signal_digest)
+                    job, digest_base, fit_key=None if retry_key else systemone.job_signals_key(job, signal_digest)
                 )
 
+            if retry_key and (not still_needed() or not store.claim_fact_retry(job["id"], retry_key)):
+                raise ai_budget.RequestCancelled()
+            with slots:
+                calls_left -= 1
             with ai_budget.while_current(still_needed):
-                return ask_one(job, state, questions)
+                try:
+                    return ask_one(job, state, questions)
+                except (ai_budget.AdmissionDenied, ai_budget.RequestCancelled):
+                    # Settlement errors and lost replies must never free a paid retry.
+                    if retry_key:
+                        store.release_fact_retry(job["id"], retry_key)
+                    raise
         except (systemone.SystemOneUnavailable, BudgetExceeded, tasks.Interrupted):
             stopped.set()
             raise
 
-    def assess(item, ask_fit):
-        job, key, fact_key, facts, _ = item
-        if not dispatchable(job, digest_base, fit_key=key):
+    def assess(item, ask_fit, retry=False):
+        job, key, fact_key, facts, _, _ = item
+        saved = ranking.signals_of(job) if job["signals_key"] == key else None
+        preserve = saved and saved.get("fit") is not None
+        if not dispatchable(job, digest_base, fit_key=None if preserve else key):
             return None
-        if facts is None:
+        if retry:
+            facts = ask(job, systemone.compose_facts_state(job), systemone.facts_questions(), retry_key=fact_key)
+            store.save_job_facts(job["id"], fact_key, facts)
+        elif facts is None:
             # Another account or an individual request may have just paid for them.
             known = store.get_job_facts(job["id"])
             if known and known.get("key") == fact_key:
@@ -135,6 +154,8 @@ def run(
             else:
                 facts = ask(job, systemone.compose_facts_state(job), systemone.facts_questions())
                 store.save_job_facts(job["id"], fact_key, facts)
+                if not facts:
+                    deferred.add(job["id"])
         answers = {k: v for k, v in facts.items() if k not in systemone.PERSONAL_IDS}
         if ask_fit:
             if signal_digest != systemone.signals_digest() or not dispatchable(job, digest_base, fit_key=key):
@@ -143,10 +164,14 @@ def run(
                 job, systemone.compose_state(job, excerpt, preferences=preferences),
                 systemone.personal_questions(questions),
             ))
-        return answers, key if ask_fit else f"facts:{fact_key}"
+        return answers, key if ask_fit or preserve else f"facts:{fact_key}"
 
     def publish(job, key, answers, new_key):
         signals = systemone.signals_from_answers(answers, questions)
+        if new_key == key and signals["fit"] is None and job["signals_key"] == key:
+            saved = ranking.signals_of(job) or {}
+            if saved.get("fit") is not None:
+                signals = {**saved, "noul": signals["noul"], "facts_confidence": signals["facts_confidence"]}
         if new_key == key and signals["fit"] is None:
             # Retain the actual personal question key, even for a partial
             # answer. Only an answer with a score satisfies the fit gate.
@@ -183,15 +208,17 @@ def run(
             work = []
             available = calls_left
             for item in wave:
-                job, key, _fact_key, facts, wants_fit = item
+                job, key, _fact_key, facts, wants_fit, retry = item
                 if not available:
                     top_waiting |= wants_fit
-                    if facts is None or (wants_fit and ranking.signals_of(job)):
+                    if retry or facts is None or (wants_fit and ranking.signals_of(job)):
                         continue
                 ask_fit = wants_fit and available > int(facts is None)
                 top_waiting |= wants_fit and not ask_fit
-                needed = facts is None or ask_fit
-                result = pool.submit(tenancy.capture(assess), item, ask_fit) if needed else None
+                # A lone slot belongs to an outstanding personal fit before an optional retry.
+                retry = retry and available > int(ask_fit)
+                needed = facts is None or ask_fit or retry
+                result = pool.submit(tenancy.capture(assess), item, ask_fit, retry) if needed else None
                 work.append((item, result))
             outcome = ""
             for item, result in work:

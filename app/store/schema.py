@@ -160,6 +160,12 @@ def init_db() -> None:
         con.execute("CREATE INDEX IF NOT EXISTS jobs_source_seen ON jobs(source_id, last_seen)")
         con.execute("CREATE INDEX IF NOT EXISTS usage_log_created ON usage_log(created_at)")
         _promote_schedule_meta(con)
+        # One boundary across accounts and restarts. A parser upgrade alone
+        # must never change paid assessment inputs for a stored vacancy.
+        con.execute(
+            "INSERT OR IGNORE INTO meta(key,value) "
+            "SELECT 'source_parser_v3_cutoff', COALESCE(MAX(id),0) FROM jobs"
+        )
 
 
 

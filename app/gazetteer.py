@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 from pathlib import Path
+
+
+def labelled_place(label: str, places: dict) -> str:
+    """Preserve the town in a flattened 'Goes, Zeeland' followed by more prose."""
+    if re.match(r"(?:een|heel)\s", label):
+        return ""  # 'een locatie in Zeeland' and 'heel Zeeland' are not villages
+    locality = re.split(r"[, (/]+zeeland\b", label, maxsplit=1)
+    return locality[0] if len(locality) == 2 and locality[0] in places else label
 
 
 def load_gazetteer(path: Path) -> tuple[dict, set, dict, dict]:
