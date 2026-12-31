@@ -22,6 +22,8 @@
   </form>
   {% elif waiting %}
   <p role="status" data-auto-refresh="4000">De volgende vraag wordt gemaakt. Je kunt ook meteen verder.</p>
+  {% elif not ai_available() %}
+  <p>Deze vragen stelt de AI, en die is nu niet beschikbaar. Je kunt ze overslaan: je vacatures staan klaar.</p>
   {% else %}
   <form method="post" action="/start/vragen/volgende" data-pending-form>
     {% include '_csrf.html' %}
@@ -30,7 +32,7 @@
   {% endif %}
   <form method="post" action="/start/klaar" data-pending-form>
     {% include '_csrf.html' %}
-    <button class="button" type="submit">{{ 'Naar mijn vacatures' if unavailable else 'Overslaan, toon mijn vacatures' }}</button>
+    <button class="button{% if not ai_available() and not pending and not waiting %} primary{% endif %}" type="submit">{{ 'Naar mijn vacatures' if unavailable or not ai_available() else 'Overslaan, toon mijn vacatures' }}</button>
   </form>
 </section>
 {% if previous_job %}

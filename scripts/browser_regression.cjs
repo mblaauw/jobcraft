@@ -487,7 +487,7 @@ async function check(browser, baseURL, password) {
       assert(await page.locator("#start-choices .choice:visible").count() <= 8);
       await pay.locator("summary").press("Enter");
       await pay.locator(".choice").last().click();
-      assert.match(await pay.locator("summary").innerText(), /6000/);
+      assert.match(await pay.locator("summary").innerText(), /6\.000/);
       await page.locator("#start-other summary").press("Enter");
       await page.locator('input[name="salary"]').last().evaluate(el => el.scrollIntoView({block: "center"}));
       assert.equal(await page.locator(".start-count").evaluate(el => getComputedStyle(el).position), "static");

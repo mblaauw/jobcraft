@@ -80,7 +80,9 @@ documents even when the database is intact.
 
 Use the following procedure only for a current daily or predeploy backup. **Full
 copies** (`jobcraft-full-*.tgz`) already have a top-level `data/` directory.
-Extract those into an empty private directory offline and follow the
+They lack a manifest. Inspect a trusted copy with `tar -tzf` instead of
+`--verify`. Restoring either format can bring back deleted accounts.
+Extract full copies into an empty private directory offline and follow the
 [clean recovery guide](privacy-migration.md) on the extracted `data/`. Reconcile
 old sessions and outstanding tasks before restarting to avoid replaying charges.
 

@@ -14,6 +14,7 @@ SHARED_KEYS = {
     "token_df_public_total",
     "token_df_catalogue",
     "scheduler_last_fire",
+    "scheduler_not_before",
     "source_health",
     "digest_last_tick",
     "worker_heartbeat",

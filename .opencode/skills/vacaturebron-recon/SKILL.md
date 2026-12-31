@@ -30,18 +30,21 @@ zonder eenmalige parsers te bouwen.
 
 ## 3. Kies een bestaand adapter-type
 
-`exenzo-json` · `wp-posts` · `html-fondsen` · `html-listing` · `sitemap-jsonld` · `rss`.
+`rss` · `wp-posts` · `wp-job-listings` · `sitemap-jsonld` · `html-listing` · `html-fondsen` ·
+`exenzo-json` · `ats-registry` · `getro-html` · `eures-json` · `defensie-cms` · `hn-resource` ·
+`local-json` (import uit een bestand, voor bronnen die alleen in een browser werken).
+De lijst komt uit `KINDS` in elk bestand onder `app/adapters/`; kijk daar als deze regel achterloopt.
 Past niets? Benoem welke nieuwe adapter nodig is en waarom; bouw geen eenmalige parser.
 
 ## 4. Kwaliteitseisen voor aanzetten
 
 - Minimaal ongeveer 10 actuele vacatures, met locatie of coördinaten (of afleidbaar uit de slug).
 - Stabiele URL's per vacature; geen URL's met sessie- of tracking-id's.
-- Updatefrequentie past bij wekelijks scannen; anders uitzetten met een reden.
+- Updatefrequentie past bij het ophaalritme van de app (standaard twee keer per dag, `SCAN_TIMES`); anders uitzetten met een reden.
 
 ## 5. Beleefd scannen
 
-- Maximaal ongeveer 1 verzoek per seconde per bron; paginacap per scan.
+- De adapters wachten 0,3 tot 0,5 seconde tussen pagina's van één bron. Zet voor een kleine of trage site `delay` hoger (bij `sitemap-jsonld` en `getro-html`) en begrens het aantal pagina's per scan.
 - Respecteer `429` en `Retry-After` en stop dan.
 - Geen parallelle bursts en geen user-agent-spoofing verder dan een normale browser-UA.
 

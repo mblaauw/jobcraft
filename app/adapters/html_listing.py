@@ -15,8 +15,10 @@ from .common import (
     best_description,
     finish_scan,
     make_job,
+    overview_instead,
     page_text,
     safe_detail_get,
+    same_posting,
     strip_html,
 )
 from .jsonld import jsonld_company, jsonld_jobs, jsonld_location
@@ -49,6 +51,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
                 if href.startswith("http")
                 else base + ("" if href.startswith("/") else "/") + href
             )
+            if "&amp;" in absolute and not store.known_job_urls([absolute]):
+                absolute = absolute.replace("&amp;", "&")  # as written in HTML; a known vacancy keeps its address
             if absolute not in links:
                 links.append(absolute)
         # Only a page without vacancies after pages with them is the end. A page of repeats
@@ -67,6 +71,8 @@ def _scan_html_listing(client, source, entry, summary, limit_per_source=None) ->
             continue
         legacy = legacy_extraction(link)
         items = jsonld_jobs(page.text, link, legacy=legacy)
+        if overview_instead(page, link) and not same_posting(items, page, link):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
         title = company = location = ""
         if items:
             data = items[0]

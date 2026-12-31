@@ -25,8 +25,8 @@ from .ai_budget import (
     record_result,
     round_cost,
 )
-from .config import env
-from .llm_client import LLMSchemaError
+from .config import number
+from .llm_client import LLMAuthError, LLMRateLimited, LLMSchemaError
 from .llm_schemas import Verdict
 from .scoring import digests
 
@@ -250,7 +250,7 @@ def match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict:
 
 
 def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict:
-    limit = limit or int(env("MATCH_BATCH"))
+    limit = limit or number("MATCH_BATCH")
     preferences = profile.read_preferences()
     profile_md = profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2)
     feedback_data = feedback.load()
@@ -269,7 +269,7 @@ def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict
     # allow, so a scan that brings in thousands does not leave the top of the list unassessed.
     if systemone.enabled():
         incomplete: set[int] = set()
-        for _ in range(max(1, int(env("SYSTEMONE_ROUNDS")))):
+        for _ in range(max(1, number("SYSTEMONE_ROUNDS"))):
             before = summary["signals"]
             with geo.remembered_home():  # read once per batch; it was read again for every vacancy
                 outcome = _system_one_round(preferences, feedback_data, digest_base, summary, incomplete)
@@ -322,6 +322,12 @@ def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict
         except BudgetExceeded:
             summary["budget_reached"] = True
             break
+        except (LLMAuthError, LLMRateLimited) as exc:
+            # A refused key or a rate limit meets every next vacancy too: stop instead of paying to hear it again.
+            summary["failed"] += 1
+            summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
+            summary["refused"] = True  # the task must not start the next round either
+            break
         except Exception as exc:
             summary["failed"] += 1
             summary["errors"].append(f"job {job['id']}: {type(exc).__name__}")
@@ -334,6 +340,9 @@ def _match_jobs(mgr: llm.ServerManager | None, limit: int | None = None) -> dict
                 store.meta_set(FAILED_KEY, json.dumps({"day": now_local().date().isoformat(), "ids": sorted(failed_today)[-200:]}))
 
     # Blend the new LLM verdicts into the deterministic rank, then report where things stand.
+    # Wishes and votes can change while a round runs: the order written last must follow the current ones.
+    preferences, feedback_data = profile.read_preferences(), feedback.load()
+    digest_base = current_digest(preferences, profile.read_public_excerpt(PROFILE_PROMPT_LIMIT * 2))
     ranking.rerank_all(preferences, feedback_data, digest_base)
     summary["remaining"] = ranking.queue_depth(digest_base)
     summary["routes"] = ranking.route_counts(digest_base)

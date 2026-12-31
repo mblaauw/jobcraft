@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% block title %}{{ {'cv': 'Mijn cv', 'zoek': 'Wat ik zoek', 'positie': 'Mijn positie', 'notities': 'Notities', 'versies':'Versies'}.get(tab, 'Profiel') }} · Jobcraft{% endblock %}
+{% block title %}{{ {'cv': 'Mijn cv', 'zoek': 'Wat ik zoek', 'positie': 'Hoe je overkomt', 'notities': 'Notities', 'versies':'Versies'}.get(tab, 'Profiel') }} · Jobcraft{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/cv.css?v={{ asset_version }}">{% endblock %}
 
 
@@ -16,11 +16,11 @@
 </div>
 
 <nav class="studio-tabs profile-tabs" aria-label="Je profiel" data-profile-tabs>
-  <a href="?tab=cv"{% if tab == 'cv' %} aria-current="page"{% endif %}>Mijn cv{% if coach.open %} <span class="badge">{{ coach.open }}</span>{% endif %}</a>
-  <a href="?tab=zoek"{% if tab == 'zoek' %} aria-current="page"{% endif %}>Wat ik zoek</a>
-  <a href="?tab=positie"{% if tab == 'positie' %} aria-current="page"{% endif %}>Hoe je overkomt</a>
-  <a href="?tab=notities"{% if tab == 'notities' %} aria-current="page"{% endif %}>Notities{% if draft %} <span class="badge">1</span>{% endif %}</a>
-  <a href="?tab=versies"{% if tab == 'versies' %} aria-current="page"{% endif %}>Versies</a>
+  <a href="/profile?tab=cv"{% if tab == 'cv' %} aria-current="page"{% endif %}>Mijn cv{% if coach.open %} <span class="badge">{{ coach.open }}</span>{% endif %}</a>
+  <a href="/profile?tab=zoek"{% if tab == 'zoek' %} aria-current="page"{% endif %}>Wat ik zoek</a>
+  <a href="/profile?tab=positie"{% if tab == 'positie' %} aria-current="page"{% endif %}>Hoe je overkomt</a>
+  <a href="/profile?tab=notities"{% if tab == 'notities' %} aria-current="page"{% endif %}>Notities{% if draft %} <span class="badge">1</span>{% endif %}</a>
+  <a href="/profile?tab=versies"{% if tab == 'versies' %} aria-current="page"{% endif %}>Versies</a>
 </nav>
 
 {% if saved and saved not in ('zoek', 'home', 'woorden') %}
@@ -39,13 +39,15 @@
 {% if error == "seed" %}
   <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Het bronmateriaal voor een eerste profiel ontbreekt. Begin met de <a href="/start">snelle start</a>.</span></div>
 {% elif error == "stale" %}
-  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Het voorstel of je gegevens zijn gewijzigd. Er is niets opgeslagen.{% if draft %} <a href="/profile?tab=notities#bijwerken">Bekijk het huidige voorstel</a>{% endif %}</span></div>
+{% elif error == "notes-full" %}
+  <div class="banner warn" role="alert">{{ ui.icon('triangle-alert') }}<span>Je notities zouden langer worden dan 50.000 tekens. Er is niets verplaatst. Maak je notities eerst korter.</span></div>
 {% elif error == "draft" %}
-  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
+  <div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Er is al een voorstel. <a href="/profile?tab=notities#bijwerken">Bekijk het voorstel</a></span></div>
 {% endif %}
 {% if pref_error %}<div class="banner warn">{{ ui.icon('triangle-alert') }}<span>Voorkeuren niet opgeslagen: {{ pref_error }}</span></div>{% endif %}
 {% if draft and not saved and not error and not draft.stale %}
-  <div class="banner ok">{{ ui.icon('sparkles') }}<span>Er ligt een voorstel klaar om je profiel bij te werken. <a href="?tab=notities#bijwerken">Bekijk wat er verandert</a></span></div>
+  <div class="banner ok">{{ ui.icon('sparkles') }}<span>Er ligt een voorstel klaar om je profiel bij te werken. <a href="/profile?tab=notities#bijwerken">Bekijk wat er verandert</a></span></div>
 {% endif %}
 {% if bootstrap_status == "running" %}
   <div class="banner" data-auto-refresh="5000">{{ ui.icon('clock') }}<span>Je profielvoorstel wordt gemaakt. Dit duurt 20 tot 90 seconden.</span></div>

@@ -32,6 +32,7 @@ so that the stamp, the next thing to do, and the text you came to read stand out
 | `app/static/app.css` | tokens, base, shell, controls, tabs, chips, sheets, feedback, stamp, and every page except the two below | `base.html`, `login.html`, `invite.html` |
 | `app/static/cv.css` | Profiel: Mijn cv, Wat ik zoek, Notities | `profile.html` through `{% block styles %}` |
 | `app/static/studio.css` | the application studio: plan and desk | `studio.html` through `{% block styles %}` |
+| `app/static/admin.css` | the administrator pages: overview and AI | `admin.html`, `admin_ai.html`, `admin_ai_call.html` through `{% block styles %}` |
 
 There is no build step. Rules are grouped under section banners in the order of the
 list at the top of `app.css`; a page rule goes in its page's section.
@@ -94,7 +95,7 @@ a ring means no score yet. `job-drawer.js` updates `--p` when a score changes.
   there is more than Account left.
 - Vacatures: filters in a sticky column beside the list from 1181px; below that one
   search row and a Filters button (`.filters-fold`).
-- Breakpoints in use: 1180, 1040 (Profiel index), 980 (studio desk), 900, 640, 520.
+- Breakpoints in use: 1180, 1040 (Profiel index), 980 (studio desk), 900, 720 (studio), 640, 520.
 
 ## Behaviour that scripts rely on
 

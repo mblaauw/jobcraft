@@ -249,3 +249,211 @@ def test_a_full_wordpress_page_is_complete_when_the_site_says_that_was_all(total
     board = _answers(lambda url: (json.dumps(items), total))
     assert _status("wp-posts", {"path": "/wp-json/wp/v2/posts", "per_page": 2}, board, monkeypatch) == status
 
+
+
+def test_a_closed_vacancy_that_redirects_to_its_overview_is_not_stored_as_a_vacancy(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/index", "html_fallback": True}
+    store.sync_sources([source])
+
+    def handler(request):
+        path = request.url.path
+        if path == "/index":
+            return httpx.Response(200, text="<loc>https://example.test/vacatures/gesloten</loc><loc>https://example.test/vacatures/open</loc>")
+        if path == "/vacatures/gesloten":
+            return httpx.Response(302, headers={"location": "https://example.test/vacatures"})
+        heading = "Alle vacatures" if path == "/vacatures" else "Planner"
+        # The list page shows another job's data: that must not be stored under the closed address.
+        other = '<script type="application/ld+json">{"@type": "JobPosting", "title": "Andere baan", "description": "x"}</script>'
+        return httpx.Response(200, text=f"<html><h1>{heading}</h1><p>Tekst over het werk.</p>{other if path == '/vacatures' else ''}</html>")
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        _scan(client, source)
+    assert [row["title"] for row in store.list_jobs()] == ["Planner"]
+
+
+def test_an_overview_is_a_list_above_the_vacancy_not_a_shorter_address_or_another_site():
+    from app.adapters.common import overview_instead
+
+    def landed(asked, got):
+        return overview_instead(httpx.Response(200, request=httpx.Request("GET", got)), asked)
+
+    assert landed("https://example.test/vacatures/gesloten", "https://www.example.test/vacatures")  # www added on the way
+    assert landed("https://example.test/vacatures/gesloten", "https://example.test/")
+    assert not landed("https://example.test/vacature/123/planner", "https://example.test/vacature/123")  # the same vacancy
+    assert not landed("https://example.test/vacatures/open", "https://example.test/vacatures/open")
+    assert not landed("https://example.test/vacatures/a", "https://elders.test/vacatures")
+    # A list shows other jobs; one posting that names this very address is the vacancy under a shorter address.
+    from app.adapters.common import same_posting
+
+    page = httpx.Response(200, request=httpx.Request("GET", "https://example.test/vacature/planner"))
+    asked = "https://example.test/vacature/planner/amsterdam"
+    assert same_posting([{"@id": asked}], page, asked) and same_posting([{"url": asked + "/"}], page, asked)
+    # A list page may feature one job under its own address: the address landed on proves nothing.
+    assert not same_posting([{"url": "https://example.test/vacature/planner/"}], page, asked)
+    assert not same_posting([{"url": "https://example.test/vacature/kok"}], page, asked)
+    assert not same_posting([{"url": asked}, {"url": "https://example.test/vacature/kok"}], page, asked) and not same_posting([], page, asked)
+
+
+def test_structured_data_with_a_raw_line_break_is_read_where_the_page_was_dropped(monkeypatch):
+    monkeypatch.setattr(jsonld.time, "sleep", lambda _: None)
+    page = ('<html><h1>Paginatitel</h1><script type="application/ld+json">{"@type": "JobPosting", "title": "Planner", '
+            '"description": "Regel een\nregel twee over het werk in het team."}</script></html>')
+    # Read strictly it gives nothing, as before: where a fallback text was stored, that vacancy keeps its text.
+    assert jsonld.jsonld_jobs(page) == [] and [item["title"] for item in jsonld.jsonld_jobs(page, lenient=True)] == ["Planner"]
+    titles = {}
+    for name, extra in (("zonder", {}), ("met", {"html_fallback": True})):
+        source = {"id": name, "kind": "sitemap-jsonld", "sitemap_url": f"https://example.test/{name}/index", **extra}
+        store.sync_sources([source])
+
+        def handler(request, name=name):
+            if request.url.path.endswith("/index"):
+                return httpx.Response(200, text=f"<loc>https://example.test/{name}/vacature</loc>")
+            return httpx.Response(200, text=page)
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            _scan(client, source)
+        titles[name] = [row["title"] for row in store.list_jobs() if row["source_id"] == name]
+    assert titles == {"zonder": ["Planner"], "met": ["Paginatitel"]}
+    # A vacancy that is known keeps being read this way: otherwise it would stop being seen while still online.
+    import time
+
+    seen = next(row["last_seen"] for row in store.list_jobs() if row["source_id"] == "zonder")
+    with store.connect() as con:  # as if the page was last read long ago
+        con.execute("DELETE FROM meta WHERE key LIKE 'detail_fetched:%'")
+    time.sleep(0.01)
+    source = {"id": "zonder", "kind": "sitemap-jsonld", "sitemap_url": "https://example.test/zonder/index"}
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, text="<loc>https://example.test/zonder/vacature</loc>" if request.url.path.endswith("/index") else page))) as client:
+        _scan(client, source)
+    assert next(row["last_seen"] for row in store.list_jobs() if row["source_id"] == "zonder") > seen
+
+
+def test_one_malformed_link_skips_that_page_only():
+    from app.adapters import common
+
+    class Client:
+        def get(self, url, **kwargs):
+            raise httpx.InvalidURL("Invalid non-printable ASCII character in URL")
+
+    entry = {}
+    assert common.safe_detail_get(Client(), "https://example.test/a\x00b", entry) is None
+    assert entry == {"details_skipped": 1}
+
+
+def test_a_listing_link_is_requested_as_html_writes_it(monkeypatch):
+    from app.adapters import html_listing
+
+    monkeypatch.setattr(html_listing.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "html-listing", "base_url": "https://example.test", "path": "/lijst",
+              "link_pattern": r"/vacature\?"}
+    store.sync_sources([source])
+    asked = []
+
+    def handler(request):
+        if request.url.path == "/lijst":
+            return httpx.Response(200, text='<a href="/vacature?id=1&amp;taal=nl">Planner</a>')
+        asked.append(str(request.url))
+        return httpx.Response(200, text="<html><h1>Planner</h1><p>Tekst.</p></html>")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        html_listing.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+    assert asked == ["https://example.test/vacature?id=1&taal=nl"]
+
+
+def test_a_detail_service_that_is_down_is_not_asked_for_every_item(monkeypatch):
+    from app.adapters import defensie
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    asked, answer = [], [None]  # None: the service failed; an empty list: this vacancy simply has no details
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: asked.append(path) or answer[0])
+    items = "".join(
+        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
+        for n in range(9)
+    )
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed", "per_page": 20}
+    store.sync_sources([source])
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=f"<source><items>{items}</items></source>"))) as client:
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+        assert len(asked) == defensie.DETAIL_FAILURE_LIMIT and len(store.list_jobs()) == 9  # the feed itself is still read
+        # Vacancies without details are no outage: they must not keep the ones after them from being read.
+        asked.clear()
+        answer[0] = []
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+        assert len(asked) == 9
+
+
+def test_failing_parts_of_a_detail_page_count_as_the_detail_service_being_down():
+    from app.adapters import defensie
+
+    def handler(request):
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert defensie._defensie_component_payloads(client, "/vacatures/f1") is None
+
+    def missing(request):  # a vacancy that simply has no such parts is no outage
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}]}})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(missing)) as client:
+        assert defensie._defensie_component_payloads(client, "/vacatures/f1") == []
+
+
+def test_a_stored_vacancy_keeps_its_full_text_while_the_detail_service_is_down(monkeypatch):
+    from app.adapters import defensie
+    from app.adapters.common import make_job
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    monkeypatch.setattr(defensie, "_defensie_component_payloads", lambda client, path: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed", "per_page": 20}
+    store.sync_sources([source])
+    full = "De volledige tekst van de pagina, zoals die eerder is gelezen en beoordeeld."
+    store.upsert_job(make_job(source_id="test", url="https://example.test/vacatures/f1", title="Functie 1", description=full))
+    feed = ("<source><items>" + "".join(
+        f"<item><unique_id>{n}</unique_id><title>Functie {n}</title><url>https://example.test/vacatures/f{n}</url></item>"
+        for n in (1, 2)) + "</items></source>")
+    offered, real = {}, store.upsert_job
+    monkeypatch.setattr(store, "upsert_job", lambda job: offered.update({job["title"]: job["description"]}) or real(job))
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=feed))) as client:
+        defensie.scan(client, source, {"items": 0, "new": 0, "updated": 0}, {"new": 0, "updated": 0})
+    # The feed's own short text is not offered for a vacancy that is stored; a new one comes in with what there is.
+    assert offered["Functie 1"] == "" and offered["Functie 2"]
+    assert {row["title"]: row["description"] for row in store.list_jobs()}["Functie 1"] == full
+
+
+@pytest.mark.parametrize("outage", ["http", "route", "part"])
+def test_partial_detail_outage_preserves_assessed_content(monkeypatch, outage):
+    from app.adapters import defensie
+    from app.adapters.common import make_job
+
+    monkeypatch.setattr(defensie.time, "sleep", lambda _: None)
+    source = {"id": "test", "kind": "defensie-cms", "feed_url": "https://example.test/feed"}
+    store.sync_sources([source])
+    url = "https://example.test/vacatures/f1"
+    job = make_job("test", url, "Planner", description="Volledige omschrijving " * 5)
+    job_id, _ = store.upsert_job(job)
+
+    def serve(request):
+        if request.url.path.endswith("/routing/route") and outage == "route":
+            return httpx.Response(200, text="<html>Onderhoud</html>")
+        if request.url.path == "/feed":
+            return httpx.Response(200, text=f"<source><item><title>Planner</title><url>{url}</url></item></source>")
+        if request.url.path.endswith("/routing/route"):
+            return httpx.Response(200, json={"data": {"components": [{"id": "a"}, {"id": "b"}]}})
+        if request.url.params["component_id"] == "a":
+            return httpx.Response(200, json={"data": {"menu": "home"}})
+        if outage == "part":
+            return httpx.Response(200, text="<html>Onderhoud</html>")
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        entry = {"items": 0, "new": 0, "updated": 0}
+        defensie.scan(client, source, entry, {"new": 0, "updated": 0})
+    assert entry["items"] == 1
+    row = store.get_job(job_id)
+    assert row["description"] == job["description"]
+    assert row["content_hash"] == job["content_hash"]

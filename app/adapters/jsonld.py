@@ -18,8 +18,10 @@ from .common import (
     best_description,
     finish_scan,
     make_job,
+    overview_instead,
     page_text,
     safe_detail_get,
+    same_posting,
     strip_html,
 )
 
@@ -32,20 +34,23 @@ def _decode_fields(node: dict) -> dict:
     return node
 
 
-def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False) -> list[dict]:
-    """All schema.org JobPosting objects on a page (handles @graph and arrays)."""
+def jsonld_jobs(raw_html: str, url: str = "", *, legacy: bool = False, lenient: bool = False) -> list[dict]:
+    """All schema.org JobPosting objects on a page (handles @graph and arrays).
+
+    lenient: also accept a raw line break inside a text. Only for a page that would otherwise
+    give nothing: where a fallback text was stored, another reading would change that vacancy."""
     found: list[dict] = []
     for block in re.findall(
         r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw_html, re.S | re.I
     ):
         try:
-            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields)
+            node = json.loads(unescape(block)) if legacy else json.loads(block, object_hook=_decode_fields, strict=not lenient)
         except ValueError:
             if legacy:
                 continue
             # Some sites entity-encode even JSON field delimiters.
             try:
-                node = json.loads(unescape(block))
+                node = json.loads(unescape(block), strict=not lenient)
             except ValueError:
                 continue
         stack = [node]
@@ -218,6 +223,12 @@ def _scan_sitemap_jsonld(client, source, entry, summary, limit_per_source=None) 
             continue
         legacy = legacy_extraction(url)
         items = jsonld_jobs(page.text, url, legacy=legacy)
+        if overview_instead(page, url) and not same_posting(items, page, url):
+            continue  # a closed vacancy sent on to the list: that page may show another job's data
+        if not items and not legacy and not source.get("html_fallback"):
+            # Such a page gave nothing until now, so no stored vacancy is read differently; one that came in
+            # this way must keep being read this way, or it would stop being seen while still online.
+            items = jsonld_jobs(page.text, url, lenient=True)
         posting: dict | None
         if items:
             data = items[0]

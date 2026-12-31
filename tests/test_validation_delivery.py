@@ -45,7 +45,11 @@ def test_failed_digest_is_requeued_until_exactly_one_success(client, monkeypatch
     assert tasks.latest("digest", owner=tenancy.user_id())["status"] == "error"
     assert not store.meta_get("digest_last_date")
     assert not store.meta_get("digest_last_sent")
-    assert scheduler.run_digest_due()
+    assert not scheduler.run_digest_due()  # not again every minute: a pause first
+    later = digest.now_local() + scheduler.DIGEST_RETRY + scheduler.timedelta(minutes=1)
+    if later.date() != digest.now_local().date():
+        pytest.skip("the retry falls on the next day")
+    assert scheduler.run_digest_due(later)
     assert tasks.run_one(resolve_owner=runtime._resolve_task_owner)
     assert tasks.latest("digest", owner=tenancy.user_id())["status"] == "done"
     assert store.meta_get("digest_last_sent") == store.get_job(job_id)["first_seen"]

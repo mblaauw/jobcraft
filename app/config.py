@@ -23,6 +23,8 @@ _DEFAULTS = {
     "EMBED_MODEL": "/opt/models/potion-multilingual-128M",
     "JOBCRAFT_VERSION": "0.1.0",
     "JOB_STALE_DAYS": "21",
+    "LLM_MAX_RETRIES": "2",
+    "LLM_TIMEOUT": "120",
     "MATCH_AFTER_SCAN": "1",
     "MATCH_AUTO_ROUNDS": "3",
     "MATCH_BATCH": "12",
@@ -46,6 +48,15 @@ def env(name: str, fallback: str | float | None = None):
     return os.environ.get(name, _DEFAULTS.get(name, fallback))
 
 
+def number(name: str, kind=int):
+    """A number setting. Left empty it is the default; anything else odd names the setting."""
+    raw = str(env(name) or "").strip() or _DEFAULTS[name]
+    try:
+        return kind(raw)
+    except ValueError:
+        raise ValueError(f"Setting {name} must be a number, not {raw!r}.") from None
+
+
 def _env_path(name: str, default: Path) -> Path:
     value = os.environ.get(name)
     return Path(value).expanduser().resolve() if value else default.resolve()
@@ -66,8 +77,8 @@ STATIC_DIR = BASE_DIR / "app" / "static"
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-v4.1-flash")
-LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "120"))
-LLM_MAX_RETRIES = int(os.environ.get("LLM_MAX_RETRIES", "2"))
+LLM_TIMEOUT = number("LLM_TIMEOUT", float)
+LLM_MAX_RETRIES = number("LLM_MAX_RETRIES")
 LLM_STRUCTURED = os.environ.get("LLM_STRUCTURED", "json_schema")
 
 APP_USER = os.environ.get("APP_USER", "owner")

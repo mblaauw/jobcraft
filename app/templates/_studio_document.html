@@ -61,6 +61,9 @@
   </div>
 
   <aside class="desk-rail" aria-label="Acties voor dit document">
+    {% if is_cv and (meta.pages or 0) > 2 %}
+    <p class="banner warn" role="status">{{ ui.icon('triangle-alert') }}<span>Je cv telt {{ meta.pages }} pagina’s. Kort het bij Tekst aanpassen in tot hooguit twee.</span></p>
+    {% endif %}
     {% if not is_cv and (meta.pages or 0) > 1 %}
     <p class="banner warn" role="status">{{ ui.icon('triangle-alert') }}<span>Je brief telt {{ meta.pages }} pagina’s. Kort hem bij Tekst aanpassen in tot één pagina.</span></p>
     {% endif %}

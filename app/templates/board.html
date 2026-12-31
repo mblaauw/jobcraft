@@ -41,7 +41,7 @@
     {{ ui.stamp(job) }}
     <div class="app-what">
       {% if request.query_params.get('opgeslagen') == job['id'] | string %}<p class="small ok-text" role="status" tabindex="-1" autofocus>Wijzigingen opgeslagen.</p>{% endif %}
-      <h3><a href="/jobs/{{ job['id'] }}">{{ job['title'] or 'Zonder titel' }}</a></h3>
+      <h3><a href="/jobs/{{ job['id'] }}?return_to=/sollicitaties">{{ job['title'] or 'Zonder titel' }}</a></h3>
       <p class="small muted">{{ job['company'] or 'Onbekende organisatie' }}{% if card.days_here is not none and card.days_here > 0 %}, {{ card.days_here }} {{ 'dag' if card.days_here == 1 else 'dagen' }} in deze fase{% endif %}</p>
       <ul class="app-marks">
         <li class="{{ 'is-ok' if card.documents.cv else '' }}">{{ ui.icon('check' if card.documents.cv else 'circle') }}CV<span class="visually-hidden">{{ 'klaar' if card.documents.cv else 'ontbreekt' }}</span></li>

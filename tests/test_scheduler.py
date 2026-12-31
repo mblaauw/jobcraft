@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -88,3 +89,26 @@ def test_shutdown_waits_for_the_scheduler_before_releasing_its_thread(monkeypatc
     assert scheduler._THREAD is None
     scheduler.stop()  # repeated cleanup must not join the previous thread again
     assert joined == [None]
+
+
+def test_unreadable_scan_times_are_reported_at_start(monkeypatch, caplog):
+    monkeypatch.setattr(scheduler, "schedule_enabled", lambda: True)
+    monkeypatch.setattr(scheduler, "schedule_times", lambda: "7.30")
+    monkeypatch.setattr(scheduler, "_THREAD", None)
+    monkeypatch.setattr(scheduler.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
+    with caplog.at_level("WARNING"):
+        scheduler.start()
+    assert "no valid time" in caplog.text
+
+
+def test_a_stored_time_that_cannot_be_read_never_stops_the_scans(monkeypatch):
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(scheduler, "schedule_enabled", lambda: True)
+    monkeypatch.setattr(scheduler, "schedule_times", lambda: "06:00")
+    store.meta_set("scheduler_last_fire", "2026-10-19T22:00:00+00:00")
+    store.meta_set("scheduler_not_before", "kapot")
+    assert scheduler.run_due(datetime(2026, 10, 20, 5, 0, tzinfo=UTC)) is not None  # 07:00 in Amsterdam: 06:00 is due
+    store.meta_set("scheduler_last_fire", "kapot")
+    assert scheduler.run_due(datetime(2026, 10, 21, 5, 0, tzinfo=UTC)) is None  # starts counting again from now
+    assert scheduler._moment(store.meta_get("scheduler_last_fire")) is not None

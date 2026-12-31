@@ -218,6 +218,12 @@ def _unless_period_or_pay(match: re.Match) -> str:
     return found if match.group("pay") or _YEAR_RANGE.search(found) else ""
 
 
+def has_contact(text: str) -> bool:
+    """Whether strip_contact would take something out: the profile warning and its button must agree."""
+    return bool(_EMAIL.search(text) or _LINKEDIN.search(text)
+                or any(not _unless_period_or_pay(match) for match in _PAY_OR_PHONE.finditer(text)))
+
+
 def strip_contact(text: str) -> str:
     """The same text without e-mail, phone numbers and LinkedIn, and without labels left empty."""
     text = _EMAIL.sub("", text)

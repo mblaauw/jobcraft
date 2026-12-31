@@ -61,3 +61,13 @@ def test_identity_stops_at_alternate_profile_heading():
     document.add_paragraph("Not identity")
     identity = docs._extract_identity(document)
     assert identity["name"] == ["Test Person"]
+
+
+def test_a_reply_with_a_remark_after_the_json_is_still_read():
+    from app.util import parse_json_object
+
+    assert parse_json_object('```json\n{"a": {"b": 1}}\n```\nLet op: {dit} is een toelichting.') == {"a": {"b": 1}}
+    with pytest.raises(ValueError):
+        parse_json_object("geen json")
+    with pytest.raises(ValueError):
+        parse_json_object('{"a": ')

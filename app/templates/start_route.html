@@ -16,7 +16,7 @@
   </section>
   <section class="panel">
     <h2>Ik heb zelf een vacature</h2>
-    <p class="muted">Plak de link of tekst en laat meteen een cv en brief maken. Geen vragen vooraf.</p>
+    <p class="muted">{% if ai_available() %}Plak de link of tekst en laat meteen een cv en brief maken. Geen vragen vooraf.{% else %}Plak de link of tekst en bewaar de vacature bij je sollicitaties. Een cv en brief laten maken kan nu niet: de AI is niet beschikbaar.{% endif %}</p>
     <form method="post" action="/start/zelf" data-pending-form>{% include '_csrf.html' %}<div class="btn-row"><button class="button" type="submit">Vacature toevoegen</button></div></form>
   </section>
 </div>

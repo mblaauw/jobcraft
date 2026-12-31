@@ -290,12 +290,14 @@ def test_answers_for_matching_stay_out_of_documents(client):
 
 
 def test_prompts_do_not_contain_the_account_name(client, monkeypatch):
-    from app import docs, matching
+    from app import document_pipeline, matching
 
     monkeypatch.setattr(tenancy, "display_name", lambda: "Unieke Naam")
-    job = {"title": "T", "company": "C", "description": "D", "location": "", "lat": None, "lon": None}
-    assert "Unieke Naam" not in docs.cv_prompt(job, "profiel")
-    assert "Unieke Naam" not in docs.letter_prompt(job, "profiel")
+    profile.write_profile("# Profiel Unieke Naam\n\n## Over mij\nUnieke Naam is beleidsadviseur.\n", note="test")
+    job = {"id": 1, "title": "T", "company": "C", "description": "D", "location": "", "lat": None, "lon": None}
+    assert "beleidsadviseur" in document_pipeline._write_prompt("resume", job, {})
+    assert "Unieke Naam" not in document_pipeline._write_prompt("resume", job, {})
+    assert "Unieke Naam" not in document_pipeline._write_prompt("motivatie", job, {})
     source = (config.BASE_DIR / "app" / "matching.py").read_text()
     assert matching and "display_name" not in source
     assert "display_name" not in (config.BASE_DIR / "app" / "llm.py").read_text()

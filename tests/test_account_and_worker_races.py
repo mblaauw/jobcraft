@@ -283,7 +283,7 @@ def test_account_erasure_scrubs_sqlite_and_wal(member):
                    if path.is_file())
 
 
-def test_checkpoint_survives_workspace_cleanup_error(member, monkeypatch):
+def test_checkpoint_survives_workspace_cleanup_error(member, monkeypatch, caplog):
     _, owner, _ = member
     marker = b"synthetic-erasure-on-ioerror"
     with tenancy.scope({"id": owner}), store.connect() as observer:
@@ -291,8 +291,15 @@ def test_checkpoint_survives_workspace_cleanup_error(member, monkeypatch):
         store.set_profile(marker.decode())
         observer.execute("PRAGMA wal_checkpoint(PASSIVE)")
         assert marker in config.DB_PATH.read_bytes()
-        monkeypatch.setattr(account_data.shutil, "rmtree", lambda path: (_ for _ in ()).throw(OSError("fixture")))
-        with pytest.raises(OSError, match="fixture"):
-            account_data.delete_account()
+        tries = []
+
+        def stuck(path, ignore_errors=False):
+            tries.append(ignore_errors)
+            if not ignore_errors:
+                raise OSError("fixture")
+
+        monkeypatch.setattr(account_data.shutil, "rmtree", stuck)
+        account_data.delete_account()  # the account is gone either way: no error page for the person
+        assert tries == [False, True] and f"users/{owner}" in caplog.text  # tried again, then told the operator
         assert marker not in config.DB_PATH.read_bytes()
         assert marker not in config.DB_PATH.with_name("app.db-wal").read_bytes()

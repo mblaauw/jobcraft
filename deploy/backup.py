@@ -242,7 +242,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         made = backup(args.data, args.dest, args.label, args.keep)
     except Exception as error:  # cron mails/logs this line; a half backup is never left behind
-        print(f"{datetime.now(UTC).isoformat()} backup mislukt: {type(error).__name__}", file=sys.stderr)
+        # Name the file or the reason: "OSError" alone leaves the operator guessing which disk or folder.
+        print(f"{datetime.now(UTC).isoformat()} backup mislukt: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     print(f"{datetime.now(UTC).isoformat()} backup ok: {made.name} ({made.stat().st_size // 1024} KB)")
     return 0

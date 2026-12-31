@@ -1,5 +1,7 @@
 # Jobcraft implementation plan
 
+**Delivery history.** Everything below is finished work, kept for its measurements and decisions. Notes such as "resume" or "continue" describe the state at that time; open work is tracked in the GitHub issues.
+
 ## December 28 follow-up · #167
 
 Starting at `6ea3325` on `fix/december-28-followup`. #162 remains deferred.
@@ -862,9 +864,8 @@ Final follow-up bytes:
 
 No dependencies added; no real-data migration, destructive cleanup, provider
 smoke call, remote environment change, push, PR creation, merge or deploy was
-performed. Primary workspace is the clean temporary worktree
-`/private/var/folders/9r/1qfn68ds57jd6hcmhn32j47c0000gn/T/opencode/jobcraft-cv-bullets`;
-the original `/Users/mich/dev/jobcraft` stays on unchanged `main`.
+performed. The work was done in a clean temporary worktree outside the repository;
+the original checkout stayed on unchanged `main`.
 
 Resume: review the final scheduler follow-up, run Docker when the owner makes its
 daemon available, then obtain advisor input on durable rerank coalescing before

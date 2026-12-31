@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
+import unicodedata
 from collections.abc import Mapping
 from typing import Literal
 
@@ -27,6 +29,15 @@ SECTIONS = ("Over mij", "Werkervaring", "Opleiding", "Vaardigheden", "Talen", "A
 LISTS: dict[Literal["skills", "languages", "extras", "interests"], str] = {
     "skills": "Vaardigheden", "languages": "Talen", "extras": "Aanvullend", "interests": "Interesses",
 }
+_KEYS = {"Over mij": "summary", "Werkervaring": "roles", "Opleiding": "education", **{label: key for key, label in LISTS.items()}}
+# Every line end splitlines() knows becomes a plain one, as the profile stores it. Never a space:
+# a label such as "Adres:" must stay at the start of its line, or the privacy rules no longer see it.
+_ODD_BREAKS = re.compile("\r\n?|[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+_BULLET = re.compile(r"^\s*(?:•\s*|[-*](?:\s+|$))")  # one list marker; "-5 graden" and "**vet**" are text, not markers
+
+
+def _plain(text: str) -> str:
+    return _ODD_BREAKS.sub("\n", unicodedata.normalize("NFC", text))
 SOURCES = {"cv": "Uit je cv", "eigen": "Door jou", "antwoord": "Jouw antwoord", "coach": "Herschreven"}
 
 
@@ -119,19 +130,33 @@ def profile_digest() -> str:
     return digest(_profile_sections())
 
 
-def _plain_roles(text: str) -> list[ProfileRole]:
-    """Free text from a replacement or restore. Never infer employers or dates."""
+def _plain_roles(text: str, stored: list[ProfileRole] | None = None) -> list[ProfileRole]:
+    """Free text from a replacement or restore. Never infer employers or dates.
+
+    A job whose heading is unchanged keeps its stored parts: a line the privacy rules
+    hide further down changes the visible text without the person editing anything."""
+    known: dict[str, list[ProfileRole]] = {}
+    for item in stored or ():  # compared as the profile stores text; two jobs can share a heading
+        known.setdefault(_plain(f"### {role_line(item)}"), []).append(item)
+    first = re.search(r"^### ", text, re.M)
+    loose, headed = (text[:first.start()], text[first.start():]) if first else (text, "")
+    if "\n\n" in loose.strip():
+        blocks = loose.split("\n\n")
+    else:  # shortcut: a CV pasted without blank lines; only a line that starts with a year opens a job
+        blocks = re.split(r"\n(?=(?:19|20)\d{2}\b)", loose)
+    blocks += re.split(r"\n+(?=### )", headed) if headed else []
     roles: list[ProfileRole] = []
-    for block in text.split("\n\n"):
+    for block in blocks:
         items = [line.strip() for line in block.splitlines() if line.strip()]
         if not items:
             continue
         uid = hashlib.sha256(f"{len(roles)}:{block}".encode()).hexdigest()[:10]
-        points: list[CvPoint] = [
-            {"id": f"p{uid}{i}", "text": line.lstrip("-• "), "source": "eigen"}
-            for i, line in enumerate(items[1:])
-        ]
-        roles.append({"id": "r" + uid, "title": items[0].removeprefix("### "),
+        role = known[items[0]].pop(0) if known.get(items[0]) else None
+        kept = {_plain(point["text"]): point for point in role["points"]} if role else {}
+        points: list[CvPoint] = [kept.get(line) or {"id": f"p{uid}{i}", "text": line, "source": "eigen"}
+                  for i, line in enumerate(_BULLET.sub("", item) for item in items[1:])]
+        roles.append({**role, "points": points} if role else
+                     {"id": "r" + uid, "title": items[0].removeprefix("### "),
                       "organisation": "", "place": "", "period": "", "points": points})
     return roles
 
@@ -150,25 +175,30 @@ class StaleEdit(ValueError):
 
 def load() -> Snapshot | None:
     """Markdown wins when another editor or restore changed a CV section."""
-    data = _stored()
-    if data is None:
+    stored = _stored()
+    if stored is None:
         return None
+    data = Snapshot(stored)
     current = _profile_sections()
-    for heading, prior in sections(data).items():
+    before = json.loads(store.meta_get(PREVIOUS_KEY) or "null")
+    was = sections(before) if before else {}
+    for heading, prior in data.original.items():
         text = current.get(heading, "")
         if text == prior:
             continue
-        if heading == "Werkervaring":
-            data["roles"] = _plain_roles(text)
+        if text == was.get(heading):
+            data[_KEYS[heading]] = before[_KEYS[heading]]  # an earlier version put back: its parts as they were
+        elif heading == "Werkervaring":
+            data["roles"] = _plain_roles(text, data.get("roles") or [])
         elif heading == "Over mij":
             data["summary"] = text
         elif heading == "Opleiding":
             data["education"] = [{"id": f"e{i}", "title": line, "school": "", "period": ""}
                                  for i, line in enumerate(lines(text))]
         else:
-            key = next(k for k, label in LISTS.items() if label == heading)
-            data[key] = lines(text)
-    return Snapshot(data)
+            data[_KEYS[heading]] = lines(text)
+    data.original = sections(data)
+    return data
 
 
 def digest(data: Mapping[str, object] | None) -> str:
@@ -195,7 +225,20 @@ def sections(data: CvData | Snapshot) -> dict[str, str]:
     texts = {"Over mij": data.get("summary") or "", "Werkervaring": work, "Opleiding": education}
     for key, heading in LISTS.items():
         texts[heading] = "\n".join(f"- {item}" for item in data.get(key) or [])
-    return {heading: texts[heading].strip() for heading in SECTIONS}
+    # The profile stores composed accents and plain line ends; compare and write the same, or every load differs.
+    return {heading: _plain(texts[heading]).strip() for heading in SECTIONS}
+
+
+def _last_id(data: Mapping) -> str:
+    return (data.get("roles") or [{}])[-1].get("id", "")
+
+
+def _tail_mid_job() -> bool:
+    """Hidden text that continues the last visible job would end up under another one."""
+    work = next((item for item in profile.split_sections(profile.read_profile())
+                 if item["heading"] == "Werkervaring" and not item.get("private")), None)
+    tail = profile.partition_body(work["text"])[1].strip() if work else ""
+    return bool(tail) and not tail.startswith("### ")
 
 
 @editing()
@@ -211,9 +254,18 @@ def save(data: CvData | Snapshot, note: str, *, replacing: bool = False) -> None
         updates = {key: value for key, value in updates.items() if value != before[key]}
         if any(current[key] not in (before[key], value) for key, value in updates.items()):
             raise StaleEdit
-        headings = {"summary": "Over mij", "roles": "Werkervaring", "education": "Opleiding"}
-        headings.update(LISTS.items())
-        saved = {**previous, **{key: saved[key] for key, heading in headings.items() if heading in updates}}
+        if "Werkervaring" in updates and _last_id(data) != _last_id(previous) and _tail_mid_job():
+            raise StaleEdit("Onder je werkervaring staat tekst die Jobcraft verborgen houdt. Hier een functie toevoegen, "
+                            "verplaatsen of verwijderen kan daardoor niet: pas eerst die tekst aan bij Notities.")
+        saved = {**previous, **{key: saved[key] for heading, key in _KEYS.items() if heading in updates}}
+        # Jobs below a hidden line are not on screen: their parts stay stored for when the line is reworded.
+        # A job whose heading is gone from the profile was deleted there and goes here too.
+        seen = {role["id"] for role in previous.get("roles") or []}
+        lines = {line.strip() for line in _plain(profile.read_profile()).splitlines()}
+        stored = _stored()
+        visible = data["roles"] if "Werkervaring" in updates else previous["roles"]
+        saved["roles"] = [*visible, *(r for r in (stored["roles"] if stored else [])
+                                     if r["id"] not in seen and _plain(f"### {role_line(r)}").strip() in lines)]
     saved["updated_at"] = now_iso()
     if previous and digest(previous) != digest(saved):
         store.meta_set(PREVIOUS_KEY, json.dumps(previous, ensure_ascii=False))
@@ -239,7 +291,7 @@ def points_from_lines(old: list[CvPoint], text: str) -> list[CvPoint]:
     known = {point["text"]: point for point in old}
     result = []
     for line in text.replace("\r\n", "\n").split("\n"):
-        line = line.strip().lstrip("-•* ").strip()
+        line = _BULLET.sub("", line).strip()
         if not line:
             continue
         kept = known.get(line)
@@ -248,7 +300,7 @@ def points_from_lines(old: list[CvPoint], text: str) -> list[CvPoint]:
 
 
 def lines(text: str) -> list[str]:
-    return [line.strip().lstrip("-•* ").strip() for line in text.replace("\r\n", "\n").split("\n") if line.strip()]
+    return [item for item in (_BULLET.sub("", line).strip() for line in text.replace("\r\n", "\n").split("\n")) if item]
 
 
 def without_contact(data: CvData | Snapshot) -> CvData:

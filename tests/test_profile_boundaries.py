@@ -306,3 +306,25 @@ def test_table_heading_and_split_postcode_keep_boundaries():
     for split in ["1234\nAB Amsterdam", "1234\r\nab Utrecht"]:
         assert "1234" not in cv_text.redact(split)
         assert cv_text.filtered_lines(split)
+
+
+@pytest.mark.parametrize("heading", ["Privé", "Uit het gesprek"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_consolidation_keeps_hidden_children_separate_from_omitted_public_cv(heading, nested):
+    from app import cv_model, profile_sections
+
+    current = "## Werkervaring\nAdviseur\n### Privé\nVerborgen notitie"
+    profile.write_profile(current, "test")
+    proposal = f"# {heading}\n## Werkervaring\nVerborgen onderdeel"
+    if nested:
+        proposal = f"## Werkervaring\n### {heading}\nVerborgen onderdeel"
+    kept = profile_sections.keeping(proposal, current, cv_model.SECTIONS)
+    assert "Verborgen notitie" not in kept
+    profile.save_draft(kept, profile.read_preferences())
+    _, draft = profile.pending_draft()
+    assert draft["profile_md"].count("Verborgen notitie") == 1
+    assert draft["profile_md"].count("Verborgen onderdeel") == 1
+    excerpt = profile.public_excerpt(draft["profile_md"], skip=(profile.ANSWERS_HEADING,))
+    assert "Adviseur" in excerpt and "Verborgen" not in excerpt
+    profile.accept_draft(draft["draft_key"])
+    assert cv_model._profile_sections()["Werkervaring"] == "Adviseur"

@@ -66,7 +66,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     query = request.query_params
     saved, error = query.get("saved", ""), query.get("error", "")
     tab = query.get("tab") or ("notities" if saved or error else "cv")
-    tab = "notities" if edits else OLD_TABS.get(tab, tab)
+    tab = "cv" if "cv_typed" in edits else "notities" if edits else OLD_TABS.get(tab, tab)
     if rejected_wishes:
         saved, error, tab = "", rejected_wishes["error"], "zoek"
     tab = tab if tab in TABS else "cv"
@@ -74,7 +74,7 @@ def _render_profile(request: Request, *, rejected_wishes: dict | None = None, **
     current = profile.read_profile()
     wishes: dict = {}
     if tab == "versies":
-        wishes["history"] = profile_versions.history()
+        wishes["history"] = profile_versions.history(500 if query.get("alles") else 15)
     if tab == "notities":
         wishes = {
             "notes": private_notes.load(),
@@ -279,14 +279,15 @@ def _save_profile_wishes(request: Request, form):
 
 
 
-STALE_EDIT = "Er is intussen iets gewijzigd. Kopieer je tekst en vergelijk die met de nieuwste versie voordat je opslaat."
+STALE_PROFILE = "Je profiel is intussen op een andere plek gewijzigd. Vergelijk je tekst met de nieuwste versie voordat je opslaat."
+STALE_NOTES = "Je notities zijn intussen op een andere plek opgeslagen. Vergelijk de twee versies voordat je opslaat."
 
 
 @router.post("/profile/save")
 @editing()
 def profile_save(request: Request, content: str = Form(...), original: str = Form(""), reviewed: str = Form("")):
     if original and (reviewed or original) != preference_forms.revision([profile.read_profile()]):
-        return _render_profile(request, profile_text=content, profile_error=STALE_EDIT, profile_conflict=original)
+        return _render_profile(request, profile_text=content, profile_error=STALE_PROFILE, profile_conflict=original)
     if len(content.strip()) < 50:
         return _render_profile(request, profile_error="Het profiel is leeg of te kort.", profile_text=content)
     profile.write_profile(content, note=profile_check.MANUAL_NOTE)
@@ -322,7 +323,7 @@ def profile_section(heading: str = Form(...), text: str = Form(""), terug: str =
 def profile_notes(request: Request, tekst: str = Form(""), original: str = Form(""), reviewed: str = Form("")):
     """Notities live outside the profile text, so nothing ever sends them to the AI."""
     if original and (reviewed or original) != preference_forms.revision(private_notes.load()):
-        return _render_profile(request, notes_text=tekst, notes_error=STALE_EDIT, notes_conflict=original)
+        return _render_profile(request, notes_text=tekst, notes_error=STALE_NOTES, notes_conflict=original)
     try:
         private_notes.save(tekst)
     except private_notes.TooLong as exc:
@@ -332,15 +333,15 @@ def profile_notes(request: Request, tekst: str = Form(""), original: str = Form(
 
 @router.post("/profile/aantekeningen-apart")
 @editing()
-def profile_notes_apart(request: Request):
+def profile_notes_apart():
     """Working notes move to Notities, where the AI never reads them as facts."""
     current = profile.read_profile()
     updated, moved = profile_check.notes_apart(current)
     if moved:
         try:
-            private_notes.append(moved)
-        except private_notes.TooLong as exc:
-            return _render_profile(request, notes_error=f"Er is niets verplaatst. {exc}")
+            private_notes.append(moved)  # first: a refusal must leave the profile as it was
+        except private_notes.TooLong:
+            return RedirectResponse(url="/profile?tab=notities&error=notes-full#notities", status_code=303)
         profile.write_profile(updated, note="aantekeningen naar Notities")
         _assess_soon()
     return RedirectResponse(url="/profile?tab=notities&saved=notes#notities", status_code=303)
@@ -360,7 +361,7 @@ def profile_contact_apart():
     if updated != current:
         profile.write_profile(updated, note="contactgegevens naar Jouw gegevens")
         _assess_soon()
-    return RedirectResponse(url="/profile?saved=contact#overzicht", status_code=303)
+    return RedirectResponse(url="/profile?tab=cv&saved=contact#overzicht", status_code=303)
 
 
 @router.post("/profile/onderdelen-terug")
@@ -377,7 +378,7 @@ def profile_parts_back():
 
 @router.post("/profile/restore/{version_id}")
 def profile_restore(version_id: int):
-    versions = store.list_profile_versions(200)
+    versions = store.list_profile_versions(500)  # as many as Versies can show
     row = next((item for item in versions if item["id"] == version_id), None)
     if row is None:
         raise HTTPException(status_code=404, detail="unknown version")

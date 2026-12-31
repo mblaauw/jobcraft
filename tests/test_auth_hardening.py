@@ -157,6 +157,11 @@ def test_job_seeking_administrator_lands_on_today_and_other_admin_keeps_existing
     today = returning.get(home, follow_redirects=False)
     assert today.status_code == 200 and "Vandaag" in today.text
     assert '/account/contact' in browser.get("/account").text
+    # A job-seeking administrator has separate personal and shared source controls.
+    assert browser.get("/", follow_redirects=False).status_code == 200
+    account = browser.get("/account").text
+    assert 'href="/sources">Beheer de vacaturesites voor iedereen' in account
+    assert 'href="/sources?scope=personal">Kies zelf' in account
 
 
 def test_authentication_and_activity_db_calls_leave_event_loop_but_keep_owner(env, monkeypatch):
@@ -235,3 +240,41 @@ assert.equal(field.value, 'private draft');
 """
     for mode in ("timer", "poll"):
         subprocess.run(["node", "-e", harness, str(script), mode], check=True, timeout=10)
+
+
+def test_a_password_reset_lifts_the_wait_after_wrong_guesses(env):
+    target = user_id(env, "test-user")
+    browser = env.other_client()
+    token = csrf_of(browser.get("/login").text)
+    for _ in range(auth._FAILURE_MAX):
+        token = csrf_of(browser.post("/login", data={"username": "test-user", "password": "fout", "_csrf": token}).text)
+    assert browser.post("/login", data={"username": "test-user", "password": "fout", "_csrf": token}).status_code == 429
+    link = f"/wachtwoord-herstellen/{resets.issue_reset(target)}"
+    form = csrf_of(browser.get(link).text)
+    done = browser.post(link, data={"_csrf": form, "new_password": "een-nieuw-wachtwoord", "confirm_password": "een-nieuw-wachtwoord"},
+                        follow_redirects=False)
+    assert done.headers["location"] == "/login?reset=1"
+    assert login(browser, "test-user", "een-nieuw-wachtwoord").status_code == 303
+
+
+def test_a_reset_lifts_the_wait_from_every_address_and_on_the_account_forms(env):
+    from app.auth import rate_limit
+
+    target = user_id(env, "test-user")
+    tag = rate_limit.failure_tag("test-user")
+    for key in (f"203.0.113.7|{tag}", f"198.51.100.9|{tag}", f"account|{target}", f"203.0.113.7|{rate_limit.failure_tag('owner')}"):
+        for _ in range(auth._FAILURE_MAX):
+            rate_limit._record_failure(key)
+    rate_limit.clear_account(target, "test-user")
+    waits = {key: rate_limit._rate_limit_wait(key) for key in list(rate_limit._failures)}
+    assert list(waits) == [f"203.0.113.7|{rate_limit.failure_tag('owner')}"]  # another account keeps its own wait
+
+
+def test_wrong_current_passwords_on_account_forms_are_slowed_down_per_account(env):
+    login(env.client, "test-user", env.password("test-user"))
+    token = csrf_of(env.client.get("/account").text)
+    form = {"_csrf": token, "current_password": "fout", "new_password": "een-nieuw-wachtwoord", "confirm_password": "een-nieuw-wachtwoord"}
+    assert [env.client.post("/account/password", data=form).status_code for _ in range(auth._FAILURE_MAX)] == [400] * auth._FAILURE_MAX
+    assert env.client.post("/account/password", data={**form, "current_password": env.password("test-user")}).status_code == 429
+    other = env.other_client()  # the same address, another account: not held up
+    assert login(other, "owner", "test-password").status_code == 303

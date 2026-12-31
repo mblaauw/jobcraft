@@ -13,6 +13,7 @@ from . import (
     career_position,  # noqa: F401  (registers its task)
     config,
     cv_ai,  # noqa: F401  (registers its tasks)
+    cv_model,
     digest,
     document_pipeline,
     feedback,
@@ -23,6 +24,7 @@ from . import (
     notifications,
     paid_work,  # noqa: F401  (registers its tasks)
     profile,
+    profile_sections,
     ranking,
     runtime,
     sources,
@@ -33,7 +35,7 @@ from . import (
 )
 from .ai_budget import budget_reached as _budget_reached
 from .ai_budget import record_result
-from .config import env
+from .config import env, number
 from .llm_client import LLMAuthError, LLMRateLimited
 from .runtime import get_manager
 
@@ -113,9 +115,11 @@ def _run_match() -> tasks.Failed | None:
     try:
         summary: dict = {}
         status = "done"
-        for _ in range(max(1, int(env("MATCH_AUTO_ROUNDS")))):
+        for _ in range(max(1, number("MATCH_AUTO_ROUNDS"))):
             if _budget_reached() and not matching.can_afford_system_one():
                 status = "budget"
+                if not summary:
+                    ranking.rerank_all()  # free, and the page says the order was updated: new wishes and votes still count
                 break
             current = matching.match_jobs(runtime.manager)
             for key in ("matched", "failed", "signals", "escalated", "sampled", "cost_usd"):
@@ -125,6 +129,8 @@ def _run_match() -> tasks.Failed | None:
             summary["routes"] = current.get("routes") or summary.get("routes") or {}
             if current.get("budget_reached"):
                 status = "budget"
+                break
+            if current.get("refused"):
                 break
             if current.get("incomplete_fit") or not (current.get("matched") or current.get("signals")):
                 break
@@ -305,6 +311,8 @@ def _run_bootstrap() -> tasks.Failed | None:
         record_result(usage, "consolidation", "writer")
         # Provider diagnostics follow ai_log's opt-in and retention policy.
         data = profile.parse_consolidation(text)
+        if cv_model.load() is not None:  # Mijn cv owns these parts; a proposal that forgets one must not empty it
+            data["profile_md"] = profile_sections.keeping(data["profile_md"], profile.read_profile(), cv_model.SECTIONS)
         with editing():
             if not profile.pending_draft():
                 profile.save_draft(

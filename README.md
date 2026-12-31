@@ -121,11 +121,11 @@ Adapters are discovered from `app/adapters/`: add one module declaring `KINDS` a
 `scan(client, source, entry, summary, limit_per_source=None)` plus configuration.
 `JobItem` and transport/adapter protocols live in `adapters/interfaces.py`.
 Public scans use cookie-free HTTP with robots checks, host pacing, bounded retries
-and conditional caching. Robots 404 permits fetching; denied, redirected or
-unavailable policies fail closed. Authenticated clients/requests are unsupported.
+and conditional caching. Robots 404 permits fetching; a robots redirect is followed up to
+five times; denied, unavailable or endlessly redirected policies fail closed. Authenticated clients/requests are unsupported.
 Only public responses are cached (64 files, at most 2 MiB each) under the runtime
 directory. Known rich job details are skipped for 3 days from the last real
-detail fetch; empty updates cannot erase existing fields, and a feed's short text
+detail fetch (the EURES and Exenzo adapters use their own periods); empty updates cannot erase existing fields, and a feed's short text
 cannot replace a full text whose page was read in the last month. A vacancy is only
 marked as seen without a new read when its last read kept it, so a page that closed
 expires by itself.
@@ -282,7 +282,7 @@ unchanged refresh, peak child RSS and median vote POST time. The benchmark
 then runs the queued worker pass separately and reports its duration, route
 count and a digest of the final scores for cross-revision comparisons.
 The CLI will fail if the requested model or embeddings are unavailable.
-See [the implementation plan](plan.md) for before-and-after measurements and tests.
+See [the delivery history](plan.md) for before-and-after measurements and tests.
 
 ### Evaluating usefulness
 
@@ -356,6 +356,8 @@ test -e .env.local || (umask 077 && cp -n .env.example .env.local)
 docker compose up --build
 ```
 
+Fill the provider keys and the first account in `.env.local` before the first start.
+
 The app listens on `127.0.0.1:18080` and keeps data in `./data`, seed material in
 `./seed`. The container includes LibreOffice; LLM calls use the configured API endpoint.
 
@@ -428,18 +430,22 @@ APP_DATA_DIR="$demo/data" APP_RUNTIME_DIR="$demo/run" APP_SEED_DIR="$demo/seed" 
   LLM_MAX_CALL_USD=0 LLM_MAX_CALL_TOKENS=32768 APP_SKIP_LLM=0 \
   SYSTEMONE_URL=http://127.0.0.1:8099/v1/decisions RUNWARE_API_KEY=stub \
   SYSTEMONE_API_KEY=stub SYSTEMONE_MAX_CALL_USD=0 SMTP_HOST="" \
-  uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
+  uv run uvicorn app.main:app --host 127.0.0.1 --port 8080 --no-access-log
 ```
 
-The stand-in covers the two AI endpoints. Employer research can still access
+The demo starts without vacancies: add one with **Vacature toevoegen** and paste
+an invented text. The stand-in covers the two AI endpoints. Employer research can still access
 public sites. Leave the employer and vacancy URL blank for a synthetic pasted
 vacancy. The Studio can show the generated CV and letter. Open **Voorbereiden**
 on the vacancy page to see interview questions and the profile comparison.
 
 ## Tests
 
-`scripts/check.sh` runs Ruff, checks every `app/static/*.js` file with Node and
-runs pytest. To time list, filter, dashboard and source requests on a temporary
+`scripts/check.sh` runs Ruff, checks the syntax of every browser script, check
+script and shell script, and runs pytest. It calls the working tree dirty when
+anything is uncommitted, new files included. CI runs it on Python 3.13, the
+version in the container image; 3.12 is the oldest that works. A change to the
+image or its startup is checked with `scripts/container_smoke.sh`. To time list, filter, dashboard and source requests on a temporary
 25,000-row catalogue, use `uv run python scripts/bench_catalogue.py --check`.
 
 ```sh
@@ -467,8 +473,8 @@ app/            FastAPI routes, auth/tenancy, matching, documents, storage
 prompts/        task prompts for profiles, matching, coaching, documents and insights
 .opencode/      project skills (document, vacancy, source and UI standards)
 seeds/          source catalogue template
-scripts/        deploy, key loading and matching-quality tools
-deploy/         optional reverse-proxy/compose examples
+scripts/        the check script, browser checks, benchmarks, the local AI stand-in and the server update script
+deploy/         backup, checks before an update, and the compose and proxy examples for a server
 tests/          isolated unit and route tests
 docs/           design and verification records
 ```

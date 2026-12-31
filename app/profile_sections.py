@@ -42,6 +42,34 @@ def section_body(text: str) -> str:
     return "\n".join(re.sub(r"^\s*#{1,2}\s+", "### ", line) for line in text.splitlines())
 
 
+def keeping(proposal: str, current: str, headings: tuple[str, ...]) -> str:
+    """A proposal that leaves one of these parts out does not delete it: the part stays as it is."""
+    parts = split_sections(proposal)
+    def public_part(item: dict) -> bool:
+        return item["heading"] in headings and not item["private"] and not item["conversation"]
+
+    parts = [part for part in parts if not public_part(part) or part["text"].strip()]
+    have = set()
+    for part in parts:
+        if not public_part(part):
+            continue
+        visible, _ = partition_body(part["text"], skip=(ANSWERS_HEADING.casefold(),))
+        if visible:
+            have.add(part["heading"])
+        else:
+            # A hidden-only duplicate would shadow the retained job in the CV editor.
+            part["heading"] = f"Privé — {part['heading']}"
+    missing = []
+    for part in split_sections(current):
+        if public_part(part) and part["heading"] not in have:
+            visible, _ = partition_body(part["text"])  # save_draft carries the private lines separately
+            if visible:
+                missing.append({**part, "text": visible, "level": 2})
+    # Keep the preamble first. Never append a CV under a private or interview parent.
+    start = 1 if parts and not parts[0]["heading"] else 0
+    return join_sections(parts[:start] + missing + parts[start:]) + "\n"
+
+
 def join_sections(sections: list[dict]) -> str:
     """Preserve inherited privacy even if an edit removed or split the parent block."""
     parts = [{"level": 2, **item} for item in sections]

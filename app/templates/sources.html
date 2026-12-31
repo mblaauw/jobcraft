@@ -94,7 +94,7 @@
 <section class="section" aria-labelledby="active-title">
   <div class="panel-head"><h2 id="active-title">Actieve bronnen</h2><span class="small subtle" data-source-count>{{ active | length }} bronnen, {{ counts.total }} vacatures</span></div>
   {% if active | length > 8 %}
-  <div class="source-tools" data-source-filter hidden>
+  <div class="source-tools" data-source-filter="{{ filter_scope }}" hidden>
     <div class="input-icon">{{ ui.icon('search') }}<label class="visually-hidden" for="source-search">Zoek een bron</label><input class="input" id="source-search" type="search" placeholder="Zoek een bron" autocomplete="off"></div>
     {% if admin %}<label class="toggle-chip"><input type="checkbox" data-source-trouble-only>{{ ui.icon('triangle-alert') }}<span>Alleen met een probleem</span></label>{% endif %}
   </div>

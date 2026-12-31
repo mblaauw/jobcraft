@@ -23,7 +23,7 @@ from . import (
     tasks,
     tenancy,
 )
-from .config import env
+from .config import env, number
 
 log = logging.getLogger("jobcraft")
 
@@ -89,7 +89,7 @@ def services(role: str) -> Iterator[None]:
                     log.info("LLM client ready")
             if background:
                 tasks.start_workers(
-                    int(env("TASK_WORKERS")), resolve_owner=_resolve_task_owner
+                    number("TASK_WORKERS"), resolve_owner=_resolve_task_owner
                 )
                 scheduler.start()
                 if job_index.model_available():

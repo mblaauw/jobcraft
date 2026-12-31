@@ -75,8 +75,8 @@
   {% if seeker %}
   <section class="setting" id="contact" aria-labelledby="contact-title">
     <div class="setting-about">
-      <h2 id="contact-title">Contactgegevens</h2>
-      <p>Deze gegevens staan boven aan nieuwe cv’s en brieven. Ze gaan niet naar de AI. Eerdere documenten en je adres voor de dagelijkse mail blijven gelijk.</p>
+      <h2 id="contact-title">Jouw gegevens</h2>
+      <p>Je contactgegevens: ze staan boven aan nieuwe cv’s en brieven. Ze gaan niet naar de AI. Eerdere documenten en je adres voor de dagelijkse mail blijven gelijk.</p>
     </div>
     <div class="setting-body">
       {% if request.query_params.get('contact') and not contact_errors %}<p role="status" class="banner ok">Je contactgegevens zijn opgeslagen.</p>{% endif %}
@@ -141,6 +141,7 @@
     </div>
     <div class="setting-body">
       <p class="small"><a class="button" href="/sources{% if account.role == 'admin' %}?scope=personal{% endif %}">Kies zelf welke vacaturesites je wilt zien</a></p>
+      {% if account.role == 'admin' %}<p class="small"><a href="/sources">Beheer de vacaturesites voor iedereen</a></p>{% endif %}
     </div>
   </section>
 

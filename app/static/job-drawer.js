@@ -99,8 +99,8 @@
       if (use) use.setAttribute("href", use.getAttribute("href").replace(/#i-.*$/, "#i-" + (saved ? "bookmark-check" : "bookmark")));
       hide.value = hidden ? "new" : "ignored";
       hide.setAttribute("aria-pressed", String(hidden));
-      hide.title = hidden ? "Terugzetten" : "Negeren";
-      hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Negeer: ") + jobTitle);
+      hide.title = hidden ? "Terugzetten" : "Verbergen";
+      hide.setAttribute("aria-label", (hidden ? "Zet terug: " : "Verberg vacature: ") + jobTitle);
       save.disabled = hide.disabled = ["applied", "interview", "offer", "rejected", "accepted", "declined", "withdrawn"].includes(status);
       row.classList.toggle("is-dimmed", hidden);
     }
@@ -319,6 +319,15 @@
   dialog.addEventListener("click", (event) => {
     const rect = dialog.getBoundingClientRect();
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) requestClose();
+  });
+  dialog.addEventListener("click", (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    const target = link && document.getElementById(link.getAttribute("href").slice(1));
+    if (!target || !dialog.contains(target)) return;
+    event.preventDefault(); // a jump to a fragment is a history step, and that closes the panel
+    target.scrollIntoView({ block: "start" });
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
   });
   window.addEventListener("popstate", (event) => {
     closing = false;

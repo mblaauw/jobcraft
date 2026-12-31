@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 
@@ -52,6 +53,7 @@ def sources_page(request: Request):
         "sources.html",
         {
             "sources": store.list_sources(),
+            "filter_scope": hashlib.sha256(f"sources:{request.state.auth_session_id}".encode()).hexdigest()[:20],
             "personal": request.query_params.get("scope") == "personal" and profile.seeker(request.state.user),
             "review_terms": {key for key, meta in source_policy.seed_metadata().items() if meta.get("review_terms")},
             "user_sources": store.effective_user_sources(),
@@ -103,9 +105,14 @@ def sources_schedule(
     if typo or (not valid and enabled == "1"):
         return RedirectResponse(url="/admin/instellingen?fout=tijden", status_code=303)
     # An unticked box is simply absent from the form. Switching off needs no times.
+    was = (scheduler.schedule_enabled(), scheduler.schedule_times())
     store.meta_set("scan_schedule_enabled", "1" if enabled == "1" else "0")
     if valid:
         store.meta_set("scan_schedule_times", valid)
+    if (scheduler.schedule_enabled(), scheduler.schedule_times()) != was:
+        # New times count from now: a time that already passed today must not start a scan at once.
+        # Its own key: "Laatste geplande ronde" must keep showing a round that really ran.
+        store.meta_set("scheduler_not_before", store.now())
     target = "/admin/instellingen?opgeslagen=1" if url == "/admin/instellingen" else "/sources"
     return RedirectResponse(url=target, status_code=303)
 

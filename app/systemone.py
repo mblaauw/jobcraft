@@ -31,7 +31,7 @@ import httpx
 import yaml
 
 from . import ai_budget, ai_log, profile
-from .config import env
+from .config import env, number
 from .scoring.digests import vacancy_inputs
 from .scoring.route import read_thresholds
 
@@ -248,7 +248,7 @@ def decide(
             endpoint(),
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json=payload,
-            timeout=float(env("SYSTEMONE_TIMEOUT")),
+            timeout=number("SYSTEMONE_TIMEOUT", float),
         )
     except httpx.HTTPError as exc:
         raise SystemOneUnavailable(f"transport: {type(exc).__name__}") from exc

@@ -5,6 +5,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
 from .. import application_plan, cv_ai, cv_model, cv_text, cv_uploads, document_contact
@@ -33,8 +34,17 @@ def _cv(base: str = "") -> cv_model.Snapshot:
     return data
 
 
-def edit_conflict(request: Request, exc: Exception) -> RedirectResponse:
-    return _back(probleem="Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw.")
+async def edit_conflict(request: Request, exc: Exception):
+    """Refused, so show what was typed: a redirect would throw it away."""
+    from .profile import _render_profile  # the page this form came from
+
+    form = await request.form()
+    typed = "\n\n".join(str(form[name]).strip() for name in ("functie", "organisatie", "plaats", "periode", "punten", "tekst", "antwoord")
+                         if str(form.get(name) or "").strip())
+    problem = str(exc) or "Je cv is intussen gewijzigd. Controleer de huidige tekst en probeer het opnieuw."
+    if not typed:
+        return _back(probleem=problem)
+    return await run_in_threadpool(_render_profile, request, cv_typed=typed, cv_refused=problem)
 
 
 def _anchor(data: cv_model.Snapshot, target: str) -> str:
@@ -252,6 +262,8 @@ def act_on_note(note_id: str, actie: str = Form(...), antwoord: str = Form("")):
         raise HTTPException(status_code=404, detail="unknown note")
     target = note["target"]
     place = _anchor(data, target)  # before a removed point takes its place with it
+    if note.get("state", "open") != "open":
+        return _back(place)  # sent twice: the first time already did it
     changed = False
     if actie == "antwoord":
         answer = " ".join(antwoord.split())

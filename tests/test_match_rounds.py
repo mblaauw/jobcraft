@@ -272,3 +272,66 @@ def test_only_invalid_verdicts_skip_a_job_for_the_day(monkeypatch, unreadable):
     for expected in (set(), set(), set(), {job_id}):
         assert matching.match_jobs(Fake(), limit=1)["failed"] == 1
         assert matching._failed_today() == expected
+
+
+def test_a_refused_key_or_rate_limit_stops_the_round_at_the_first_vacancy(monkeypatch):
+    from app.llm_client import LLMAuthError, LLMRateLimited
+
+    jobs = [store.get_job(add_job(number, "Amsterdam", "2026-10-01T10:00:00")) for number in (1, 2, 3)]
+    monkeypatch.setattr(systemone, "enabled", lambda: False)
+    monkeypatch.setattr(matching.ranking, "escalation_candidates", lambda *args, **kwargs: jobs)
+    monkeypatch.setattr(matching.ranking, "queue_depth", lambda *args: 0)
+    class Refusing:
+        def __init__(self, refusal):
+            self.refusal, self.asked = refusal, 0
+
+        def generate(self, *args, **kwargs):
+            self.asked += 1
+            raise self.refusal
+
+    for refusal in (LLMAuthError("401"), LLMRateLimited("429")):
+        manager = Refusing(refusal)
+        summary = matching.match_jobs(manager, limit=3)
+        assert manager.asked == 1 and summary["failed"] == 1 and matching._failed_today() == set()
+        assert summary["refused"]
+
+    # The task works in rounds: a refusal must end them all, also when the quick assessment still made progress.
+    from app import workflows
+
+    rounds = []
+    monkeypatch.setattr(workflows, "_budget_reached", lambda: False)
+    monkeypatch.setattr(matching, "match_jobs", lambda mgr: rounds.append(1) or {"matched": 0, "failed": 1, "signals": 3, "refused": True})
+    workflows._run_match()
+    assert len(rounds) == 1
+
+
+def test_a_malformed_assessment_is_refused_not_shown():
+    for bad in ('{"score": NaN, "why": "x"}', '{"score": Infinity}', '{"score": true}'):
+        with pytest.raises(ValueError):
+            matching._parse_verdict(bad)
+    with pytest.raises(ValueError):
+        matching._parse_verdict('{"score": 70, "why": "past", "concerns": "één zin", "questions_for_employer": ["Uren?"]}')
+    verdict = matching._parse_verdict('{"score": 70, "why": "past", "questions_for_employer": ["Uren?"]}')
+    assert verdict["concerns"] == [] and verdict["questions_for_employer"] == ["Uren?"]
+
+
+def test_a_round_that_ends_after_the_wishes_changed_ranks_with_the_new_wishes(monkeypatch):
+    add_job(1, "Amsterdam", "2026-10-01T10:00:00")
+    monkeypatch.setattr(systemone, "enabled", lambda: False)
+    seen = []
+    real = matching.ranking.rerank_all
+
+    def rerank(preferences=None, *args, **kwargs):
+        if kwargs.get("route") is False:  # the pass before the paid part: the person saves new wishes meanwhile
+            profile.write_preferences({**profile.read_preferences(), "notes": "nieuwe wens"})
+        seen.append((preferences or {}).get("notes"))
+        return real(preferences, *args, **kwargs)
+
+    monkeypatch.setattr(matching.ranking, "rerank_all", rerank)
+    monkeypatch.setattr(matching.ranking, "escalation_candidates", lambda *args, **kwargs: [])
+
+    class Fake:
+        client = object()
+
+    matching.match_jobs(Fake(), limit=1)
+    assert seen[-1] == "nieuwe wens"

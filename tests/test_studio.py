@@ -28,6 +28,7 @@ from app import (
     profile,
     runtime,
     store,
+    tenancy,
     vacancy_reader,
     vacancy_text,
     workflows,
@@ -291,8 +292,11 @@ def test_a_stuck_task_does_not_lock_the_page(client):
 
 def test_another_account_cannot_reach_a_document(client, monkeypatch):
     job_id = add_job()
+    with tenancy.scope({"id": "someone-else", "username": "ander"}):  # a real document, of another account
+        theirs = store.add_document(job_id, "resume", 1, "a.docx", "a.pdf", '{"content": {}}')
+        assert store.get_document(theirs) is not None
     answer = client.post(
-        f"/jobs/{job_id}/sollicitatie/documenten/999/opmaak", data={"design": "blok", "colour": "petrol"}
+        f"/jobs/{job_id}/sollicitatie/documenten/{theirs}/opmaak", data={"design": "blok", "colour": "petrol"}
     )
     assert answer.status_code == 404
 
@@ -513,6 +517,8 @@ def test_cv_checks_count_what_is_really_there():
 
 def test_position_runs_on_request_and_is_marked_outdated(client, monkeypatch):
     profile.write_profile(PROFILE, "test")
+    assert "Laat me zien hoe ik overkom" not in client.get("/profile?tab=positie").text  # no AI: nothing to press
+    monkeypatch.setattr(runtime, "manager", SimpleNamespace(client=object()))
     assert "Laat me zien hoe ik overkom" in client.get("/profile?tab=positie").text
     from app.routers import profile as profile_routes
 
@@ -788,3 +794,11 @@ def test_retry_form_buys_only_missing_letter_once_and_rejects_replay(client, mon
         retry = client.post(form["action"], data={**values, "plan_key": before[1], "toelichting": "oud"})
         assert "al afgehandeld" in retry.text and tasks.open_count() == 0
         assert before == application_plan.snapshot(job_id)
+
+
+def test_a_dash_in_a_copied_title_is_no_reason_to_pay_for_a_rewrite():
+    source = "## Werkervaring\nAdviseur — binnendienst, Gemeente Utrecht, 2019 - heden\n- Vergunningtijd van 14 naar 8 weken.\n"
+    copied = {**CV, "headline": "Adviseur", "experience": [{**CV["experience"][0], "role": "Adviseur — binnendienst"}]}
+    assert not any("Gedachtestreepjes" in problem for problem in document_content.hard_problems("resume", copied, source))
+    aside = {**copied, "profile": "Adviseur — met oog voor detail — bij Gemeente Utrecht."}
+    assert any("Gedachtestreepjes" in problem for problem in document_content.hard_problems("resume", aside, source))

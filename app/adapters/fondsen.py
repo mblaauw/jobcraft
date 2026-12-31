@@ -8,7 +8,15 @@ from bs4 import BeautifulSoup
 
 from .. import store
 from ..store.ingestion import legacy_extraction
-from .common import _skip_recent_detail, _tally, finish_scan, make_job, page_text, safe_detail_get
+from .common import (
+    _skip_recent_detail,
+    _tally,
+    finish_scan,
+    make_job,
+    overview_instead,
+    page_text,
+    safe_detail_get,
+)
 
 
 def _scan_fondsen(client, source, entry, summary, limit_per_source=None) -> None:
@@ -29,7 +37,7 @@ def _scan_fondsen(client, source, entry, summary, limit_per_source=None) -> None
         if _skip_recent_detail(link, entry, summary):
             continue
         page = safe_detail_get(client, link, entry)  # one unreachable page skips that vacancy only
-        if page is None or page.status_code >= 400:
+        if page is None or page.status_code >= 400 or overview_instead(page, link):
             continue
         page_soup = BeautifulSoup(page.text, "html.parser")
         heading = page_soup.find("h1")

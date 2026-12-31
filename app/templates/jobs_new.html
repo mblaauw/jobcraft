@@ -8,7 +8,8 @@
   <p class="lede">Sinds je laatste bezoek gevonden en beoordeeld.</p>
 </div></div>
 {% if jobs %}
-<section class="vacancy-list" aria-label="Nieuwe sterke matches">
+<section class="vacancy-list" aria-labelledby="new-list-title">
+  <h2 id="new-list-title" class="visually-hidden">De vacatures</h2>
   {% for job in jobs %}
   <article class="vacancy-row">
     {{ ui.stamp(job, href='/jobs/' ~ job['id']) }}

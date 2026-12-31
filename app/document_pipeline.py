@@ -26,7 +26,7 @@ from . import (
     store,
     tenancy,
 )
-from .ai_budget import budget_reached
+from .ai_budget import BudgetExceeded, budget_reached
 from .document_content import (
     STYLE_RULE,
     CriticReview,
@@ -38,6 +38,7 @@ from .document_content import (
 from .document_content import (
     hard_problems as _hard_problems,
 )
+from .llm_client import LLMError
 from .util import now_iso, now_local
 from .workspace_edits import editing
 
@@ -73,7 +74,7 @@ def _write_prompt(kind: str, job: dict, plan: dict, feedback: str = "", draft: d
         "period, bullets}), education (elk {title, organisation, period}), skills, languages. "
         # The same limits the answer is checked against: unsaid, a long career cost three paid tries.
         "Hoogstens 12 functies, 7 punten per functie, 8 opleidingen en 20 vaardigheden; een period "
-        "is kort, zoals 'mrt 2019 – heden'. Bij meer functies, punten, opleidingen of vaardigheden "
+        "is kort, zoals '2019 tot heden'. Bij meer functies, punten, opleidingen of vaardigheden "
         "selecteer je de relevantste en bij gelijke relevantie de recentste. Laat de rest weg. "
         "Voeg nooit functies samen."
         if kind == "resume"
@@ -127,29 +128,33 @@ def write_reviewed(mgr, job: dict, kind: str, plan: dict, emit=lambda stage: Non
     hard = _hard_problems(kind, content, source, employer, final=False)
     if budget_reached():
         return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
-    emit("review")
-    review = call(
-        mgr, _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview, ref=ref
-    )
+    def paid(step: str, prompt: str, **how) -> dict | None:
+        """None when this step failed: the text that is already written and paid for is kept."""
+        try:
+            return call(mgr, prompt, ref=ref, **how)
+        except application_plan.Outdated:
+            raise
+        except (ValueError, LLMError, BudgetExceeded):  # the budget can run out between the look and the call
+            log.warning("document %s failed for job %s; the finished text is kept", step, job["id"])
+            return None
+
+    def critique() -> dict | None:
+        emit("review")
+        return paid("check", _critic_prompt(kind, job, plan, content, hard), agent="doc_critic", model=CriticReview)
+
+    review = critique()
+    if review is None:
+        return content, {"score": None, "warnings": _hard_problems(kind, content, source, employer)}
     if (hard or review["unsupported"] or review["score"] < ACCEPT_SCORE) and not budget_reached():
         emit("revise")
         notes = "\n".join(f"- {item}" for item in [*hard, *review["unsupported"], *review["fixes"]])
-        better = call(
-            mgr, _write_prompt(kind, job, plan, notes, content), agent=agent, model=model, ref=ref
-        )
-        better_hard = _hard_problems(kind, better, source, employer, final=False)
-        if len(better_hard) <= len(hard):
+        better = paid("rewrite", _write_prompt(kind, job, plan, notes, content), agent=agent, model=model)
+        better_hard = _hard_problems(kind, better, source, employer, final=False) if better else hard
+        if better and len(better_hard) <= len(hard):
             content, hard = better, better_hard
             review = {"score": None}  # the previous review applied to a different draft
             if not budget_reached():
-                emit("review")
-                review = call(
-                    mgr,
-                    _critic_prompt(kind, job, plan, content, hard),
-                    agent="doc_critic",
-                    model=CriticReview,
-                    ref=ref,
-                )
+                review = critique() or review
     return content, {**review, "warnings": _hard_problems(kind, content, source, employer)}
 
 
@@ -231,7 +236,10 @@ def _render_fitted(kind: str, job: dict, content: dict, docx_path: Path, design:
         if _pages(pdf) <= 1:
             return pdf, error, _pages(pdf)
     if kind == "resume":
-        pdf, error = attempt(1)  # Two comfortable pages beat one unreadable one.
+        for density in range(1, len(document_design.DENSITIES)):  # two comfortable pages beat one unreadable one
+            pdf, error = attempt(density)
+            if _pages(pdf) <= 2:
+                break
     return pdf, error, _pages(pdf)
 
 

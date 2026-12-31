@@ -292,7 +292,7 @@
   // Old links into the profile point at parts that now live on another tab.
   if (document.querySelector("[data-profile-tabs]") && location.hash.length > 1 && !document.getElementById(location.hash.slice(1))) {
     const tab = { "#versies": "versies", "#positie": "positie", "#reisbereik": "zoek", "#voorkeuren": "zoek", "#overzicht": "cv" }[location.hash] || "notities";
-    if (new URLSearchParams(location.search).get("tab") !== tab) location.replace("?tab=" + tab + location.hash);
+    if (new URLSearchParams(location.search).get("tab") !== tab) location.replace(document.querySelector("[data-profile-tabs] a").pathname + "?tab=" + tab + location.hash);
   }
 
   // Text boxes that grow with what is in them, up to most of the screen.
@@ -444,6 +444,26 @@
     };
     search.addEventListener("input", apply);
     if (troubleOnly) troubleOnly.addEventListener("change", apply);
+    // Carry a filter only across its own form redirect, never across sign-ins.
+    const key = "jobcraft-source-search";
+    const scope = sourceFilter.dataset.sourceFilter;
+    try {
+      const previous = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      if (previous && scope) {
+        const saved = JSON.parse(previous);
+        if (saved?.scope === scope) {
+          search.value = saved.text;
+          apply();
+        }
+      }
+    } catch (_error) { /* unavailable storage or a plain string from an old tab */ }
+    list.addEventListener("submit", () => {
+      if (!scope || !search.value) return;
+      try {
+        sessionStorage.setItem(key, JSON.stringify({ scope, text: search.value }));
+      } catch (_error) { /* the filter starts empty when storage is disabled */ }
+    });
   }
 
   // Menus that open in place (the phone's "Meer"): close on a tap elsewhere or on Escape.

@@ -29,7 +29,7 @@
     </div>
   </details>
   <details class="disclosure" id="start-pay"{% if preferences.wishes.salary_min or preferences.wishes.remote and preferences.wishes.remote != 'any' %} open{% endif %}>
-    <summary><span>Salaris en thuiswerken <span id="salary-summary">{% if preferences.wishes.salary_min %}· vanaf € {{ preferences.wishes.salary_min }}{% endif %}</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
+    <summary><span>Salaris en thuiswerken <span id="salary-summary">{% if preferences.wishes.salary_min %}· vanaf € {{ ui.number(preferences.wishes.salary_min) }}{% endif %}</span></span>{{ ui.icon('chevron-down', 'chev') }}</summary>
     <div class="form-stack">
       {{ radios('Thuiswerken', 'remote', [('any','Maakt niet uit'),('hybrid','Deels thuis'),('remote','Vooral thuis'),('onsite','Op locatie')], preferences.wishes.remote) }}
       {% set salary_options = [('', 'Geen wens')] %}{% for amount in salary_choices %}{% set _ = salary_options.append((amount, '€ ' ~ '{:,}'.format(amount).replace(',', '.'))) %}{% endfor %}

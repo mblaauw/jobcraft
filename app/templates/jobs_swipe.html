@@ -9,7 +9,7 @@
 </div></div>
 {% if job %}
 <article class="panel swipe-card">
-  <h2><a href="/jobs/{{ job['id'] }}">{{ job['title'] or 'Zonder titel' }}</a></h2>
+  <h2><a href="/jobs/{{ job['id'] }}?return_to=/jobs/doorlopen">{{ job['title'] or 'Zonder titel' }}</a></h2>
   <p class="vacancy-company">{{ job['company'] or 'Onbekende organisatie' }}</p>
   {# What decides a yes or no before the text does: where, how far, how many hours, what it pays. #}
   <ul class="meta small">

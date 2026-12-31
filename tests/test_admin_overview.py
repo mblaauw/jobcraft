@@ -51,6 +51,7 @@ def test_settings_show_the_schedule_and_save_it_back_here(client):
     assert "Automatisch ophalen" in html and "AUTH_LOG_DAYS" in html and "Bestanden" in html
     from tests.auth_helpers import csrf_of
 
+    store.meta_set("scheduler_last_fire", "2026-01-01T00:00:00+00:00")  # the schedule ran long ago
     answer = admin.post(
         "/sources/schedule",
         data={"_csrf": csrf_of(html), "enabled": "1", "times": "06:00,18:00", "next": "/admin/instellingen"},
@@ -58,6 +59,18 @@ def test_settings_show_the_schedule_and_save_it_back_here(client):
     )
     assert answer.status_code == 303 and answer.headers["location"] == "/admin/instellingen?opgeslagen=1"
     assert store.meta_get("scan_schedule_times") == "06:00,18:00"
+    # New times count from now: the 06:00 that already passed today must not start a scan at once.
+    from datetime import UTC, datetime
+
+    from app import scheduler, tasks
+
+    assert scheduler.run_due(datetime.now(UTC)) is None and not tasks.latest("scan", owner=None)
+    # Saving is not a round that ran: the page keeps showing the last real one.
+    assert store.meta_get("scheduler_last_fire") == "2026-01-01T00:00:00+00:00"
+    # A clock that once ran ahead left a time in the future: scans must not wait for that date.
+    store.meta_set("scheduler_last_fire", "2099-01-01T00:00:00+00:00")
+    assert scheduler.run_due(datetime.now(UTC)) is None
+    assert store.meta_get("scheduler_last_fire") < "2099"
     assert "Planning opgeslagen" in admin.get("/admin/instellingen?opgeslagen=1").text
     assert "Automatisch ophalen stel je in bij" in admin.get("/sources").text
     # A typo keeps the old times; an unticked box switches the daily round off.

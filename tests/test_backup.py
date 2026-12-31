@@ -61,7 +61,8 @@ def test_only_the_newest_backups_of_a_label_are_kept(tmp_path):
 
 def test_a_failed_backup_says_so_and_keeps_nothing(tmp_path, capsys):
     assert backup.main(["--data", str(tmp_path / "missing"), "--dest", str(tmp_path / "backups")]) == 1
-    assert "backup mislukt" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "backup mislukt" in said and "missing" in said  # names what is wrong, not only the error type
     assert not (tmp_path / "backups").exists()
 
 

@@ -6,6 +6,6 @@
 .log-filters { align-items: end; }
 .js .row-menu[open] .row-menu-pop { position: fixed; z-index: 40; width: min(18rem, 96vw); max-height: 45dvh; overflow-y: auto; margin: 0; }
 @media (max-width: 900px) {
-  .main :is(.panel, .status-tabs, .detail-back) a { display: inline-flex; align-items: center; min-height: 44px; }
-  .main .row-menu-pop button, .main .row-menu > summary { min-height: 44px; }
+  .main :is(.panel, .status-tabs, .detail-back) a { display: inline-flex; align-items: center; min-height: var(--touch); }
+  .main .row-menu-pop button, .main .row-menu > summary { min-height: var(--touch); }
 }

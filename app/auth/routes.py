@@ -23,7 +23,13 @@ from .constants import (
 from .credentials import _verify_dummy_password, verify_password
 from .http import router
 from .invites import _public_base
-from .rate_limit import _clear_failures, _failure_key, _rate_limit_wait, _record_failure
+from .rate_limit import (
+    _clear_failures,
+    _failure_key,
+    _rate_limit_wait,
+    _record_failure,
+    current_password_ok,
+)
 from .resets import issue_reset
 from .security import current_user, require_admin, require_user, safe_next
 from .sessions import (
@@ -210,7 +216,7 @@ def account_password(
     row = _get_user_by_id(user["id"])
     if row is None:
         raise HTTPException(status_code=401, detail="Niet ingelogd.")
-    if not verify_password(current_password, row["password_hash"]):
+    if not current_password_ok(row["id"], current_password, row["password_hash"]):
         return _account_response(
             request, user=user, error="Het huidige wachtwoord klopt niet.", status_code=400
         )

@@ -35,9 +35,10 @@ def test_a_form_without_a_length_is_read_only_up_to_the_limit(client):
     response = client.post(
         "/jobs/toevoegen",
         content=endless(),
-        headers={"content-type": "application/x-www-form-urlencoded"},
+        # An empty header: the test client's own token would skip the reading this test is about.
+        headers={"content-type": "application/x-www-form-urlencoded", "x-csrf-token": ""},
     )
-    assert response.status_code in (400, 403, 413)
+    assert response.status_code == 403
 
 
 def test_a_small_form_without_a_length_still_arrives(client):
@@ -46,7 +47,8 @@ def test_a_small_form_without_a_length_still_arrives(client):
     token = BeautifulSoup(client.get("/jobs/toevoegen").text, "html.parser").select_one('input[name="_csrf"]')["value"]
     body = f"_csrf={token}&url=&text=".encode()
     response = client.post(
-        "/jobs/toevoegen", content=iter([body]), headers={"content-type": "application/x-www-form-urlencoded"},
+        "/jobs/toevoegen", content=iter([body]),
+        headers={"content-type": "application/x-www-form-urlencoded", "x-csrf-token": ""},
         follow_redirects=False,
     )
     assert response.status_code != 403  # the token was read: the form itself decides what comes next
