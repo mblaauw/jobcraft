@@ -22,7 +22,7 @@ TRANSIT_MINUTES = 35
 BIKE_WORDS = {"fiets": "fiets", "ebike": "e-bike"}
 IN_CITY_KM = 4.0
 # Stored estimates hold minutes per way of travelling, never a verdict on your budgets.
-TRAVEL_VERSION = "travel-times-v9"  # v9: 0,0 is no workplace; "Goes, Zeeland" is in Zeeland
+TRAVEL_VERSION = "travel-times-v10"  # v10: "een locatie in Zeeland" is not the village of Een
 GAZETTEER_FILE = Path(__file__).with_name("data") / "places_nl.csv"
 # Names vacancies use for a place the catalogue lists under another name.
 ALIASES = {
@@ -213,9 +213,9 @@ def _place_text(text: str, spellings: bool = False) -> str:
     if spellings:  # for travel only: what is stored as a vacancy's place keeps the earlier reading (it is assessed on it)
         text = re.sub(r"(?<![\w'])'?s[- ](gravenhage|hertogenbosch)\b", r"'s-\1", text)  # "s-Gravenhage", "'s Hertogenbosch"
         # "Goes, Zeeland" is the province, not the Brabant village; "Kerkstraat 5, Zeeland" is the village.
-        rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
-        whole = re.search(r"(?:^|\s)heel$", rest)  # "heel Zeeland" is the province, and Heel is a village too
-        text = rest if rest != text and not whole and _find_place(rest) else text
+        rest = re.sub(r"[\s,(/]+zeeland\)?(?:[\s,(-]+(?:nl|(?:the )?netherlands))?[).]*$", "", text)
+        # "heel Zeeland" and "een locatie in Zeeland": Heel and Een are villages too, but not meant here.
+        text = rest if rest != text and _find_place(rest) not in (None, "heel", "een") else text
     return text
 
 

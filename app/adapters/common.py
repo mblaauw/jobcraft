@@ -38,10 +38,19 @@ def overview_instead(page, url: str) -> bool:
     except RuntimeError:  # a response built without a request
         return False
     here, there = asked.path.rstrip("/"), got.path.rstrip("/")
-    if asked.netloc.removeprefix("www.") != got.netloc.removeprefix("www."):
+    if (asked.hostname or "").removeprefix("www.") != (got.hostname or "").removeprefix("www."):
         return False
+    last = there.rsplit("/", 1)[-1]
+    name, moved = last.lower(), here.lower() != there.lower()  # letter case only counts for the older rule below
+    # "/vacature/planner-12" sent on to "/vacatures", or "/vacature?id=12" to "/vacature": a list under its own name.
+    # With a query the address landed on may still be the vacancy ("/vacatures?id=12"): then the rule below decides.
+    if not got.query and (name in _LIST_PAGES if moved else asked.query and name in (*_LIST_PAGES, "vacature")):
+        return True
     # "/vacature/123/planner" sent on to "/vacature/123" is the same vacancy under a shorter address.
-    return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", there.rsplit("/", 1)[-1])
+    return here != there and f"{here}/".startswith(f"{there}/") and not re.search(r"\d", last)
+
+
+_LIST_PAGES = {"vacatures", "vacancies", "jobs", "banen", "careers", "werken-bij"}  # never one vacancy's own address
 
 
 def same_posting(items: list[dict], page, url: str) -> bool:
